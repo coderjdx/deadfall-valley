@@ -98,6 +98,30 @@ body,
   border: 1px solid rgba(245, 158, 11, 0.35);
 }
 
+.time-pill.phase-day {
+  background: rgba(56, 189, 248, 0.2);
+  color: #bae6fd;
+  border-color: rgba(125, 211, 252, 0.45);
+}
+
+.time-pill.phase-dawn {
+  background: rgba(251, 146, 60, 0.22);
+  color: #fed7aa;
+  border-color: rgba(251, 146, 60, 0.45);
+}
+
+.time-pill.phase-dusk {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+  border-color: rgba(245, 158, 11, 0.45);
+}
+
+.time-pill.phase-night {
+  background: rgba(99, 102, 241, 0.22);
+  color: #c7d2fe;
+  border-color: rgba(129, 140, 248, 0.45);
+}
+
 .resource-row {
   display: flex;
   gap: 12px;

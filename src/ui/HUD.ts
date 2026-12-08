@@ -380,14 +380,24 @@ export class HUD {
     const phase =
       community.dayTime < 0.22
         ? 'NIGHT'
-        : community.dayTime < 0.35
+        : community.dayTime < 0.36
           ? 'DAWN'
           : community.dayTime < 0.68
             ? 'DAY'
-            : community.dayTime < 0.85
+            : community.dayTime < 0.84
               ? 'DUSK'
               : 'NIGHT';
     this.timeEl.textContent = `DAY ${community.dayNumber} • ${phase}`;
+    this.timeEl.classList.remove('phase-day', 'phase-dawn', 'phase-dusk', 'phase-night');
+    this.timeEl.classList.add(
+      phase === 'DAY'
+        ? 'phase-day'
+        : phase === 'DAWN'
+          ? 'phase-dawn'
+          : phase === 'DUSK'
+            ? 'phase-dusk'
+            : 'phase-night',
+    );
 
     this.locationBadge.textContent = currentBuilding
       ? currentBuilding.name

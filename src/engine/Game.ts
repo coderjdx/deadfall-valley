@@ -282,7 +282,7 @@ export class Game {
       plagueHeartsRemaining: this.world.plagueHearts.length,
       vantagePointsSurveyed: 0,
       vantagePointsTotal: this.world.vantagePoints.length,
-      dayTime: 0.74, // Start at moody dusk
+      dayTime: 0.42, // Start in clear morning/daylight
       dayNumber: 1,
     };
 
@@ -708,8 +708,8 @@ export class Game {
 
     this.elapsedSeconds += dt;
 
-    // Gentle day/night cycle progression (1 full day ~ 8 minutes)
-    this.community.dayTime += dt / 480;
+    // Dynamic day/night cycle progression (1 full day/night ~ 5 minutes)
+    this.community.dayTime += dt / 300;
     if (this.community.dayTime >= 1) {
       this.community.dayTime -= 1;
       this.community.dayNumber += 1;
@@ -780,11 +780,15 @@ export class Game {
     }
 
     for (const z of this.zombieAI.zombies) {
-      const visible = this.lighting.isPointVisibleToPlayer(
+      const visible = this.lighting.isPointVisibleWithLighting(
         this.player.pos,
+        this.player.angle,
+        this.player.flashlightOn,
+        this.community.dayTime,
         z.pos,
         this.wallSegments,
-        620,
+        this.world.streetLamps,
+        this.combat.hazards,
       );
       const targetA = visible ? 1 : 0;
       z.visibleAlpha += (targetA - z.visibleAlpha) * Math.min(1, dt * 14);
@@ -805,8 +809,18 @@ export class Game {
       d.openProgress += (targetOpen - d.openProgress) * Math.min(1, dt * 9);
     }
 
-    // Reveal local Fog of War around player & animate tower survey sweeps
-    this.fog.revealCircle(this.player.pos.x, this.player.pos.y, 340);
+    // Reveal local Fog of War around player (farther in daylight, shorter at night extended by flashlight)
+    const daylight = this.lighting.getDaylightFactor(this.community.dayTime);
+    const baseFogRadius = 155 + daylight * 325; // 480px in daylight, 155px at night
+    this.fog.revealCircle(this.player.pos.x, this.player.pos.y, baseFogRadius);
+    if (this.player.flashlightOn && daylight < 0.7) {
+      const fx1 = this.player.pos.x + Math.cos(this.player.angle) * 180;
+      const fy1 = this.player.pos.y + Math.sin(this.player.angle) * 180;
+      const fx2 = this.player.pos.x + Math.cos(this.player.angle) * 320;
+      const fy2 = this.player.pos.y + Math.sin(this.player.angle) * 320;
+      this.fog.revealCircle(fx1, fy1, 145);
+      this.fog.revealCircle(fx2, fy2, 115);
+    }
     for (const vp of this.world.vantagePoints) {
       if (vp.sweepAnimTimer > 0) {
         vp.sweepAnimTimer = Math.max(0, vp.sweepAnimTimer - dt);
