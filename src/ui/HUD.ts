@@ -1,0 +1,614 @@
+import { CONSUMABLE_META, RESOURCE_META } from '../data/catalog';
+import type { FogOfWar } from '../systems/FogOfWar';
+import type {
+  Building,
+  CommunityState,
+  ConsumableType,
+  PlagueHeart,
+  ResourceType,
+  Survivor,
+  Zombie,
+} from '../types/game';
+import type { WorldData } from '../world/TileMap';
+
+export interface HUDActions {
+  onStartGame: () => void;
+  onRestartGame: () => void;
+  onContinueAfterVictory: () => void;
+  onToggleMute: () => void;
+  onOpenInventory: () => void;
+  onOpenMap: () => void;
+  onSelectQuickSlot: (slot: ConsumableType) => void;
+}
+
+export class HUD {
+  private root: HTMLElement;
+  private actions: HUDActions;
+
+  private titleOverlay!: HTMLElement;
+  private gameOverOverlay!: HTMLElement;
+  private victoryBanner!: HTMLElement;
+  private hudLayer!: HTMLElement;
+  private minimapCanvas!: HTMLCanvasElement;
+  private minimapCtx!: CanvasRenderingContext2D;
+
+  // Cached DOM refs for fast updates
+  private resEls: Record<ResourceType, HTMLElement> = {} as Record<ResourceType, HTMLElement>;
+  private heartsEl!: HTMLElement;
+  private towersEl!: HTMLElement;
+  private timeEl!: HTMLElement;
+  private killsEl!: HTMLElement;
+  private sectorBanner!: HTMLElement;
+  private sectorBannerTimer = 0;
+  private autosavePill!: HTMLElement;
+  private autosaveTimer = 0;
+  private hpFill!: HTMLElement;
+  private hpText!: HTMLElement;
+  private stamFill!: HTMLElement;
+  private fatigueShade!: HTMLElement;
+  private stamText!: HTMLElement;
+  private plagueWrap!: HTMLElement;
+  private plagueFill!: HTMLElement;
+  private plagueText!: HTMLElement;
+  private noiseFill!: HTMLElement;
+  private stealthPill!: HTMLElement;
+  private flashPill!: HTMLElement;
+  private locationBadge!: HTMLElement;
+  private weaponMeleeEl!: HTMLElement;
+  private weaponRangedEl!: HTMLElement;
+  private reloadBanner!: HTMLElement;
+  private comboMeter!: HTMLElement;
+  private rucksackCard!: HTMLElement;
+  private muteBtn!: HTMLElement;
+  private quickSlotEls: Record<ConsumableType, { el: HTMLElement; count: HTMLElement }> = {} as Record<
+    ConsumableType,
+    { el: HTMLElement; count: HTMLElement }
+  >;
+
+  constructor(root: HTMLElement, actions: HUDActions) {
+    this.root = root;
+    this.actions = actions;
+    this.buildDOM();
+  }
+
+  private buildDOM(): void {
+    const container = document.createElement('div');
+    container.className = 'hud-container';
+    container.style.cssText = 'position: fixed; inset: 0; pointer-events: none;';
+    container.innerHTML = `
+      <div id="hud-layer" class="hud-layer hidden">
+        <div class="hud-top-left panel">
+          <div class="community-header">
+            <span class="badge-title">OAKWOOD COMMUNITY</span>
+            <span id="hud-time" class="time-pill">DAY 1 • DUSK</span>
+          </div>
+          <div class="resource-row">
+            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.food.color}"></span><span class="res-lbl">FOOD</span><strong id="res-food">4</strong></div>
+            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.meds.color}"></span><span class="res-lbl">MEDS</span><strong id="res-meds">3</strong></div>
+            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.ammo.color}"></span><span class="res-lbl">AMMO</span><strong id="res-ammo">3</strong></div>
+            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.materials.color}"></span><span class="res-lbl">MATS</span><strong id="res-materials">4</strong></div>
+            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.fuel.color}"></span><span class="res-lbl">FUEL</span><strong id="res-fuel">2</strong></div>
+          </div>
+          <div class="sub-metrics">
+            <span id="hud-hearts" class="heart-pill">Plague Hearts: 2</span>
+            <span id="hud-towers" class="tower-pill">Towers: 0/6</span>
+            <span id="hud-kills" class="kill-pill">Zeds: 0</span>
+          </div>
+        </div>
+
+        <div class="hud-top-center">
+          <div id="hud-location" class="location-pill">Deadfall Valley</div>
+          <div id="autosave-pill" class="autosave-pill hidden">Saved</div>
+          <div id="sector-banner" class="sector-banner panel hidden"></div>
+        </div>
+
+        <div class="hud-top-right">
+          <div class="minimap-frame panel">
+            <canvas id="minimap-canvas" width="176" height="132"></canvas>
+            <div class="minimap-legend">
+              <span><i style="background:#34d399"></i>Base</span>
+              <span><i style="background:#f59e0b"></i>Tower</span>
+              <span><i style="background:#facc15"></i>Loot</span>
+              <span><i style="background:#ef4444"></i>Plague</span>
+            </div>
+          </div>
+          <div class="top-right-btns">
+            <button id="btn-map" class="hud-btn" type="button">Map<span class="key-hint"> [M]</span></button>
+            <button id="btn-inventory" class="hud-btn" type="button">Bag<span class="key-hint"> [Tab]</span></button>
+            <button id="btn-mute" class="hud-btn" type="button">Audio: ON<span class="key-hint"> [U]</span></button>
+          </div>
+        </div>
+
+        <div class="hud-bottom-left panel">
+          <div class="survivor-row">
+            <strong id="survivor-name">Marcus Vance</strong>
+            <div class="status-pills">
+              <span id="pill-stealth" class="status-pill">STAND</span>
+              <span id="pill-flash" class="status-pill active">LIGHT ON</span>
+            </div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-label"><span>HEALTH</span><span id="hp-text">100 / 100</span></div>
+            <div class="bar-track"><div id="hp-fill" class="bar-fill hp"></div></div>
+          </div>
+          <div class="bar-group">
+            <div class="bar-label"><span>STAMINA</span><span id="stam-text">100</span></div>
+            <div class="bar-track">
+              <div id="stam-fill" class="bar-fill stam"></div>
+              <div id="fatigue-shade" class="fatigue-shade"></div>
+            </div>
+          </div>
+          <div id="plague-wrap" class="bar-group hidden">
+            <div class="bar-label"><span class="plague-lbl">BLOOD PLAGUE</span><span id="plague-text">0%</span></div>
+            <div class="bar-track"><div id="plague-fill" class="bar-fill plague"></div></div>
+          </div>
+          <div class="bar-group noise-group">
+            <div class="bar-label"><span>NOISE</span><span></span></div>
+            <div class="bar-track thin"><div id="noise-fill" class="bar-fill noise"></div></div>
+          </div>
+        </div>
+
+        <div class="hud-bottom-center">
+          <div id="reload-banner" class="reload-banner hidden">RELOADING...</div>
+          <div id="combo-meter" class="combo-meter panel">
+            <span class="cpip" data-step="1">1</span>
+            <span class="cpip" data-step="2">2</span>
+            <span class="cpip" data-step="3">3</span>
+            <span class="cfin" data-step="4">FINISHER</span>
+          </div>
+          <div class="weapon-bar panel">
+            <div id="weapon-melee" class="weapon-box"></div>
+            <div id="weapon-ranged" class="weapon-box"></div>
+          </div>
+          <div class="quick-slots">
+            ${(['bandage', 'snacks', 'firecracker', 'molotov'] as ConsumableType[])
+              .map(
+                (k) => `
+              <button class="qslot panel" data-slot="${k}" type="button">
+                <span class="qkey">${CONSUMABLE_META[k].keyHint}</span>
+                <span class="qname">${CONSUMABLE_META[k].short}</span>
+                <strong id="qcount-${k}">0</strong>
+              </button>
+            `,
+              )
+              .join('')}
+          </div>
+        </div>
+
+        <div class="hud-bottom-right">
+          <div id="rucksack-card" class="rucksack-card panel"></div>
+          <div class="controls-mini panel">
+            <span><b>WASD</b> Move</span>
+            <span><b>Shift</b> Sprint / Fast Search</span>
+            <span><b>Space</b> Dodge</span>
+            <span><b>C</b> Crouch</span>
+            <span><b>LMB</b> Combo/Finish</span>
+            <span><b>V</b> Parry</span>
+            <span><b>RMB+LMB</b> Aim/Shoot</span>
+            <span><b>F</b> Finisher</span>
+            <span><b>E</b> Loot/Tower</span>
+            <span><b>Q</b> Throw</span>
+            <span><b>T</b> Light</span>
+            <span><b>M</b> Map</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="victory-banner" class="victory-banner panel hidden">
+        <div class="vic-title">ALL PLAGUE HEARTS DESTROYED</div>
+        <p>Deadfall Valley has been purged of Blood Plague. Keep scavenging or restart for another run.</p>
+        <div class="vic-actions">
+          <button id="btn-vic-continue" class="btn-primary" type="button">Continue Scavenging</button>
+          <button id="btn-vic-restart" class="btn-secondary" type="button">Restart Valley</button>
+        </div>
+      </div>
+
+      <div id="title-overlay" class="modal-backdrop">
+        <div class="title-card panel">
+          <div class="eyebrow">STATE OF DECAY INSPIRED • 2D TACTICAL SURVIVAL</div>
+          <h1>DEADFALL VALLEY</h1>
+          <p class="subtitle">
+            Explore an overgrown valley shrouded in Fog of War. Climb Vantage Towers to reveal districts, scavenge supplies, survive Blood Plague freaks, and purge every Plague Heart.
+          </p>
+          <div class="controls-grid desktop-only">
+            <div><strong>WASD / Shift</strong><span>Move & Sprint</span></div>
+            <div><strong>LMB / V / F</strong><span>3-Hit Finisher / Parry / Exec</span></div>
+            <div><strong>RMB + LMB / R</strong><span>Aim Firearm / Reload</span></div>
+            <div><strong>Space / C / T</strong><span>Dodge / Crouch / Flashlight</span></div>
+            <div><strong>Hold E / Shift+E</strong><span>Search / Climb Tower / Fast Search</span></div>
+            <div><strong>M / Tab / 1-4</strong><span>Tactical Map / Bag / Items</span></div>
+          </div>
+          <div class="controls-grid touch-only">
+            <div><strong>Left Stick + Outer Ring</strong><span>Move & Auto-Sprint</span></div>
+            <div><strong>HIT / PARRY / DODGE</strong><span>3-Hit Finisher, Deflect & Roll</span></div>
+            <div><strong>Right AIM Stick</strong><span>Drag to Aim • Release or Tap FIRE</span></div>
+            <div><strong>CROUCH / LIGHT / RLD / THROW</strong><span>Stealth, Vision, Reload & Grenades</span></div>
+            <div><strong>CLIMB / LOOT / FAST / EXEC</strong><span>Contextual Prompts Near Targets</span></div>
+            <div><strong>Map / Bag / Quick Slots</strong><span>Tap HUD Buttons or Radar</span></div>
+          </div>
+          <button id="btn-start" class="btn-primary large" type="button">ENTER THE VALLEY</button>
+        </div>
+      </div>
+
+      <div id="gameover-overlay" class="modal-backdrop hidden">
+        <div class="title-card panel danger">
+          <div class="eyebrow">SURVIVOR LOST</div>
+          <h1>PERMADEATH</h1>
+          <p id="gameover-stats" class="subtitle">Marcus Vance fell in Deadfall Valley.</p>
+          <button id="btn-restart" class="btn-primary large" type="button">NEW RUN IN VALLEY</button>
+        </div>
+      </div>
+    `;
+    this.root.appendChild(container);
+
+    this.hudLayer = container.querySelector('#hud-layer')!;
+    this.titleOverlay = this.root.querySelector('#title-overlay')!;
+    this.gameOverOverlay = this.root.querySelector('#gameover-overlay')!;
+    this.victoryBanner = this.root.querySelector('#victory-banner')!;
+    this.minimapCanvas = this.root.querySelector('#minimap-canvas')!;
+    this.minimapCtx = this.minimapCanvas.getContext('2d')!;
+
+    for (const r of ['food', 'meds', 'ammo', 'materials', 'fuel'] as ResourceType[]) {
+      this.resEls[r] = this.root.querySelector(`#res-${r}`)!;
+    }
+    this.heartsEl = this.root.querySelector('#hud-hearts')!;
+    this.towersEl = this.root.querySelector('#hud-towers')!;
+    this.timeEl = this.root.querySelector('#hud-time')!;
+    this.killsEl = this.root.querySelector('#hud-kills')!;
+    this.sectorBanner = this.root.querySelector('#sector-banner')!;
+    this.autosavePill = this.root.querySelector('#autosave-pill')!;
+    this.hpFill = this.root.querySelector('#hp-fill')!;
+    this.hpText = this.root.querySelector('#hp-text')!;
+    this.stamFill = this.root.querySelector('#stam-fill')!;
+    this.fatigueShade = this.root.querySelector('#fatigue-shade')!;
+    this.stamText = this.root.querySelector('#stam-text')!;
+    this.plagueWrap = this.root.querySelector('#plague-wrap')!;
+    this.plagueFill = this.root.querySelector('#plague-fill')!;
+    this.plagueText = this.root.querySelector('#plague-text')!;
+    this.noiseFill = this.root.querySelector('#noise-fill')!;
+    this.stealthPill = this.root.querySelector('#pill-stealth')!;
+    this.flashPill = this.root.querySelector('#pill-flash')!;
+    this.locationBadge = this.root.querySelector('#hud-location')!;
+    this.weaponMeleeEl = this.root.querySelector('#weapon-melee')!;
+    this.weaponRangedEl = this.root.querySelector('#weapon-ranged')!;
+    this.reloadBanner = this.root.querySelector('#reload-banner')!;
+    this.comboMeter = this.root.querySelector('#combo-meter')!;
+    this.rucksackCard = this.root.querySelector('#rucksack-card')!;
+    this.muteBtn = this.root.querySelector('#btn-mute')!;
+
+    for (const k of ['bandage', 'snacks', 'firecracker', 'molotov'] as ConsumableType[]) {
+      const el = this.root.querySelector(`.qslot[data-slot="${k}"]`) as HTMLElement;
+      const count = this.root.querySelector(`#qcount-${k}`) as HTMLElement;
+      el.addEventListener('click', () => this.actions.onSelectQuickSlot(k));
+      this.quickSlotEls[k] = { el, count };
+    }
+
+    this.root.querySelector('#btn-start')!.addEventListener('click', () => this.actions.onStartGame());
+    this.root.querySelector('#btn-restart')!.addEventListener('click', () => this.actions.onRestartGame());
+    this.root
+      .querySelector('#btn-vic-continue')!
+      .addEventListener('click', () => this.actions.onContinueAfterVictory());
+    this.root
+      .querySelector('#btn-vic-restart')!
+      .addEventListener('click', () => this.actions.onRestartGame());
+    this.muteBtn.addEventListener('click', () => this.actions.onToggleMute());
+    this.root
+      .querySelector('#btn-inventory')!
+      .addEventListener('click', () => this.actions.onOpenInventory());
+    this.root
+      .querySelector('#btn-map')!
+      .addEventListener('click', () => this.actions.onOpenMap());
+    this.root
+      .querySelector('.minimap-frame')!
+      .addEventListener('click', () => this.actions.onOpenMap());
+  }
+
+  public showTitle(show: boolean): void {
+    this.titleOverlay.classList.toggle('hidden', !show);
+    this.hudLayer.classList.toggle('hidden', show);
+  }
+
+  public showGameOver(show: boolean, summary = ''): void {
+    this.gameOverOverlay.classList.toggle('hidden', !show);
+    if (summary) {
+      const p = this.root.querySelector('#gameover-stats');
+      if (p) p.textContent = summary;
+    }
+  }
+
+  public showVictory(show: boolean): void {
+    this.victoryBanner.classList.toggle('hidden', !show);
+  }
+
+  public setMuted(muted: boolean): void {
+    this.muteBtn.innerHTML = muted
+      ? 'Audio: OFF<span class="key-hint"> [U]</span>'
+      : 'Audio: ON<span class="key-hint"> [U]</span>';
+  }
+
+  public showSectorBanner(title: string, subtitle: string): void {
+    this.sectorBanner.innerHTML = `<strong>${title}</strong><span>${subtitle}</span>`;
+    this.sectorBanner.classList.remove('hidden');
+    this.sectorBannerTimer = 4.2;
+  }
+
+  public showAutoSaveNotice(text = 'Auto-saved'): void {
+    this.autosavePill.textContent = text;
+    this.autosavePill.classList.remove('hidden');
+    this.autosaveTimer = 2.0;
+  }
+
+  public tickBanner(dt: number): void {
+    if (this.sectorBannerTimer > 0) {
+      this.sectorBannerTimer -= dt;
+      if (this.sectorBannerTimer <= 0) {
+        this.sectorBanner.classList.add('hidden');
+      }
+    }
+    if (this.autosaveTimer > 0) {
+      this.autosaveTimer -= dt;
+      if (this.autosaveTimer <= 0) {
+        this.autosavePill.classList.add('hidden');
+      }
+    }
+  }
+
+  public update(
+    player: Survivor,
+    community: CommunityState,
+    noiseLevel: number,
+    world: WorldData,
+    fog: FogOfWar,
+    zombies: Zombie[],
+    plagueHearts: PlagueHeart[],
+    currentBuilding: Building | null,
+    timeSeconds = 0,
+  ): void {
+    for (const r of ['food', 'meds', 'ammo', 'materials', 'fuel'] as ResourceType[]) {
+      this.resEls[r].textContent = String(community.resources[r]);
+    }
+
+    this.heartsEl.textContent = `Hearts: ${community.plagueHeartsRemaining}`;
+    this.heartsEl.classList.toggle('cleared', community.plagueHeartsRemaining === 0);
+    this.towersEl.textContent = `Towers: ${community.vantagePointsSurveyed}/${community.vantagePointsTotal}`;
+    this.towersEl.classList.toggle(
+      'cleared',
+      community.vantagePointsSurveyed >= community.vantagePointsTotal,
+    );
+    this.killsEl.textContent = `Zeds: ${community.zombiesKilled}`;
+
+    const phase =
+      community.dayTime < 0.22
+        ? 'NIGHT'
+        : community.dayTime < 0.35
+          ? 'DAWN'
+          : community.dayTime < 0.68
+            ? 'DAY'
+            : community.dayTime < 0.85
+              ? 'DUSK'
+              : 'NIGHT';
+    this.timeEl.textContent = `DAY ${community.dayNumber} • ${phase}`;
+
+    this.locationBadge.textContent = currentBuilding
+      ? currentBuilding.name
+      : 'Deadfall Valley Streets';
+
+    this.hpFill.style.width = `${Math.max(0, (player.hp / player.maxHp) * 100)}%`;
+    this.hpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
+
+    this.stamFill.style.width = `${Math.max(0, (player.stamina / player.maxStamina) * 100)}%`;
+    this.fatigueShade.style.width = `${Math.max(0, 100 - player.fatigueCap)}%`;
+    this.stamText.textContent = `${Math.round(player.stamina)} / ${Math.round(player.fatigueCap)}`;
+
+    if (player.plagueInfection > 0.5) {
+      this.plagueWrap.classList.remove('hidden');
+      this.plagueFill.style.width = `${Math.min(100, player.plagueInfection)}%`;
+      this.plagueText.textContent = `${Math.round(player.plagueInfection)}%`;
+    } else {
+      this.plagueWrap.classList.add('hidden');
+    }
+
+    this.noiseFill.style.width = `${Math.min(100, noiseLevel * 100)}%`;
+    this.stealthPill.textContent = player.isCrouching ? 'CROUCH' : player.isSprinting ? 'SPRINT' : 'STAND';
+    this.stealthPill.classList.toggle('stealth', player.isCrouching);
+    this.flashPill.textContent = player.flashlightOn ? 'LIGHT ON' : 'LIGHT OFF';
+    this.flashPill.classList.toggle('active', player.flashlightOn);
+
+    this.reloadBanner.classList.toggle('hidden', player.reloadTimer <= 0);
+
+    const step = player.comboStep;
+    this.comboMeter.classList.toggle('finisher-ready', step === 3);
+    this.comboMeter.querySelectorAll('.cpip').forEach((el) => {
+      const s = Number((el as HTMLElement).dataset.step);
+      el.classList.toggle('lit', step >= s);
+    });
+    const finEl = this.comboMeter.querySelector('.cfin');
+    if (finEl) {
+      finEl.classList.toggle('lit', step === 3);
+    }
+    this.weaponMeleeEl.innerHTML = `
+      <span class="wlabel">MELEE</span>
+      <strong>${player.meleeWeapon.name}</strong>
+      <small>DMG ${player.meleeWeapon.damage} • DUR ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
+    `;
+    this.weaponRangedEl.innerHTML = `
+      <span class="wlabel">SIDEARM<span class="key-hint"> [RMB]</span></span>
+      <strong>${player.rangedWeapon.name}</strong>
+      <small class="ammo-readout">${player.rangedWeapon.ammoInMag} / ${player.rangedWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
+    `;
+
+    for (const k of ['bandage', 'snacks', 'firecracker', 'molotov'] as ConsumableType[]) {
+      const slot = this.quickSlotEls[k];
+      slot.count.textContent = String(player.consumables[k]);
+      slot.el.classList.toggle('selected', player.selectedQuickSlot === k);
+      slot.el.classList.toggle('empty', player.consumables[k] <= 0);
+    }
+
+    if (player.rucksack) {
+      const meta = RESOURCE_META[player.rucksack.resource];
+      this.rucksackCard.innerHTML = `
+        <span class="r-dot" style="background:${meta.color}"></span>
+        <div>
+          <strong>${player.rucksack.label}</strong>
+          <small>Deliver to Home Base Locker</small>
+        </div>
+      `;
+      this.rucksackCard.classList.add('carrying');
+    } else {
+      this.rucksackCard.innerHTML = `
+        <div>
+          <strong>No Rucksack</strong>
+          <small>Search buildings for bulk supplies</small>
+        </div>
+      `;
+      this.rucksackCard.classList.remove('carrying');
+    }
+
+    this.renderMinimap(world, fog, player, zombies, plagueHearts, timeSeconds);
+  }
+
+  private renderMinimap(
+    world: WorldData,
+    fog: FogOfWar,
+    player: Survivor,
+    zombies: Zombie[],
+    plagueHearts: PlagueHeart[],
+    timeSeconds: number,
+  ): void {
+    const ctx = this.minimapCtx;
+    const mw = this.minimapCanvas.width;
+    const mh = this.minimapCanvas.height;
+
+    // Player-centered zoomed radar (1920 x 1440 world window)
+    const spanW = 1920;
+    const spanH = 1440;
+    const viewX = Math.max(0, Math.min(world.width - spanW, player.pos.x - spanW * 0.5));
+    const viewY = Math.max(0, Math.min(world.height - spanH, player.pos.y - spanH * 0.5));
+    const sx = mw / spanW;
+    const sy = mh / spanH;
+
+    ctx.fillStyle = '#0f161b';
+    ctx.fillRect(0, 0, mw, mh);
+
+    // Roads
+    ctx.fillStyle = '#262d34';
+    for (const r of world.roads) {
+      ctx.fillRect((r.x - viewX) * sx, (r.y - viewY) * sy, r.w * sx, r.h * sy);
+    }
+
+    // Revealed Buildings
+    for (const b of world.buildings) {
+      const cx = b.bounds.x + b.bounds.w * 0.5;
+      const cy = b.bounds.y + b.bounds.h * 0.5;
+      if (!fog.isRevealed(cx, cy)) continue;
+      ctx.fillStyle =
+        b.kind === 'home'
+          ? '#2f6f4e'
+          : b.kind === 'warehouse'
+            ? '#6c262d'
+            : b.cleared
+              ? '#334155'
+              : '#4b5563';
+      ctx.fillRect(
+        (b.bounds.x - viewX) * sx,
+        (b.bounds.y - viewY) * sy,
+        b.bounds.w * sx,
+        b.bounds.h * sy,
+      );
+    }
+
+    // Revealed Unsearched Containers
+    ctx.fillStyle = '#facc15';
+    for (const c of world.containers) {
+      if (c.searched || c.isSupplyLocker) continue;
+      if (!fog.isRevealed(c.pos.x, c.pos.y)) continue;
+      ctx.fillRect((c.pos.x - viewX) * sx - 1.5, (c.pos.y - viewY) * sy - 1.5, 3, 3);
+    }
+
+    // Revealed Plague Hearts
+    for (const ph of plagueHearts) {
+      if (ph.destroyed) continue;
+      if (!fog.isRevealed(ph.pos.x, ph.pos.y)) continue;
+      ctx.fillStyle = '#e11d48';
+      ctx.beginPath();
+      ctx.arc((ph.pos.x - viewX) * sx, (ph.pos.y - viewY) * sy, 4.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Nearby visible zombies
+    ctx.fillStyle = '#f87171';
+    for (const z of zombies) {
+      const dx = z.pos.x - player.pos.x;
+      const dy = z.pos.y - player.pos.y;
+      if (dx * dx + dy * dy < 440 * 440 && z.visibleAlpha > 0.25) {
+        ctx.fillRect((z.pos.x - viewX) * sx - 1.5, (z.pos.y - viewY) * sy - 1.5, 3, 3);
+      }
+    }
+
+    // Composite cropped Fog of War mask
+    const fw = fog.fogCanvas.width;
+    const fh = fog.fogCanvas.height;
+    const srcX = (viewX / world.width) * fw;
+    const srcY = (viewY / world.height) * fh;
+    const srcW = (spanW / world.width) * fw;
+    const srcH = (spanH / world.height) * fh;
+    ctx.drawImage(fog.fogCanvas, srcX, srcY, srcW, srcH, 0, 0, mw, mh);
+
+    // Vantage Points ABOVE fog (pulsing amber beacons if unsurveyed)
+    const pulse = 0.5 + 0.5 * Math.sin(timeSeconds * 4.5);
+    let nearestUnsurveyed: { x: number; y: number } | null = null;
+    let bestVpD2 = Infinity;
+
+    for (const vp of world.vantagePoints) {
+      if (!vp.surveyed) {
+        const d2 = (vp.pos.x - player.pos.x) ** 2 + (vp.pos.y - player.pos.y) ** 2;
+        if (d2 < bestVpD2) {
+          bestVpD2 = d2;
+          nearestUnsurveyed = vp.pos;
+        }
+      }
+      const vx = (vp.pos.x - viewX) * sx;
+      const vy = (vp.pos.y - viewY) * sy;
+      if (vx < -6 || vy < -6 || vx > mw + 6 || vy > mh + 6) continue;
+      ctx.fillStyle = vp.surveyed ? '#14b8a6' : '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(vx, vy, vp.surveyed ? 3 : 3.5 + pulse * 1.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Directional edge pointer to nearest unsurveyed Vantage Point when outside minimap view
+    if (nearestUnsurveyed) {
+      const vx = (nearestUnsurveyed.x - viewX) * sx;
+      const vy = (nearestUnsurveyed.y - viewY) * sy;
+      if (vx < 4 || vx > mw - 4 || vy < 4 || vy > mh - 4) {
+        const ang = Math.atan2(nearestUnsurveyed.y - player.pos.y, nearestUnsurveyed.x - player.pos.x);
+        const ex = mw * 0.5 + Math.cos(ang) * (mw * 0.44);
+        const ey = mh * 0.5 + Math.sin(ang) * (mh * 0.44);
+        ctx.save();
+        ctx.translate(ex, ey);
+        ctx.rotate(ang);
+        ctx.fillStyle = '#f59e0b';
+        ctx.beginPath();
+        ctx.moveTo(5, 0);
+        ctx.lineTo(-3, -3);
+        ctx.lineTo(-3, 3);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Player arrow
+    ctx.save();
+    ctx.translate((player.pos.x - viewX) * sx, (player.pos.y - viewY) * sy);
+    ctx.rotate(player.angle);
+    ctx.fillStyle = '#e2e8f0';
+    ctx.beginPath();
+    ctx.moveTo(5.5, 0);
+    ctx.lineTo(-3.5, -3.5);
+    ctx.lineTo(-3.5, 3.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}

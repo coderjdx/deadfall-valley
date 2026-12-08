@@ -1,0 +1,2586 @@
+import { SoundEngine } from '../audio/SoundEngine';
+import { cloneMelee, cloneRanged, RESOURCE_META } from '../data/catalog';
+import { CombatSystem, type CombatCallbacks } from '../systems/CombatSystem';
+import { FogOfWar } from '../systems/FogOfWar';
+import { NoiseSystem } from '../systems/NoiseSystem';
+import { ParticleSystem } from '../systems/ParticleSystem';
+import {
+  SaveSystem,
+  type SaveData,
+  type SavedContainerState,
+  type SavedDoorState,
+  type SavedPlagueHeartState,
+  type SavedVantageState,
+} from '../systems/SaveSystem';
+import { ScavengeSystem, type InteractionPrompt } from '../systems/ScavengeSystem';
+import { ZombieAI } from '../systems/ZombieAI';
+import type {
+  Building,
+  CommunityState,
+  ConsumableType,
+  Rect,
+  Segment,
+  Survivor,
+  VantagePoint,
+  Zombie,
+} from '../types/game';
+import { HUD } from '../ui/HUD';
+import { InventoryModal } from '../ui/InventoryModal';
+import { MapModal } from '../ui/MapModal';
+import { TouchControls } from '../ui/TouchControls';
+import { Lighting } from '../world/Lighting';
+import { generateNeighborhood } from '../world/NeighborhoodGenerator';
+import { renderTerrainLayer, type WorldData } from '../world/TileMap';
+import { Camera } from './Camera';
+import { AssetLoader } from './AssetLoader';
+import { Input } from './Input';
+import {
+  buildWallSegments,
+  dist,
+  pointInRect,
+  resolveCircleCircle,
+  resolveCircleRect,
+} from './Physics';
+
+export class Game {
+  private canvas: HTMLCanvasElement;
+  private ctx: CanvasRenderingContext2D;
+  private input: Input;
+  private camera: Camera;
+  private sound: SoundEngine;
+  private lighting: Lighting;
+  private noise: NoiseSystem;
+  private particles: ParticleSystem;
+  private combat: CombatSystem;
+  private scavenge: ScavengeSystem;
+  private zombieAI: ZombieAI;
+  private assets: AssetLoader;
+  private fog!: FogOfWar;
+  private hud: HUD;
+  private inventoryModal: InventoryModal;
+  private mapModal: MapModal;
+  private touchControls: TouchControls;
+  private unsubTouchMode: () => void;
+
+  private world!: WorldData;
+  private player!: Survivor;
+  private community!: CommunityState;
+  private wallSegments: Segment[] = [];
+
+  private started = false;
+  private paused = false;
+  private victoryDismissed = false;
+  private elapsedSeconds = 0;
+  private lastFrameMs = 0;
+  private rafId = 0;
+  private viewW = 1280;
+  private viewH = 720;
+  private dpr = 1;
+
+  private currentPrompt: InteractionPrompt | null = null;
+  private stealthTarget: Zombie | null = null;
+  private ghostSpawnTimer = 0;
+  private autoSaveTimer = 0;
+  private readonly autoSaveInterval = 4.0;
+
+  constructor(canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
+    this.canvas = canvas;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('2D Canvas context unavailable');
+    this.ctx = ctx;
+
+    this.input = new Input(canvas);
+    this.camera = new Camera();
+    this.sound = new SoundEngine();
+    this.lighting = new Lighting();
+    this.noise = new NoiseSystem();
+    this.particles = new ParticleSystem();
+    this.combat = new CombatSystem();
+    this.scavenge = new ScavengeSystem();
+    this.zombieAI = new ZombieAI();
+    this.assets = new AssetLoader();
+    void this.assets.loadAll();
+
+    this.hud = new HUD(hudRoot, {
+      onStartGame: () => this.startGame(),
+      onRestartGame: () => this.restartGame(),
+      onContinueAfterVictory: () => {
+        this.victoryDismissed = true;
+        this.hud.showVictory(false);
+        this.saveProgress(true);
+      },
+      onToggleMute: () => {
+        const muted = this.sound.toggleMute();
+        this.hud.setMuted(muted);
+        this.saveProgress(true);
+      },
+      onOpenInventory: () => this.toggleInventory(),
+      onOpenMap: () => this.toggleMap(),
+      onSelectQuickSlot: (slot) => this.handleQuickSlot(slot),
+    });
+
+    this.inventoryModal = new InventoryModal(hudRoot, {
+      onEquipMelee: (idx) => this.equipStashedMelee(idx),
+      onEquipRanged: (idx) => this.equipStashedRanged(idx),
+      onUseItem: (type) => {
+        this.combat.useConsumable(this.player, type, this.particles, this.sound);
+        this.saveProgress(true);
+      },
+      onDropRucksack: () => {
+        if (this.player.rucksack) {
+          this.particles.addFloatingText(this.player.pos, `DROPPED ${this.player.rucksack.label}`, '#94a3b8');
+          this.player.rucksack = null;
+          this.saveProgress(true);
+        }
+      },
+      onNewRun: () => this.restartGame(),
+      onClose: () => this.toggleInventory(false),
+    });
+
+    this.mapModal = new MapModal(hudRoot, () => this.toggleMap(false));
+    this.touchControls = new TouchControls(hudRoot);
+    this.unsubTouchMode = this.input.onTouchModeChange((active) => {
+      if (!active) this.touchControls.reset();
+    });
+
+    const saved = SaveSystem.load();
+    if (saved && saved.player?.alive && this.restoreFromSave(saved)) {
+      if (saved.inGame) {
+        this.started = true;
+        this.paused = false;
+        this.hud.showTitle(false);
+        this.hud.showAutoSaveNotice('Progress restored');
+      }
+    } else {
+      this.initNewRun();
+    }
+
+    this.handleResize();
+    window.addEventListener('resize', this.handleResize);
+    window.addEventListener('beforeunload', this.onPageHideSave);
+    window.addEventListener('pagehide', this.onPageHideSave);
+    document.addEventListener('visibilitychange', this.onVisibilityChange);
+    window.addEventListener('pointerdown', this.onUserGestureUnlockAudio, { passive: true });
+    window.addEventListener('keydown', this.onUserGestureUnlockAudio, { passive: true });
+  }
+
+  private onPageHideSave = (): void => {
+    this.saveProgress(true);
+  };
+
+  private onVisibilityChange = (): void => {
+    if (document.visibilityState === 'hidden') {
+      this.saveProgress(true);
+    }
+  };
+
+  private onUserGestureUnlockAudio = (): void => {
+    if (this.started) {
+      this.sound.unlock();
+    }
+  };
+
+  private handleResize = (): void => {
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    this.viewW = window.innerWidth;
+    this.viewH = window.innerHeight;
+    this.canvas.width = Math.floor(this.viewW * this.dpr);
+    this.canvas.height = Math.floor(this.viewH * this.dpr);
+    this.camera.setViewport(this.viewW, this.viewH);
+  };
+
+  private initNewRun(): void {
+    this.world = generateNeighborhood();
+    this.fog = new FogOfWar(this.world.width, this.world.height);
+    const home = this.world.buildings.find((b) => b.kind === 'home');
+    const homeCenter = home
+      ? { x: home.bounds.x + home.bounds.w * 0.5, y: home.bounds.y + home.bounds.h * 0.5 }
+      : this.world.homeSpawn;
+    this.fog.reset(homeCenter);
+    this.noise = new NoiseSystem();
+    this.particles = new ParticleSystem();
+    this.combat = new CombatSystem();
+    this.zombieAI = new ZombieAI();
+    this.zombieAI.spawnInitialPopulation(this.world.buildings);
+
+    this.player = {
+      id: 'surv_marcus',
+      name: 'Marcus Vance',
+      traits: ['Resourceful', 'Night Watch'],
+      pos: { x: this.world.homeSpawn.x, y: this.world.homeSpawn.y },
+      vel: { x: 0, y: 0 },
+      angle: -Math.PI * 0.5,
+      radius: 13,
+      hp: 100,
+      maxHp: 100,
+      stamina: 100,
+      maxStamina: 100,
+      fatigueCap: 100,
+      plagueInfection: 0,
+      isCrouching: false,
+      isSprinting: false,
+      isAiming: false,
+      aimSteadyTimer: 0,
+      flashlightOn: true,
+      dodgeTimer: 0,
+      dodgeCooldown: 0,
+      dodgeDir: { x: 0, y: 0 },
+      meleeWeapon: cloneMelee('lead_pipe'),
+      rangedWeapon: cloneRanged('pistol_9mm'),
+      stashedMelee: [],
+      stashedRanged: [],
+      ammoReserve: 24,
+      consumables: {
+        bandage: 2,
+        snacks: 2,
+        firecracker: 2,
+        molotov: 1,
+        plague_cure: 0,
+      },
+      selectedQuickSlot: 'firecracker',
+      rucksack: null,
+      attackCooldown: 0,
+      comboStep: 0,
+      comboResetTimer: 0,
+      swingAnimTimer: 0,
+      swingAnimDuration: 0.25,
+      reloadTimer: 0,
+      actionLockTimer: 0,
+      stunTimer: 0,
+      hurtFlashTimer: 0,
+      stepTimer: 0,
+      walkCycle: 0,
+      moveAngle: -Math.PI * 0.5,
+      dodgeDuration: 0.26,
+      lastSwingDir: 1,
+      recoilTimer: 0,
+      muzzleFlashTimer: 0,
+      finisherTimer: 0,
+      isSearching: false,
+      isFastSearching: false,
+      staminaRegenDelay: 0,
+      exhaustedTimer: 0,
+      pendingMelee: null,
+      parryTimer: 0,
+      parryDuration: 0.28,
+      parryCooldown: 0,
+      meleeBuffered: false,
+      comboTargetId: null,
+      alive: true,
+    };
+
+    this.community = {
+      resources: {
+        food: 4,
+        meds: 3,
+        ammo: 3,
+        materials: 4,
+        fuel: 2,
+      },
+      survivorsKilled: 0,
+      zombiesKilled: 0,
+      plagueHeartsRemaining: this.world.plagueHearts.length,
+      vantagePointsSurveyed: 0,
+      vantagePointsTotal: this.world.vantagePoints.length,
+      dayTime: 0.74, // Start at moody dusk
+      dayNumber: 1,
+    };
+
+    this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
+    this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
+    this.victoryDismissed = false;
+    this.hud.showGameOver(false);
+    this.hud.showVictory(false);
+    this.inventoryModal.setOpen(false);
+    this.mapModal.setOpen(false);
+    this.touchControls.reset();
+  }
+
+  public startGame(): void {
+    this.sound.unlock();
+    this.started = true;
+    this.paused = false;
+    this.hud.showTitle(false);
+    (document.activeElement as HTMLElement | null)?.blur();
+    this.saveProgress(true);
+  }
+
+  public restartGame(): void {
+    this.sound.unlock();
+    SaveSystem.clear();
+    this.initNewRun();
+    this.started = true;
+    this.paused = false;
+    this.hud.showTitle(false);
+    (document.activeElement as HTMLElement | null)?.blur();
+    this.saveProgress(true);
+  }
+
+  private toggleInventory(force?: boolean): void {
+    if (!this.started || !this.player.alive) return;
+    const next = force !== undefined ? force : !this.inventoryModal.isOpen;
+    if (next && this.mapModal.isOpen) {
+      this.mapModal.setOpen(false);
+    }
+    this.inventoryModal.setOpen(next, this.player);
+    this.paused = next || this.mapModal.isOpen;
+    if (next) {
+      this.touchControls.reset();
+    } else {
+      (document.activeElement as HTMLElement | null)?.blur();
+    }
+  }
+
+  private toggleMap(force?: boolean): void {
+    if (!this.started || !this.player.alive) return;
+    const next = force !== undefined ? force : !this.mapModal.isOpen;
+    if (next && this.inventoryModal.isOpen) {
+      this.inventoryModal.setOpen(false);
+    }
+    this.mapModal.setOpen(
+      next,
+      this.world,
+      this.player,
+      this.community,
+      this.fog,
+      this.world.plagueHearts,
+      this.elapsedSeconds,
+    );
+    this.paused = next || this.inventoryModal.isOpen;
+    if (next) {
+      this.touchControls.reset();
+    } else {
+      (document.activeElement as HTMLElement | null)?.blur();
+    }
+  }
+
+  private equipStashedMelee(idx: number): void {
+    const picked = this.player.stashedMelee[idx];
+    if (!picked) return;
+    this.player.stashedMelee.splice(idx, 1, this.player.meleeWeapon);
+    this.player.meleeWeapon = picked;
+    this.saveProgress(true);
+  }
+
+  private equipStashedRanged(idx: number): void {
+    const picked = this.player.stashedRanged[idx];
+    if (!picked) return;
+    this.player.stashedRanged.splice(idx, 1, this.player.rangedWeapon);
+    this.player.rangedWeapon = picked;
+    this.saveProgress(true);
+  }
+
+  private handleQuickSlot(slot: ConsumableType): void {
+    if (slot === 'bandage' || slot === 'snacks' || slot === 'plague_cure') {
+      this.combat.useConsumable(this.player, slot, this.particles, this.sound);
+    } else {
+      this.player.selectedQuickSlot = slot;
+    }
+    this.saveProgress(true);
+  }
+
+  public startLoop(): void {
+    this.lastFrameMs = performance.now();
+    const tick = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrameMs) / 1000));
+      this.lastFrameMs = now;
+      this.update(dt);
+      this.render();
+      this.input.clearFrame();
+      this.touchControls.clearFrame();
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  public saveProgress(silent = false): void {
+    if (!this.started || !this.player || !this.player.alive) return;
+
+    const containers: Record<string, SavedContainerState> = {};
+    for (const c of this.world.containers) {
+      if (c.isSupplyLocker) continue;
+      if (c.searched || c.searchProgress > 0 || c.crashed) {
+        containers[c.id] = {
+          searched: c.searched,
+          searchProgress: c.searchProgress,
+          crashed: c.crashed,
+          containsRucksack: c.containsRucksack ? { ...c.containsRucksack } : null,
+          items: c.items.map((item) => ({ ...item })),
+        };
+      }
+    }
+
+    const doors: Record<string, SavedDoorState> = {};
+    for (const d of this.world.doors) {
+      if (d.isOpen || d.broken || d.hp < d.maxHp) {
+        doors[d.id] = {
+          isOpen: d.isOpen,
+          hp: d.hp,
+          broken: d.broken,
+        };
+      }
+    }
+
+    const vantagePoints: Record<string, SavedVantageState> = {};
+    for (const vp of this.world.vantagePoints) {
+      if (vp.surveyed || vp.surveyProgress > 0) {
+        vantagePoints[vp.id] = {
+          surveyed: vp.surveyed,
+          surveyProgress: vp.surveyProgress,
+        };
+      }
+    }
+
+    const plagueHearts: Record<string, SavedPlagueHeartState> = {};
+    for (const ph of this.world.plagueHearts) {
+      plagueHearts[ph.id] = {
+        hp: ph.hp,
+        nextWaveThreshold: ph.nextWaveThreshold,
+        destroyed: ph.destroyed,
+      };
+    }
+
+    const p = this.player;
+    const data: SaveData = {
+      version: SaveSystem.version,
+      savedAt: Date.now(),
+      inGame: this.started,
+      victoryDismissed: this.victoryDismissed,
+      elapsedSeconds: this.elapsedSeconds,
+      muted: this.sound.muted,
+      player: {
+        pos: { x: Math.round(p.pos.x * 10) / 10, y: Math.round(p.pos.y * 10) / 10 },
+        angle: Math.round(p.angle * 1000) / 1000,
+        hp: Math.round(p.hp * 10) / 10,
+        maxHp: p.maxHp,
+        stamina: Math.round(p.stamina * 10) / 10,
+        maxStamina: p.maxStamina,
+        fatigueCap: Math.round(p.fatigueCap * 10) / 10,
+        plagueInfection: Math.round(p.plagueInfection * 10) / 10,
+        isCrouching: p.isCrouching,
+        flashlightOn: p.flashlightOn,
+        ammoReserve: p.ammoReserve,
+        selectedQuickSlot: p.selectedQuickSlot,
+        alive: p.alive,
+        meleeWeapon: { ...p.meleeWeapon },
+        rangedWeapon: { ...p.rangedWeapon },
+        stashedMelee: p.stashedMelee.map((w) => ({ ...w })),
+        stashedRanged: p.stashedRanged.map((w) => ({ ...w })),
+        consumables: { ...p.consumables },
+        rucksack: p.rucksack ? { ...p.rucksack } : null,
+      },
+      community: {
+        ...this.community,
+        resources: { ...this.community.resources },
+      },
+      world: {
+        buildingsCleared: this.world.buildings.filter((b) => b.cleared).map((b) => b.id),
+        containers,
+        doors,
+        vantagePoints,
+        plagueHearts,
+      },
+      zombies: this.zombieAI.exportZombies(),
+      fogGrid: this.fog.serializeGrid(),
+    };
+
+    const ok = SaveSystem.save(data);
+    if (ok && !silent) {
+      this.hud.showAutoSaveNotice('Auto-saved');
+    }
+  }
+
+  private restoreFromSave(save: SaveData): boolean {
+    try {
+      this.initNewRun();
+
+      const sp = save.player;
+      const p = this.player;
+      p.pos.x = Math.max(p.radius, Math.min(this.world.width - p.radius, Number(sp.pos.x) || p.pos.x));
+      p.pos.y = Math.max(p.radius, Math.min(this.world.height - p.radius, Number(sp.pos.y) || p.pos.y));
+      p.angle = typeof sp.angle === 'number' ? sp.angle : p.angle;
+      p.maxHp = Math.max(1, Number(sp.maxHp) || p.maxHp);
+      p.hp = Math.max(1, Math.min(p.maxHp, Number(sp.hp) || p.maxHp));
+      p.maxStamina = Math.max(1, Number(sp.maxStamina) || p.maxStamina);
+      p.fatigueCap = Math.max(45, Math.min(p.maxStamina, Number(sp.fatigueCap) || p.maxStamina));
+      p.stamina = Math.max(0, Math.min(p.fatigueCap, Number(sp.stamina) ?? p.fatigueCap));
+      p.plagueInfection = Math.max(0, Math.min(99, Number(sp.plagueInfection) || 0));
+      p.isCrouching = Boolean(sp.isCrouching);
+      p.flashlightOn = sp.flashlightOn !== undefined ? Boolean(sp.flashlightOn) : true;
+      p.ammoReserve = Math.max(0, Number(sp.ammoReserve) || 0);
+      if (sp.selectedQuickSlot) p.selectedQuickSlot = sp.selectedQuickSlot;
+      p.alive = Boolean(sp.alive);
+      if (sp.meleeWeapon) p.meleeWeapon = { ...sp.meleeWeapon };
+      if (sp.rangedWeapon) p.rangedWeapon = { ...sp.rangedWeapon };
+      if (Array.isArray(sp.stashedMelee)) p.stashedMelee = sp.stashedMelee.map((w) => ({ ...w }));
+      if (Array.isArray(sp.stashedRanged)) p.stashedRanged = sp.stashedRanged.map((w) => ({ ...w }));
+      if (sp.consumables) p.consumables = { ...p.consumables, ...sp.consumables };
+      p.rucksack = sp.rucksack ? { ...sp.rucksack } : null;
+
+      const sc = save.community;
+      this.community = {
+        ...this.community,
+        ...sc,
+        resources: { ...this.community.resources, ...(sc.resources || {}) },
+      };
+
+      this.elapsedSeconds = Math.max(0, Number(save.elapsedSeconds) || 0);
+      this.victoryDismissed = Boolean(save.victoryDismissed);
+      this.sound.muted = Boolean(save.muted);
+      this.hud.setMuted(this.sound.muted);
+
+      const clearedSet = new Set(save.world.buildingsCleared || []);
+      for (const b of this.world.buildings) {
+        b.cleared = clearedSet.has(b.id);
+      }
+
+      const savedContainers = save.world.containers || {};
+      for (const c of this.world.containers) {
+        const scState = savedContainers[c.id];
+        if (!scState || c.isSupplyLocker) continue;
+        c.searched = Boolean(scState.searched);
+        c.searchProgress = Math.max(0, Math.min(1, Number(scState.searchProgress) || 0));
+        c.crashed = Boolean(scState.crashed);
+        c.containsRucksack = scState.containsRucksack ? { ...scState.containsRucksack } : null;
+        if (Array.isArray(scState.items)) {
+          c.items = scState.items.map((item) => ({ ...item }));
+        }
+      }
+
+      const savedDoors = save.world.doors || {};
+      for (const d of this.world.doors) {
+        const sd = savedDoors[d.id];
+        if (!sd) continue;
+        d.isOpen = Boolean(sd.isOpen);
+        d.openProgress = d.isOpen ? 1 : 0;
+        d.hp = typeof sd.hp === 'number' ? sd.hp : d.hp;
+        d.broken = Boolean(sd.broken);
+      }
+
+      const savedVantage = save.world.vantagePoints || {};
+      for (const vp of this.world.vantagePoints) {
+        const sv = savedVantage[vp.id];
+        if (!sv) continue;
+        vp.surveyed = Boolean(sv.surveyed);
+        vp.surveyProgress = Math.max(0, Math.min(1, Number(sv.surveyProgress) || 0));
+      }
+
+      const savedHearts = save.world.plagueHearts || {};
+      for (const ph of this.world.plagueHearts) {
+        const sh = savedHearts[ph.id];
+        if (!sh) continue;
+        ph.hp = Math.max(0, Number(sh.hp) || 0);
+        ph.nextWaveThreshold = typeof sh.nextWaveThreshold === 'number' ? sh.nextWaveThreshold : ph.nextWaveThreshold;
+        ph.destroyed = Boolean(sh.destroyed) || ph.hp <= 0;
+      }
+
+      this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
+
+      if (Array.isArray(save.zombies)) {
+        this.zombieAI.restoreZombies(save.zombies);
+      }
+
+      if (!this.fog.deserializeGrid(save.fogGrid)) {
+        this.fog.revealCircle(p.pos.x, p.pos.y, 440);
+      }
+
+      this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
+      if (this.community.plagueHeartsRemaining === 0 && !this.victoryDismissed) {
+        this.hud.showVictory(true);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  public destroy(): void {
+    this.saveProgress(true);
+    cancelAnimationFrame(this.rafId);
+    window.removeEventListener('resize', this.handleResize);
+    window.removeEventListener('beforeunload', this.onPageHideSave);
+    window.removeEventListener('pagehide', this.onPageHideSave);
+    document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    window.removeEventListener('pointerdown', this.onUserGestureUnlockAudio);
+    window.removeEventListener('keydown', this.onUserGestureUnlockAudio);
+    this.unsubTouchMode();
+    this.touchControls.destroy();
+    this.input.destroy();
+  }
+
+  private getCombatCallbacks(): CombatCallbacks {
+    return {
+      onZombieKilled: (_z, _stealth) => {
+        this.community.zombiesKilled += 1;
+        this.saveProgress(true);
+      },
+      onPlagueHeartDamaged: (ph, damage) => {
+        if (ph.destroyed) return;
+        ph.hp = Math.max(0, ph.hp - damage);
+        const ratio = ph.hp / ph.maxHp;
+        if (ratio <= ph.nextWaveThreshold && ph.hp > 0) {
+          ph.nextWaveThreshold -= 0.32;
+          this.zombieAI.spawnPlagueWave(ph.pos, 4);
+          this.particles.addFloatingText(ph.pos, 'PLAGUE WAVE!', '#e11d48');
+          this.sound.playScreamerShriek();
+          this.noise.emit(ph.pos, 500, 'zombie', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+        }
+        if (ph.hp <= 0) {
+          ph.destroyed = true;
+          this.community.plagueHeartsRemaining = Math.max(0, this.community.plagueHeartsRemaining - 1);
+          this.sound.playMolotov();
+          this.camera.addShake(0.6);
+          this.particles.spawnBlood(ph.pos, 0, 26, true);
+          this.particles.addDecal(ph.pos, 'plague', 54);
+          this.particles.addFloatingText(ph.pos, 'PLAGUE HEART DESTROYED!', '#6ee7b7');
+          this.player.consumables.plague_cure += 1;
+          this.player.ammoReserve += 16;
+          // Stun/kill nearby plague guards
+          for (const z of this.zombieAI.zombies) {
+            if (z.isPlagueGuard && dist(z.pos, ph.pos) < 340) {
+              z.hp = 0;
+              this.community.zombiesKilled += 1;
+              this.particles.spawnBlood(z.pos, 0, 8, true);
+            }
+          }
+          if (this.community.plagueHeartsRemaining === 0 && !this.victoryDismissed) {
+            this.hud.showVictory(true);
+          } else if (this.community.plagueHeartsRemaining > 0) {
+            this.hud.showSectorBanner(
+              'PLAGUE HEART DESTROYED',
+              `${this.community.plagueHeartsRemaining} Plague Heart remaining in Deadfall Valley`,
+            );
+          }
+          this.saveProgress(false);
+        } else {
+          this.saveProgress(true);
+        }
+      },
+    };
+  }
+
+  private update(dt: number): void {
+    // Global hotkeys
+    if (this.input.wasPressed('KeyU')) {
+      const muted = this.sound.toggleMute();
+      this.hud.setMuted(muted);
+    }
+
+    if (this.input.wasPressed('KeyM')) {
+      this.toggleMap();
+    }
+
+    if (this.input.wasPressed('Tab') || this.input.wasPressed('KeyI')) {
+      this.toggleInventory();
+    } else if (this.input.wasPressed('Escape')) {
+      if (this.inventoryModal.isOpen) this.toggleInventory(false);
+      else if (this.mapModal.isOpen) this.toggleMap(false);
+    }
+
+    if (!this.started) {
+      // Gentle atmospheric camera sway on title screen
+      this.elapsedSeconds += dt;
+      this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
+      this.updateTouchControlsHUD(false);
+      return;
+    }
+
+    if (this.paused) {
+      this.updateTouchControlsHUD(false);
+      if (this.mapModal.isOpen) {
+        this.elapsedSeconds += dt;
+        this.mapModal.render(
+          this.world,
+          this.player,
+          this.community,
+          this.fog,
+          this.world.plagueHearts,
+          this.elapsedSeconds,
+        );
+      }
+      return;
+    }
+
+    if (!this.player.alive) {
+      this.updateTouchControlsHUD(false);
+      return;
+    }
+
+    this.elapsedSeconds += dt;
+
+    // Gentle day/night cycle progression (1 full day ~ 8 minutes)
+    this.community.dayTime += dt / 480;
+    if (this.community.dayTime >= 1) {
+      this.community.dayTime -= 1;
+      this.community.dayNumber += 1;
+    }
+
+    // Rebuild wall segments if doors opened/closed
+    this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
+
+    if (this.combat.hitStopTimer > 0) {
+      this.combat.hitStopTimer -= dt;
+      this.particles.update(dt * 0.25);
+      return;
+    }
+
+    this.updatePlayer(dt);
+
+    const home = this.world.buildings.find((b) => b.kind === 'home');
+    const safeCenter = home
+      ? { x: home.bounds.x + home.bounds.w * 0.5, y: home.bounds.y + home.bounds.h * 0.5 }
+      : this.world.homeSpawn;
+    const safeRadius = home?.safeRadius ?? 290;
+
+    const callbacks = this.getCombatCallbacks();
+
+    this.combat.update(
+      dt,
+      this.player,
+      this.zombieAI.zombies,
+      this.world.plagueHearts,
+      this.wallSegments,
+      this.noise,
+      this.particles,
+      this.sound,
+      this.camera,
+      callbacks,
+      this.elapsedSeconds,
+    );
+
+    if (this.combat.activeFinisher) {
+      this.resolvePlayerCollisions(this.player.pos, this.player.radius);
+    }
+
+    this.zombieAI.update(
+      dt,
+      this.player,
+      this.world.walls,
+      this.world.fences,
+      this.world.doors,
+      this.world.bushes,
+      this.world.plagueHearts,
+      this.wallSegments,
+      this.noise,
+      this.particles,
+      this.sound,
+      this.camera,
+      this.combat,
+      this.world.width,
+      this.world.height,
+      this.elapsedSeconds,
+      safeCenter,
+      safeRadius,
+    );
+
+    // Update Plague Heart pulse & zombie visibility fade behind walls
+    for (const ph of this.world.plagueHearts) {
+      ph.pulsePhase += dt * 3.8;
+      if (ph.hurtFlashTimer > 0) ph.hurtFlashTimer = Math.max(0, ph.hurtFlashTimer - dt);
+    }
+
+    for (const z of this.zombieAI.zombies) {
+      const visible = this.lighting.isPointVisibleToPlayer(
+        this.player.pos,
+        z.pos,
+        this.wallSegments,
+        620,
+      );
+      const targetA = visible ? 1 : 0;
+      z.visibleAlpha += (targetA - z.visibleAlpha) * Math.min(1, dt * 14);
+    }
+
+    // Update building roof fade when player enters/exits & door swing animations
+    let insideBuilding: Building | null = null;
+    for (const b of this.world.buildings) {
+      const inside = pointInRect(this.player.pos, b.bounds);
+      if (inside) insideBuilding = b;
+      const targetAlpha = inside ? 0.08 : 1;
+      b.roofAlpha += (targetAlpha - b.roofAlpha) * Math.min(1, dt * 10);
+    }
+
+    for (const d of this.world.doors) {
+      if (d.broken) continue;
+      const targetOpen = d.isOpen ? 1 : 0;
+      d.openProgress += (targetOpen - d.openProgress) * Math.min(1, dt * 9);
+    }
+
+    // Reveal local Fog of War around player & animate tower survey sweeps
+    this.fog.revealCircle(this.player.pos.x, this.player.pos.y, 340);
+    for (const vp of this.world.vantagePoints) {
+      if (vp.sweepAnimTimer > 0) {
+        vp.sweepAnimTimer = Math.max(0, vp.sweepAnimTimer - dt);
+      }
+    }
+
+    this.hud.tickBanner(dt);
+    this.noise.update(dt);
+    this.particles.update(dt);
+
+    // Check Blood Plague 100% or HP 0
+    if (this.player.plagueInfection >= 100) {
+      this.player.hp = 0;
+    }
+    if (this.player.hp <= 0 && this.player.alive) {
+      this.player.alive = false;
+      SaveSystem.clear();
+      this.community.survivorsKilled += 1;
+      this.hud.showGameOver(
+        true,
+        `${this.player.name} fell on Day ${this.community.dayNumber} after clearing ${this.community.zombiesKilled} zeds.`,
+      );
+    }
+
+    this.autoSaveTimer += dt;
+    if (this.autoSaveTimer >= this.autoSaveInterval) {
+      this.autoSaveTimer = 0;
+      this.saveProgress(true);
+    }
+
+    const cursorWorld = this.input.isTouchMode
+      ? {
+          x: this.player.pos.x + Math.cos(this.player.angle) * (this.player.isAiming ? 260 : 120),
+          y: this.player.pos.y + Math.sin(this.player.angle) * (this.player.isAiming ? 260 : 120),
+        }
+      : this.camera.screenToWorld(this.input.mouseScreen);
+    this.camera.update(
+      dt,
+      this.player.pos,
+      cursorWorld,
+      this.player.isAiming,
+      this.world.width,
+      this.world.height,
+    );
+
+    this.hud.update(
+      this.player,
+      this.community,
+      this.noise.playerNoiseLevel,
+      this.world,
+      this.fog,
+      this.zombieAI.zombies,
+      this.world.plagueHearts,
+      insideBuilding,
+      this.elapsedSeconds,
+    );
+
+    this.updateTouchControlsHUD(true);
+  }
+
+  private updatePlayer(dt: number): void {
+    const p = this.player;
+    const callbacks = this.getCombatCallbacks();
+
+    // Timers
+    if (p.attackCooldown > 0) p.attackCooldown = Math.max(0, p.attackCooldown - dt);
+    if (p.dodgeCooldown > 0) p.dodgeCooldown = Math.max(0, p.dodgeCooldown - dt);
+    if (p.actionLockTimer > 0) p.actionLockTimer = Math.max(0, p.actionLockTimer - dt);
+    if (p.stunTimer > 0) p.stunTimer = Math.max(0, p.stunTimer - dt);
+    if (p.hurtFlashTimer > 0) p.hurtFlashTimer = Math.max(0, p.hurtFlashTimer - dt);
+    if (p.swingAnimTimer > 0) p.swingAnimTimer = Math.max(0, p.swingAnimTimer - dt);
+    if (p.recoilTimer > 0) p.recoilTimer = Math.max(0, p.recoilTimer - dt);
+    if (p.muzzleFlashTimer > 0) p.muzzleFlashTimer = Math.max(0, p.muzzleFlashTimer - dt);
+    if (p.finisherTimer > 0) p.finisherTimer = Math.max(0, p.finisherTimer - dt);
+    if (p.staminaRegenDelay > 0) p.staminaRegenDelay = Math.max(0, p.staminaRegenDelay - dt);
+    if (p.exhaustedTimer > 0) p.exhaustedTimer = Math.max(0, p.exhaustedTimer - dt);
+    if (p.parryTimer > 0) p.parryTimer = Math.max(0, p.parryTimer - dt);
+    if (p.parryCooldown > 0) p.parryCooldown = Math.max(0, p.parryCooldown - dt);
+    if (p.comboResetTimer > 0) {
+      p.comboResetTimer -= dt;
+      if (p.comboResetTimer <= 0) {
+        p.comboStep = 0;
+        p.comboTargetId = null;
+      }
+    }
+
+    if (this.combat.activeFinisher) {
+      this.stealthTarget = null;
+      this.currentPrompt = null;
+      return;
+    }
+
+    // Reload progress
+    if (p.reloadTimer > 0) {
+      p.reloadTimer -= dt;
+      if (p.reloadTimer <= 0) {
+        p.reloadTimer = 0;
+        const needed = p.rangedWeapon.magSize - p.rangedWeapon.ammoInMag;
+        const take = Math.min(needed, p.ammoReserve);
+        p.rangedWeapon.ammoInMag += take;
+        p.ammoReserve -= take;
+      }
+    }
+
+    const tc = this.touchControls;
+    const touchActive = this.input.isTouchMode;
+
+    // Toggles
+    if (this.input.wasPressed('KeyT') || (touchActive && tc.flashlightPressed)) {
+      p.flashlightOn = !p.flashlightOn;
+      this.sound.playEmptyClick();
+    }
+    if (this.input.wasPressed('KeyC') || (touchActive && tc.crouchPressed)) {
+      p.isCrouching = !p.isCrouching;
+    }
+    if (this.input.wasPressed('KeyR') || (touchActive && tc.reloadPressed)) {
+      this.combat.startReload(p, this.sound);
+    }
+
+    // Quick item hotkeys
+    if (this.input.wasPressed('Digit1')) this.handleQuickSlot('bandage');
+    if (this.input.wasPressed('Digit2')) this.handleQuickSlot('snacks');
+    if (this.input.wasPressed('Digit3')) this.handleQuickSlot('firecracker');
+    if (this.input.wasPressed('Digit4')) this.handleQuickSlot('molotov');
+
+    // Movement input (analog touch stick or WASD/Arrows)
+    let mx = 0;
+    let my = 0;
+    if (touchActive) {
+      mx = tc.moveVec.x;
+      my = tc.moveVec.y;
+    } else {
+      if (this.input.isDown('KeyW') || this.input.isDown('ArrowUp')) my -= 1;
+      if (this.input.isDown('KeyS') || this.input.isDown('ArrowDown')) my += 1;
+      if (this.input.isDown('KeyA') || this.input.isDown('ArrowLeft')) mx -= 1;
+      if (this.input.isDown('KeyD') || this.input.isDown('ArrowRight')) mx += 1;
+    }
+
+    const moveMag = Math.hypot(mx, my);
+    const moving = moveMag > 0.001;
+    if (moveMag > 1 || (!touchActive && moving)) {
+      mx /= moveMag;
+      my /= moveMag;
+    }
+
+    // Aiming & facing
+    const cursorWorld = touchActive
+      ? {
+          x: p.pos.x + Math.cos(p.angle) * 210,
+          y: p.pos.y + Math.sin(p.angle) * 210,
+        }
+      : this.camera.screenToWorld(this.input.mouseScreen);
+
+    if (touchActive) {
+      if (tc.shootPressed && tc.releaseAimAngle !== null) {
+        p.angle = tc.releaseAimAngle;
+      } else if (tc.aimActive && tc.aimAngle !== null) {
+        p.angle = tc.aimAngle;
+      } else if (
+        moving &&
+        p.dodgeTimer <= 0 &&
+        p.pendingMelee === null &&
+        p.swingAnimTimer <= 0
+      ) {
+        p.angle = this.lerpAngle(p.angle, Math.atan2(my, mx), Math.min(1, dt * 16));
+      }
+      const aimHeld = tc.aimActive || (tc.shootPressed && tc.releaseAimAngle !== null);
+      p.isAiming = aimHeld && p.dodgeTimer <= 0 && p.stunTimer <= 0;
+    } else {
+      if (this.input.hasMouseMoved) {
+        p.angle = Math.atan2(cursorWorld.y - p.pos.y, cursorWorld.x - p.pos.x);
+      }
+      p.isAiming = this.input.isMouseDown(2) && p.dodgeTimer <= 0 && p.stunTimer <= 0;
+    }
+
+    if (p.isAiming) {
+      p.aimSteadyTimer = Math.min(1, p.aimSteadyTimer + dt * 1.4);
+      p.isCrouching = false;
+    } else {
+      p.aimSteadyTimer = 0;
+    }
+
+    // Dodge roll (Space / DODGE touch button) — can reactively cancel melee windup/recovery
+    if (
+      (this.input.wasPressed('Space') || (touchActive && tc.dodgePressed)) &&
+      p.dodgeCooldown <= 0 &&
+      p.dodgeTimer <= 0 &&
+      p.stunTimer <= 0 &&
+      p.stamina >= 16
+    ) {
+      p.stamina -= 16;
+      p.staminaRegenDelay = 0.52;
+      p.pendingMelee = null;
+      p.meleeBuffered = false;
+      p.parryTimer = 0;
+      p.swingAnimTimer = 0;
+      p.attackCooldown = 0;
+      p.dodgeDuration = 0.26;
+      p.dodgeTimer = 0.26;
+      p.dodgeCooldown = 0.55;
+      p.isCrouching = false;
+      p.dodgeDir = moving
+        ? { x: mx / Math.max(0.001, Math.hypot(mx, my)), y: my / Math.max(0.001, Math.hypot(mx, my)) }
+        : { x: Math.cos(p.angle), y: Math.sin(p.angle) };
+      this.ghostSpawnTimer = 0;
+      this.particles.spawnDust(p.pos, Math.atan2(p.dodgeDir.y, p.dodgeDir.x), 5);
+      this.sound.playMeleeSwing(false);
+    }
+
+    // Sprint
+    const shiftHeld = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
+    const sprintWanted = touchActive ? tc.isSprinting : shiftHeld;
+    const eHeld = touchActive ? tc.interactHeld : this.input.isDown('KeyE');
+    const fastHeld = touchActive ? tc.fastInteractHeld : shiftHeld;
+    p.isSprinting =
+      sprintWanted &&
+      moving &&
+      !p.isAiming &&
+      !p.isCrouching &&
+      !eHeld &&
+      p.pendingMelee === null &&
+      p.swingAnimTimer <= 0 &&
+      p.stamina > 4 &&
+      p.dodgeTimer <= 0;
+
+    if (p.dodgeTimer > 0) {
+      p.dodgeTimer = Math.max(0, p.dodgeTimer - dt);
+      const rollPhase = 1 - p.dodgeTimer / Math.max(0.05, p.dodgeDuration);
+      const speedMult = rollPhase < 0.7 ? 440 : 320;
+      p.vel.x = p.dodgeDir.x * speedMult;
+      p.vel.y = p.dodgeDir.y * speedMult;
+
+      this.ghostSpawnTimer -= dt;
+      if (this.ghostSpawnTimer <= 0) {
+        this.ghostSpawnTimer = 0.045;
+        this.particles.addGhost({
+          pos: { x: p.pos.x, y: p.pos.y },
+          angle: Math.atan2(p.dodgeDir.y, p.dodgeDir.x) + rollPhase * Math.PI * 2,
+          spriteKey: p.isAiming ? 'survivor_gun' : 'survivor_melee',
+          scaleX: 0.88,
+          scaleY: 0.84,
+          life: 0.16,
+          maxLife: 0.16,
+        });
+      }
+    } else if (p.stunTimer > 0 || p.actionLockTimer > 0) {
+      p.vel.x *= Math.exp(-10 * dt);
+      p.vel.y *= Math.exp(-10 * dt);
+    } else {
+      let speed = 175;
+      if (p.isCrouching) speed = 102;
+      else if (p.isAiming) speed = 112;
+      else if (p.isSprinting) speed = 262;
+      if (p.pendingMelee !== null || p.swingAnimTimer > 0) speed *= 0.38;
+      if (p.rucksack) speed *= 0.88;
+
+      if (p.isSprinting) {
+        p.stamina = Math.max(0, p.stamina - 22 * dt);
+        p.staminaRegenDelay = Math.max(p.staminaRegenDelay, 0.35);
+        p.fatigueCap = Math.max(45, p.fatigueCap - 0.85 * dt);
+      } else if (p.staminaRegenDelay <= 0) {
+        const regen = moving ? 14 : 24;
+        p.stamina = Math.min(p.fatigueCap, p.stamina + regen * dt);
+      }
+
+      const targetVx = mx * speed;
+      const targetVy = my * speed;
+      const accel = 1 - Math.exp(-16 * dt);
+      p.vel.x += (targetVx - p.vel.x) * accel;
+      p.vel.y += (targetVy - p.vel.y) * accel;
+    }
+
+    // Sub-stepped movement prevents tunneling through 12px fences & 16px walls during dodge rolls
+    const moveDx = p.vel.x * dt;
+    const moveDy = p.vel.y * dt;
+    const moveDist = Math.hypot(moveDx, moveDy);
+    const steps = Math.max(1, Math.ceil(moveDist / 4));
+    const stepX = moveDx / steps;
+    const stepY = moveDy / steps;
+    for (let s = 0; s < steps; s++) {
+      p.pos.x += stepX;
+      p.pos.y += stepY;
+      this.resolvePlayerCollisions(p.pos, p.radius);
+    }
+
+    // Footstep noise, walk cycle & dust puffs
+    const actualSpeed = Math.hypot(p.vel.x, p.vel.y);
+    if (actualSpeed > 25 && p.dodgeTimer <= 0) {
+      p.walkCycle += actualSpeed * dt * (p.isSprinting ? 0.088 : 0.072);
+      p.moveAngle = Math.atan2(p.vel.y, p.vel.x);
+    }
+    if (actualSpeed > 35 && p.dodgeTimer <= 0) {
+      p.stepTimer -= dt;
+      if (p.stepTimer <= 0) {
+        p.stepTimer = p.isSprinting ? 0.24 : p.isCrouching ? 0.48 : 0.34;
+        this.sound.playFootstep(p.isCrouching);
+        if (p.isSprinting) {
+          this.particles.spawnDust(p.pos, p.moveAngle, 2);
+          this.noise.emit(p.pos, 185, 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+        } else if (!p.isCrouching) {
+          this.noise.emit(p.pos, 72, 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+        }
+      }
+    }
+
+    // Parry (V / PARRY touch button)
+    if (this.input.wasPressed('KeyV') || (touchActive && tc.parryPressed)) {
+      this.combat.performParry(
+        p,
+        this.zombieAI.zombies,
+        this.wallSegments,
+        this.particles,
+        this.sound,
+        this.camera,
+      );
+    }
+
+    // Actions: Throwables (Q), Finisher (F), Attack / Combo / Shoot
+    if ((this.input.wasPressed('KeyQ') || (touchActive && tc.throwPressed)) && p.stunTimer <= 0) {
+      this.combat.throwSelectedItem(p, cursorWorld, this.particles);
+    }
+
+    this.stealthTarget = this.combat.findStealthTarget(p, this.zombieAI.zombies, this.wallSegments);
+    if (
+      (this.input.wasPressed('KeyF') || (touchActive && tc.finisherPressed)) &&
+      this.stealthTarget &&
+      p.stunTimer <= 0
+    ) {
+      this.combat.performStealthOrFinisher(
+        p,
+        this.zombieAI.zombies,
+        this.wallSegments,
+      );
+    }
+
+    if (touchActive) {
+      if (tc.shootPressed && p.stunTimer <= 0) {
+        this.combat.performShoot(
+          p,
+          this.zombieAI.zombies,
+          this.world.plagueHearts,
+          this.wallSegments,
+          this.noise,
+          this.particles,
+          this.sound,
+          this.camera,
+          callbacks,
+          this.elapsedSeconds,
+        );
+      } else if (tc.meleePressed && p.stunTimer <= 0) {
+        this.applyTouchMeleeAutoAim();
+        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+      } else if (
+        p.meleeBuffered &&
+        p.attackCooldown <= 0 &&
+        p.pendingMelee === null &&
+        p.stunTimer <= 0 &&
+        !p.isAiming
+      ) {
+        this.applyTouchMeleeAutoAim();
+        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+      }
+    } else if (this.input.wasMousePressed(0) && p.stunTimer <= 0) {
+      if (p.isAiming) {
+        this.combat.performShoot(
+          p,
+          this.zombieAI.zombies,
+          this.world.plagueHearts,
+          this.wallSegments,
+          this.noise,
+          this.particles,
+          this.sound,
+          this.camera,
+          callbacks,
+          this.elapsedSeconds,
+        );
+      } else {
+        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+      }
+    } else if (
+      p.meleeBuffered &&
+      p.attackCooldown <= 0 &&
+      p.pendingMelee === null &&
+      p.stunTimer <= 0 &&
+      !p.isAiming
+    ) {
+      this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+    }
+
+    // Scavenging / Doors / Supply Locker / Vantage Points
+    this.currentPrompt = this.scavenge.getPrompt(
+      p,
+      this.world.containers,
+      this.world.doors,
+      this.world.vantagePoints,
+      fastHeld,
+      touchActive,
+    );
+    this.scavenge.update(
+      dt,
+      p,
+      this.community,
+      this.world.buildings,
+      this.world.containers,
+      this.world.doors,
+      this.world.vantagePoints,
+      this.world.plagueHearts,
+      this.fog,
+      this.zombieAI.zombies,
+      this.wallSegments,
+      this.noise,
+      this.particles,
+      this.sound,
+      touchActive ? tc.interactPressed : this.input.wasPressed('KeyE'),
+      eHeld,
+      fastHeld,
+      touchActive ? tc.restPressed : this.input.wasPressed('KeyH'),
+      this.elapsedSeconds,
+      (vp, stats) => {
+        this.community.vantagePointsSurveyed += 1;
+        this.camera.addShake(0.18);
+        const parts: string[] = [];
+        if (stats.buildings > 0) parts.push(`${stats.buildings} buildings`);
+        if (stats.containers > 0) parts.push(`${stats.containers} loot spots`);
+        if (stats.hearts > 0) parts.push(`${stats.hearts} Plague Heart!`);
+        const detail = parts.length > 0 ? `Revealed ${parts.join(', ')}` : 'Sector map updated';
+        this.hud.showSectorBanner(`VANTAGE SURVEYED: ${vp.sectorName.toUpperCase()}`, detail);
+        this.saveProgress(false);
+      },
+      () => this.saveProgress(false),
+    );
+  }
+
+  private resolvePlayerCollisions(pos: { x: number; y: number }, radius: number): void {
+    for (let pass = 0; pass < 2; pass++) {
+      for (const w of this.world.walls) resolveCircleRect(pos, radius, w);
+      for (const f of this.world.fences) resolveCircleRect(pos, radius, f);
+      for (const d of this.world.doors) {
+        if (!d.isOpen && !d.broken) resolveCircleRect(pos, radius, d.rect);
+      }
+      for (const v of this.world.vehicles) {
+        const box = this.getVehicleAABB(v.pos, v.size, v.angle);
+        resolveCircleRect(pos, radius, box);
+      }
+      for (const t of this.world.trees) {
+        resolveCircleCircle(pos, radius, t.pos, t.trunkRadius, true);
+      }
+      for (const ph of this.world.plagueHearts) {
+        if (!ph.destroyed) resolveCircleCircle(pos, radius, ph.pos, ph.radius, true);
+      }
+      for (const vp of this.world.vantagePoints) {
+        resolveCircleCircle(pos, radius, vp.pos, vp.radius, true);
+      }
+    }
+    pos.x = Math.max(radius, Math.min(this.world.width - radius, pos.x));
+    pos.y = Math.max(radius, Math.min(this.world.height - radius, pos.y));
+  }
+
+  private lerpAngle(from: number, to: number, t: number): number {
+    let diff = to - from;
+    while (diff > Math.PI) diff -= Math.PI * 2;
+    while (diff < -Math.PI) diff += Math.PI * 2;
+    return from + diff * t;
+  }
+
+  private applyTouchMeleeAutoAim(): void {
+    const p = this.player;
+    let target: Zombie | null = null;
+    if (p.comboTargetId) {
+      const comboZ = this.zombieAI.zombies.find((z) => z.id === p.comboTargetId && z.hp > 0);
+      if (comboZ && comboZ.state !== 'executed' && dist(p.pos, comboZ.pos) <= 115) {
+        target = comboZ;
+      }
+    }
+    if (!target) {
+      let bestDist = 108;
+      for (const z of this.zombieAI.zombies) {
+        if (z.hp <= 0 || z.state === 'executed' || z.visibleAlpha <= 0.2) continue;
+        const d = dist(p.pos, z.pos);
+        if (d < bestDist) {
+          bestDist = d;
+          target = z;
+        }
+      }
+    }
+    if (target) {
+      p.angle = Math.atan2(target.pos.y - p.pos.y, target.pos.x - p.pos.x);
+    }
+  }
+
+  private updateTouchControlsHUD(activeGameplay: boolean): void {
+    const visible = activeGameplay && this.input.isTouchMode;
+    if (!visible) {
+      this.touchControls.updateState({
+        visible: false,
+        comboStep: 0,
+        isCrouching: false,
+        flashlightOn: true,
+        ammoInMag: 0,
+        magSize: 1,
+        ammoReserve: 0,
+        isReloading: false,
+        selectedThrowable: 'firecracker',
+        throwableCount: 0,
+        finisherKind: null,
+        promptKind: null,
+        promptHasRucksack: false,
+        promptProgress: 0,
+        enemyWindingUpNearby: false,
+      });
+      return;
+    }
+
+    const p = this.player;
+    const finisherKind = this.stealthTarget
+      ? this.combat.getFinisherKind(p, this.stealthTarget, this.wallSegments)
+      : null;
+    const selectedThrowable = p.selectedQuickSlot === 'molotov' ? 'molotov' : 'firecracker';
+    const enemyWindingUpNearby = this.zombieAI.zombies.some(
+      (z) =>
+        z.hp > 0 &&
+        z.visibleAlpha > 0.25 &&
+        z.state === 'windup' &&
+        z.type !== 'screamer' &&
+        z.type !== 'bloater' &&
+        dist(p.pos, z.pos) <= z.radius + p.radius + 54,
+    );
+
+    this.touchControls.updateState({
+      visible: true,
+      comboStep: p.comboStep,
+      isCrouching: p.isCrouching,
+      flashlightOn: p.flashlightOn,
+      ammoInMag: p.rangedWeapon.ammoInMag,
+      magSize: p.rangedWeapon.magSize,
+      ammoReserve: p.ammoReserve,
+      isReloading: p.reloadTimer > 0,
+      selectedThrowable,
+      throwableCount: p.consumables[selectedThrowable],
+      finisherKind,
+      promptKind: this.currentPrompt ? this.currentPrompt.kind : null,
+      promptHasRucksack: p.rucksack !== null,
+      promptProgress: this.currentPrompt?.progress ?? 0,
+      enemyWindingUpNearby,
+    });
+  }
+
+  private getVehicleAABB(pos: { x: number; y: number }, size: { x: number; y: number }, angle: number): Rect {
+    const c = Math.abs(Math.cos(angle));
+    const s = Math.abs(Math.sin(angle));
+    const bw = size.x * c + size.y * s;
+    const bh = size.x * s + size.y * c;
+    return { x: pos.x - bw * 0.5, y: pos.y - bh * 0.5, w: bw, h: bh };
+  }
+
+  private render(): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.scale(this.dpr, this.dpr);
+
+    const camX = this.camera.renderX;
+    const camY = this.camera.renderY;
+
+    ctx.save();
+    ctx.translate(-camX, -camY);
+
+    // 1. Terrain & building floors
+    renderTerrainLayer(ctx, this.world, this.assets, camX, camY, this.viewW, this.viewH);
+
+    // 2. Decals (blood splatters, scorch marks)
+    for (const d of this.particles.decals) {
+      ctx.save();
+      ctx.globalAlpha = d.alpha;
+      ctx.fillStyle =
+        d.kind === 'scorch' ? '#141110' : d.kind === 'plague' ? '#7a1222' : '#5e1118';
+      ctx.beginPath();
+      ctx.ellipse(d.pos.x, d.pos.y, d.radius, d.radius * 0.72, d.angle, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 3. Containers & Supply Locker
+    for (const c of this.world.containers) {
+      const halfW = c.size.x * 0.5;
+      const halfH = c.size.y * 0.5;
+      const spriteKey = c.isSupplyLocker ? 'supply_locker' : 'crate_loot';
+      const spr = this.assets.getSprite(spriteKey);
+
+      ctx.save();
+      // Ground drop shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.fillRect(c.pos.x - halfW + 3, c.pos.y - halfH + 4, c.size.x, c.size.y);
+
+      if (spr) {
+        ctx.globalAlpha = c.searched && !c.isSupplyLocker ? 0.62 : 1;
+        ctx.drawImage(spr, c.pos.x - halfW - 2, c.pos.y - halfH - 2, c.size.x + 4, c.size.y + 4);
+      } else {
+        ctx.fillStyle = c.isSupplyLocker ? '#285943' : c.searched ? '#2c3036' : '#5a4a35';
+        ctx.fillRect(c.pos.x - halfW, c.pos.y - halfH, c.size.x, c.size.y);
+      }
+
+      if (c.isSupplyLocker || !c.searched || c.containsRucksack) {
+        ctx.strokeStyle = c.isSupplyLocker
+          ? 'rgba(110, 231, 183, 0.75)'
+          : !c.searched
+            ? 'rgba(250, 204, 21, 0.85)'
+            : RESOURCE_META[c.containsRucksack!.resource].color;
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(c.pos.x - halfW - 2, c.pos.y - halfH - 2, c.size.x + 4, c.size.y + 4);
+      }
+      ctx.restore();
+    }
+
+    // 4. Hazard zones (fire & toxic gas)
+    for (const h of this.combat.hazards) {
+      const fade = Math.min(1, h.timer / 1.2);
+      ctx.save();
+      ctx.globalAlpha = 0.42 * fade;
+      ctx.fillStyle = h.kind === 'fire' ? '#f97316' : '#84cc16';
+      ctx.beginPath();
+      ctx.arc(h.pos.x, h.pos.y, h.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 2.5 Dying zombie corpses (tumbling & fading onto ground)
+    for (const c of this.particles.corpses) {
+      const t = c.life / c.maxLife;
+      const spr = this.assets.getSprite(`zombie_${c.type}` as const);
+      if (!spr) continue;
+      ctx.save();
+      ctx.globalAlpha = Math.min(0.88, t * 1.2);
+      ctx.translate(c.pos.x, c.pos.y);
+      ctx.rotate(c.angle);
+      const flat = 0.65 + t * 0.35;
+      ctx.scale(1.12, flat);
+      const targetH = c.type === 'bloater' ? 48 : 40;
+      const drawW = targetH * (spr.width / Math.max(1, spr.height));
+      ctx.drawImage(spr, -drawW * 0.5, -targetH * 0.5, drawW, targetH);
+      ctx.restore();
+    }
+
+    // 5. Animated hinged Doors
+    for (const d of this.world.doors) {
+      if (d.broken) continue;
+      const hingeX = d.closedRect.x;
+      const hingeY = d.closedRect.y;
+      const swing = d.openProgress * (Math.PI * 0.48);
+      ctx.save();
+      ctx.translate(hingeX, hingeY);
+      ctx.rotate(swing);
+      const len = d.vertical ? d.closedRect.h : d.closedRect.w;
+      const thick = d.vertical ? d.closedRect.w : d.closedRect.h;
+      ctx.fillStyle = '#8b5e34';
+      if (d.vertical) {
+        ctx.fillRect(0, 0, thick, len);
+        ctx.strokeStyle = '#3e2712';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(0, 0, thick, len);
+      } else {
+        ctx.fillRect(0, 0, len, thick);
+        ctx.strokeStyle = '#3e2712';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(0, 0, len, thick);
+      }
+      ctx.restore();
+    }
+
+    // 6. Plague Hearts
+    for (const ph of this.world.plagueHearts) {
+      if (ph.destroyed) continue;
+      const pulse = 1 + Math.sin(ph.pulsePhase) * 0.08;
+      ctx.save();
+      ctx.translate(ph.pos.x, ph.pos.y);
+      ctx.scale(pulse, pulse);
+      const grad = ctx.createRadialGradient(0, 0, 4, 0, 0, ph.radius * 1.65);
+      grad.addColorStop(0, 'rgba(251, 113, 133, 0.72)');
+      grad.addColorStop(0.55, 'rgba(159, 18, 57, 0.45)');
+      grad.addColorStop(1, 'rgba(159, 18, 57, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, ph.radius * 1.65, 0, Math.PI * 2);
+      ctx.fill();
+
+      const heartSpr = this.assets.getSprite('plague_heart');
+      if (heartSpr) {
+        const size = ph.radius * 2.6;
+        ctx.drawImage(heartSpr, -size * 0.5, -size * 0.5, size, size);
+        if (ph.hurtFlashTimer > 0) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.beginPath();
+          ctx.arc(0, 0, ph.radius * 0.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else {
+        ctx.fillStyle = ph.hurtFlashTimer > 0 ? '#ffffff' : '#be123c';
+        ctx.beginPath();
+        ctx.arc(0, 0, ph.radius * 0.78, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 7. Parked Vehicles
+    for (const v of this.world.vehicles) {
+      ctx.save();
+      ctx.translate(v.pos.x, v.pos.y);
+      ctx.rotate(v.angle);
+      // Soft ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+      ctx.fillRect(-v.size.x * 0.5 + 5, -v.size.y * 0.5 + 6, v.size.x, v.size.y);
+
+      const vehKey = `vehicle_${v.kind}` as const;
+      const vehSpr = this.assets.getSprite(vehKey);
+      if (vehSpr) {
+        ctx.drawImage(vehSpr, -v.size.x * 0.56, -v.size.y * 0.58, v.size.x * 1.12, v.size.y * 1.16);
+      } else {
+        ctx.fillStyle = v.color;
+        ctx.fillRect(-v.size.x * 0.5, -v.size.y * 0.5, v.size.x, v.size.y);
+        ctx.strokeStyle = '#111827';
+        ctx.lineWidth = 2;
+        ctx.strokeRect(-v.size.x * 0.5, -v.size.y * 0.5, v.size.x, v.size.y);
+      }
+      ctx.restore();
+    }
+
+    // 7.5 Vantage Points (Survey Towers)
+    for (const vp of this.world.vantagePoints) {
+      this.renderVantagePoint(ctx, vp);
+    }
+
+    // 8. Stealth Bushes (gentle wind sway)
+    const bushSpr = this.assets.getSprite('bush');
+    for (const b of this.world.bushes) {
+      ctx.save();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
+      ctx.beginPath();
+      ctx.arc(b.pos.x + 3, b.pos.y + 4, b.radius * 0.92, 0, Math.PI * 2);
+      ctx.fill();
+      const sway = Math.sin(this.elapsedSeconds * 1.6 + b.pos.x * 0.02 + b.pos.y * 0.01) * 0.035;
+      ctx.translate(b.pos.x, b.pos.y);
+      ctx.rotate(sway);
+      if (bushSpr) {
+        const s = b.radius * 2.25;
+        ctx.drawImage(bushSpr, -s * 0.5, -s * 0.5, s, s);
+      } else {
+        ctx.fillStyle = 'rgba(38, 79, 44, 0.85)';
+        ctx.beginPath();
+        ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 9. Zombies (alpha-faded when behind walls)
+    for (const z of this.zombieAI.zombies) {
+      if (z.visibleAlpha <= 0.03) continue;
+      this.renderZombie(ctx, z);
+    }
+
+    // 9.5 Dodge Roll Ghost Afterimages
+    for (const g of this.particles.ghosts) {
+      const spr = this.assets.getSprite(g.spriteKey);
+      if (!spr) continue;
+      const t = g.life / g.maxLife;
+      ctx.save();
+      ctx.globalAlpha = t * 0.34;
+      ctx.translate(g.pos.x, g.pos.y);
+      ctx.rotate(g.angle);
+      ctx.scale(g.scaleX, g.scaleY);
+      const targetH = 44;
+      const drawW = targetH * (spr.width / Math.max(1, spr.height));
+      ctx.drawImage(spr, -drawW * 0.42, -targetH * 0.5, drawW, targetH);
+      ctx.restore();
+    }
+
+    // 10. Tapered Melee Slash Crescent & Aim Line
+    for (const arc of this.particles.meleeArcs) {
+      const p = 1 - arc.life / arc.maxLife; // 0..1
+      const fade = 1 - p;
+      const dir = arc.swingDir === 0 ? 1 : arc.swingDir;
+      const sweepStart = arc.angle - (arc.arcRad * 0.55) * dir;
+      const sweepEnd = arc.angle + (arc.arcRad * 0.55) * dir;
+      const curTip = sweepStart + (sweepEnd - sweepStart) * Math.min(1, p * 1.45);
+      const trailAngle = sweepStart + (curTip - sweepStart) * Math.max(0, (p - 0.18) * 1.15);
+
+      const a0 = Math.min(trailAngle, curTip);
+      const a1 = Math.max(trailAngle, curTip);
+      if (a1 - a0 > 0.04) {
+        ctx.save();
+        ctx.globalAlpha = fade * (arc.isHeavy ? 0.78 : 0.62);
+        const outerR = arc.range * (arc.isHeavy ? 0.98 : 0.9);
+        const innerR = outerR * (arc.isHeavy ? 0.45 : 0.54);
+        ctx.beginPath();
+        ctx.arc(arc.pos.x, arc.pos.y, outerR, a0, a1, false);
+        ctx.arc(arc.pos.x, arc.pos.y, innerR, a1, a0, true);
+        ctx.closePath();
+        ctx.fillStyle = arc.isHeavy ? 'rgba(250, 204, 21, 0.85)' : arc.color;
+        ctx.fill();
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = arc.isHeavy ? 2.2 : 1.4;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    if (this.player.isAiming && this.player.alive) {
+      ctx.save();
+      ctx.strokeStyle = `rgba(250, 204, 21, ${0.28 + this.player.aimSteadyTimer * 0.35})`;
+      ctx.lineWidth = 1.5;
+      ctx.setLineDash([7, 7]);
+      ctx.beginPath();
+      ctx.moveTo(this.player.pos.x, this.player.pos.y);
+      ctx.lineTo(
+        this.player.pos.x + Math.cos(this.player.angle) * 320,
+        this.player.pos.y + Math.sin(this.player.angle) * 320,
+      );
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 11. Survivor
+    if (this.player.alive) {
+      this.renderSurvivor(ctx, this.player);
+    }
+
+    // 12. Walls (beveled concrete/brick)
+    for (const w of this.world.walls) {
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.32)';
+      ctx.fillRect(w.x + 3, w.y + 3, w.w, w.h);
+      ctx.fillStyle = '#252b33';
+      ctx.fillRect(w.x, w.y, w.w, w.h);
+      ctx.strokeStyle = '#0c1015';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(w.x, w.y, w.w, w.h);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.06)';
+      ctx.fillRect(w.x + 2, w.y + 2, Math.max(0, w.w - 4), 3);
+    }
+
+    // 13. Roofs (textured shingle pattern + building tint, fade on entry)
+    const roofPat = this.assets.getPattern(ctx, 'roof');
+    for (const b of this.world.buildings) {
+      if (b.roofAlpha <= 0.09) continue;
+      ctx.save();
+      ctx.globalAlpha = b.roofAlpha * 0.94;
+      ctx.fillStyle = roofPat ?? b.roofColor;
+      ctx.fillRect(b.bounds.x, b.bounds.y, b.bounds.w, b.bounds.h);
+
+      if (roofPat) {
+        ctx.globalAlpha = b.roofAlpha * 0.36;
+        ctx.fillStyle = b.roofColor;
+        ctx.fillRect(b.bounds.x, b.bounds.y, b.bounds.w, b.bounds.h);
+      }
+
+      ctx.globalAlpha = b.roofAlpha * 0.95;
+      ctx.strokeStyle = 'rgba(0,0,0,0.6)';
+      ctx.lineWidth = 4;
+      ctx.strokeRect(b.bounds.x, b.bounds.y, b.bounds.w, b.bounds.h);
+
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.85)';
+      ctx.font = '700 13px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(b.roofLabel, b.bounds.x + b.bounds.w * 0.5, b.bounds.y + b.bounds.h * 0.5);
+      ctx.restore();
+    }
+
+    // 14. Tree canopies (gentle breeze sway)
+    const treeSpr = this.assets.getSprite('tree_canopy');
+    for (const t of this.world.trees) {
+      // Soft canopy ground shadow
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
+      ctx.beginPath();
+      ctx.arc(t.pos.x + 7, t.pos.y + 9, t.canopyRadius * 0.92, 0, Math.PI * 2);
+      ctx.fill();
+
+      const sway = Math.sin(this.elapsedSeconds * 1.15 + t.pos.x * 0.015) * 0.025;
+      ctx.save();
+      ctx.translate(t.pos.x, t.pos.y);
+      ctx.rotate(sway);
+      if (treeSpr) {
+        const s = t.canopyRadius * 2.3;
+        ctx.drawImage(treeSpr, -s * 0.5, -s * 0.5, s, s);
+      } else {
+        ctx.fillStyle = '#3b2c20';
+        ctx.beginPath();
+        ctx.arc(0, 0, t.trunkRadius, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(26, 56, 33, 0.88)';
+        ctx.beginPath();
+        ctx.arc(0, 0, t.canopyRadius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    // 15. Projectiles & Decoys
+    for (const pr of this.combat.projectiles) {
+      if (pr.isThrowable) {
+        ctx.fillStyle = pr.throwType === 'molotov' ? '#f97316' : '#facc15';
+        ctx.beginPath();
+        ctx.arc(pr.pos.x, pr.pos.y, 5, 0, Math.PI * 2);
+        ctx.fill();
+      } else {
+        ctx.strokeStyle = '#fef08a';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(pr.prevPos.x, pr.prevPos.y);
+        ctx.lineTo(pr.pos.x, pr.pos.y);
+        ctx.stroke();
+      }
+    }
+
+    for (const dec of this.combat.decoys) {
+      ctx.fillStyle = '#facc15';
+      ctx.beginPath();
+      ctx.arc(dec.pos.x, dec.pos.y, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore(); // end world transform for screen-space lighting composite
+
+    // 16. Dynamic 2D Raycast Flashlight & Darkness Overlay
+    this.lighting.render(
+      ctx,
+      camX,
+      camY,
+      this.viewW,
+      this.viewH,
+      this.player.pos,
+      this.player.angle,
+      this.player.flashlightOn,
+      this.wallSegments,
+      this.world.streetLamps,
+      this.combat.hazards,
+      this.world.plagueHearts,
+      this.world.buildings,
+      this.community.dayTime,
+      this.elapsedSeconds,
+    );
+
+    // 17. World-space overlays ABOVE darkness (noise ripples, particles, prompts, floating text)
+    ctx.save();
+    ctx.translate(-camX, -camY);
+
+    for (const r of this.noise.ripples) {
+      ctx.save();
+      ctx.globalAlpha = r.alpha;
+      ctx.strokeStyle = r.color;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(r.pos.x, r.pos.y, r.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    for (const pt of this.particles.particles) {
+      ctx.save();
+      ctx.globalAlpha = (pt.life / pt.maxLife) * pt.alpha;
+      ctx.fillStyle = pt.color;
+      ctx.beginPath();
+      ctx.arc(pt.pos.x, pt.pos.y, pt.size, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    for (const ring of this.particles.impactRings) {
+      const alpha = Math.max(0, ring.life / ring.maxLife);
+      ctx.save();
+      ctx.globalAlpha = alpha * 0.88;
+      ctx.strokeStyle = ring.color;
+      ctx.lineWidth = ring.lineWidth * alpha;
+      ctx.beginPath();
+      ctx.arc(ring.pos.x, ring.pos.y, ring.radius, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Plague Heart HP bar when visible
+    for (const ph of this.world.plagueHearts) {
+      if (ph.destroyed) continue;
+      if (dist(this.player.pos, ph.pos) < 340) {
+        const bw = 64;
+        ctx.fillStyle = 'rgba(0,0,0,0.72)';
+        ctx.fillRect(ph.pos.x - bw * 0.5, ph.pos.y - ph.radius - 16, bw, 7);
+        ctx.fillStyle = '#e11d48';
+        ctx.fillRect(ph.pos.x - bw * 0.5 + 1, ph.pos.y - ph.radius - 15, (bw - 2) * (ph.hp / ph.maxHp), 5);
+      }
+    }
+
+    // Enemy attack telegraphs ABOVE darkness (readable charge cones, ! badges & parry glint)
+    for (const z of this.zombieAI.zombies) {
+      if (z.visibleAlpha <= 0.25 || z.state !== 'windup') continue;
+      const wt = Math.min(1, Math.max(0, 1 - z.stateTimer / Math.max(0.1, z.windupMaxTimer)));
+      const inParryWindow = wt >= 0.56 && z.type !== 'screamer';
+
+      ctx.save();
+      ctx.globalAlpha = z.visibleAlpha;
+
+      if (z.type !== 'screamer') {
+        // Charging ground strike arc
+        ctx.save();
+        ctx.translate(z.pos.x, z.pos.y);
+        ctx.rotate(z.angle);
+        const reach = z.radius + 26;
+        ctx.fillStyle = inParryWindow
+          ? 'rgba(239, 68, 68, 0.28)'
+          : 'rgba(249, 115, 22, 0.18)';
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, reach * (0.45 + 0.55 * wt), -0.58, 0.58);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = inParryWindow ? '#facc15' : '#fb923c';
+        ctx.lineWidth = inParryWindow ? 2.2 : 1.4;
+        ctx.beginPath();
+        ctx.arc(0, 0, reach, -0.58, 0.58);
+        ctx.stroke();
+
+        // 4-point golden-white parry glint star during the active [V] parry window
+        if (inParryWindow) {
+          const gx = z.radius + 10;
+          const glintSize = 7 + Math.sin(this.elapsedSeconds * 34) * 2.5;
+          ctx.translate(gx, 0);
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.moveTo(0, -glintSize);
+          ctx.lineTo(2.4, -2.4);
+          ctx.lineTo(glintSize, 0);
+          ctx.lineTo(2.4, 2.4);
+          ctx.lineTo(0, glintSize);
+          ctx.lineTo(-2.4, 2.4);
+          ctx.lineTo(-glintSize, 0);
+          ctx.lineTo(-2.4, -2.4);
+          ctx.closePath();
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // Bold '!' telegraph alert above zombie head
+      const bobY = z.pos.y - z.radius - 20;
+      ctx.fillStyle = inParryWindow ? '#ef4444' : '#f59e0b';
+      ctx.beginPath();
+      ctx.arc(z.pos.x, bobY, 8.5, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+      ctx.font = '900 12px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText('!', z.pos.x, bobY + 4);
+      ctx.restore();
+    }
+
+    // Stealth/Finisher prompt
+    if (this.stealthTarget && this.player.alive) {
+      const fKind = this.combat.getFinisherKind(this.player, this.stealthTarget, this.wallSegments);
+      const isTouch = this.input.isTouchMode;
+      const label =
+        fKind === 'ground'
+          ? isTouch
+            ? 'EXECUTE'
+            : '[F] EXECUTE'
+          : fKind === 'stagger'
+            ? isTouch
+              ? 'COUNTER FINISH'
+              : '[F] COUNTER FINISH'
+            : isTouch
+              ? 'STEALTH KILL'
+              : '[F] STEALTH KILL';
+      const borderCol =
+        fKind === 'ground' ? '#ef4444' : fKind === 'stagger' ? '#facc15' : '#38bdf8';
+      const textCol =
+        fKind === 'ground' ? '#fca5a5' : fKind === 'stagger' ? '#fde047' : '#7dd3fc';
+      ctx.save();
+      ctx.font = '800 11px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      const bw = Math.max(114, ctx.measureText(label).width + 18);
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+      ctx.fillRect(this.stealthTarget.pos.x - bw * 0.5, this.stealthTarget.pos.y - 38, bw, 20);
+      ctx.strokeStyle = borderCol;
+      ctx.lineWidth = 1.3;
+      ctx.strokeRect(this.stealthTarget.pos.x - bw * 0.5, this.stealthTarget.pos.y - 38, bw, 20);
+      ctx.fillStyle = textCol;
+      ctx.fillText(label, this.stealthTarget.pos.x, this.stealthTarget.pos.y - 24);
+      ctx.restore();
+    }
+
+    // Contextual interaction prompt + search ring
+    if (this.currentPrompt && this.player.alive && this.started) {
+      this.renderPrompt(ctx, this.currentPrompt);
+    }
+
+    // Floating combat & loot texts
+    for (const ft of this.particles.floatingTexts) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, ft.life / 0.4);
+      ctx.font = '800 12px Inter, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillStyle = '#000';
+      ctx.fillText(ft.text, ft.pos.x + 1, ft.pos.y + 1);
+      ctx.fillStyle = ft.color;
+      ctx.fillText(ft.text, ft.pos.x, ft.pos.y);
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Screen-space stagger / damage vignette pulse
+    if (this.player.hurtFlashTimer > 0 && this.player.alive) {
+      const vigAlpha = Math.min(0.42, (this.player.hurtFlashTimer / 0.28) * 0.42);
+      const vg = ctx.createRadialGradient(
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.min(this.viewW, this.viewH) * 0.28,
+        this.viewW * 0.5,
+        this.viewH * 0.5,
+        Math.max(this.viewW, this.viewH) * 0.72,
+      );
+      vg.addColorStop(0, 'rgba(185, 28, 28, 0)');
+      vg.addColorStop(1, `rgba(185, 28, 28, ${vigAlpha.toFixed(3)})`);
+      ctx.fillStyle = vg;
+      ctx.fillRect(0, 0, this.viewW, this.viewH);
+    }
+
+    ctx.restore();
+  }
+
+  private renderVantagePoint(ctx: CanvasRenderingContext2D, vp: VantagePoint): void {
+    ctx.save();
+    ctx.translate(vp.pos.x, vp.pos.y);
+
+    // Concrete foundation pad & shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+    ctx.beginPath();
+    ctx.arc(4, 6, vp.radius + 7, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.fillStyle = '#333b44';
+    ctx.fillRect(-vp.radius - 4, -vp.radius - 4, (vp.radius + 4) * 2, (vp.radius + 4) * 2);
+    ctx.strokeStyle = '#181e24';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(-vp.radius - 4, -vp.radius - 4, (vp.radius + 4) * 2, (vp.radius + 4) * 2);
+
+    // Ladder rungs on south/east side
+    ctx.strokeStyle = '#94a3b8';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(-6, vp.radius + 2);
+    ctx.lineTo(6, vp.radius + 2);
+    ctx.moveTo(-6, vp.radius - 4);
+    ctx.lineTo(6, vp.radius - 4);
+    ctx.stroke();
+
+    if (vp.kind === 'water_tower') {
+      // Steel legs & round weathered water tank
+      ctx.strokeStyle = '#475569';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(-20, -20);
+      ctx.lineTo(20, 20);
+      ctx.moveTo(20, -20);
+      ctx.lineTo(-20, 20);
+      ctx.stroke();
+
+      ctx.fillStyle = '#5b6c75';
+      ctx.beginPath();
+      ctx.arc(0, 0, vp.radius - 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#1e293b';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    } else if (vp.kind === 'fire_lookout') {
+      // Wooden observation cabin roof
+      ctx.fillStyle = '#4f3b2b';
+      ctx.fillRect(-vp.radius, -vp.radius, vp.radius * 2, vp.radius * 2);
+      ctx.strokeStyle = '#241a12';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(-vp.radius, -vp.radius, vp.radius * 2, vp.radius * 2);
+      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+      ctx.beginPath();
+      ctx.moveTo(-vp.radius, -vp.radius);
+      ctx.lineTo(vp.radius, vp.radius);
+      ctx.moveTo(vp.radius, -vp.radius);
+      ctx.lineTo(-vp.radius, vp.radius);
+      ctx.stroke();
+    } else if (vp.kind === 'billboard') {
+      ctx.fillStyle = '#475569';
+      ctx.fillRect(-vp.radius - 4, -10, (vp.radius + 4) * 2, 20);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(-vp.radius - 4, -10, (vp.radius + 4) * 2, 20);
+    } else {
+      // Steel lattice cell/radio tower
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(-18, -18, 36, 36);
+      ctx.beginPath();
+      ctx.moveTo(-18, -18);
+      ctx.lineTo(18, 18);
+      ctx.moveTo(18, -18);
+      ctx.lineTo(-18, 18);
+      ctx.stroke();
+      ctx.fillStyle = '#334155';
+      ctx.beginPath();
+      ctx.arc(0, 0, 9, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Beacon light (pulsing amber when unsurveyed, steady teal when surveyed)
+    const pulse = 0.5 + 0.5 * Math.sin(this.elapsedSeconds * 5);
+    ctx.fillStyle = vp.surveyed
+      ? '#2dd4bf'
+      : `rgba(251, 191, 36, ${(0.55 + pulse * 0.45).toFixed(2)})`;
+    ctx.beginPath();
+    ctx.arc(0, 0, vp.surveyed ? 5.5 : 5 + pulse * 2.5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Expanding radar sweep ring right after surveying
+    if (vp.sweepAnimTimer > 0) {
+      const p = 1 - vp.sweepAnimTimer / 1.65;
+      ctx.strokeStyle = `rgba(45, 212, 191, ${(1 - p) * 0.8})`;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, 20 + p * 260, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    ctx.restore();
+  }
+
+  private renderSteppingFeet(
+    ctx: CanvasRenderingContext2D,
+    cycle: number,
+    strideLen: number,
+    stanceW: number,
+    color: string,
+  ): void {
+    const leftFwd = Math.sin(cycle) * strideLen;
+    const rightFwd = -leftFwd;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(leftFwd, -stanceW, 5.2, 3.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(rightFwd, stanceW, 5.2, 3.1, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  private renderSurvivor(ctx: CanvasRenderingContext2D, p: Survivor): void {
+    const speed = Math.hypot(p.vel.x, p.vel.y);
+    const isMoving = speed > 25;
+    const isDodging = p.dodgeTimer > 0;
+
+    // 1. Animated boots layer beneath character when not mid-roll
+    if (!isDodging) {
+      ctx.save();
+      ctx.translate(p.pos.x, p.pos.y);
+      ctx.rotate(isMoving ? p.moveAngle : p.angle);
+      const stride = isMoving ? (p.isSprinting ? 8.5 : p.isCrouching ? 4.5 : 6.5) : 0;
+      const crouchScale = p.isCrouching ? 0.88 : 1;
+      ctx.scale(crouchScale, crouchScale);
+      this.renderSteppingFeet(ctx, p.walkCycle, stride, 6.2, '#1e242b');
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(p.pos.x, p.pos.y);
+
+    // Shadow (lifts slightly during dodge roll)
+    const dodgeT = isDodging ? 1 - p.dodgeTimer / Math.max(0.05, p.dodgeDuration) : 0;
+    const rollArc = isDodging ? Math.sin(dodgeT * Math.PI) : 0;
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.44)';
+    ctx.beginPath();
+    ctx.ellipse(-2, 4 + rollArc * 5, p.radius + 3 - rollArc * 2, p.radius - rollArc * 2, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Compute facing rotation + squash/stretch + local offset
+    let renderAngle = p.angle;
+    let scaleX = p.isCrouching ? 0.88 : 1;
+    let scaleY = p.isCrouching ? 0.88 : 1;
+    let localOffsetX = 0;
+
+    if (isDodging) {
+      const dodgeAngle = Math.atan2(p.dodgeDir.y, p.dodgeDir.x);
+      renderAngle = dodgeAngle + dodgeT * Math.PI * 2;
+      const tuck = Math.sin(dodgeT * Math.PI);
+      scaleX = 1.06 - tuck * 0.24;
+      scaleY = 0.94 - tuck * 0.16;
+    } else if (this.combat.activeFinisher) {
+      const f = this.combat.activeFinisher;
+      const fp = Math.min(1, Math.max(0, 1 - f.timer / Math.max(0.05, f.duration)));
+      if (f.kind === 'stealth') {
+        // Quick step-in -> sweeping lethal close-quarters throat/neck slash -> quiet settle
+        if (fp < 0.34) {
+          const k = fp / 0.34;
+          renderAngle -= 0.55 * k;
+          localOffsetX -= 3 * k;
+        } else if (fp < 0.62) {
+          const k = (fp - 0.34) / 0.28;
+          renderAngle += -0.55 + k * 1.45;
+          localOffsetX += 10 * Math.sin(k * Math.PI);
+          scaleX *= 1.18;
+          scaleY *= 0.88;
+        } else {
+          const k = (fp - 0.62) / 0.38;
+          renderAngle += 0.9 * (1 - k);
+        }
+      } else if (f.kind === 'combo') {
+        // 4th-hit Combo Finisher: twisting uppercut windup -> explosive overhead cleave -> recover
+        if (fp < 0.34) {
+          const k = fp / 0.34;
+          renderAngle -= 0.95 * k;
+          localOffsetX -= 6 * k;
+          scaleX *= 0.9;
+          scaleY *= 1.15;
+        } else if (fp < 0.6) {
+          const k = (fp - 0.34) / 0.26;
+          renderAngle += -0.95 + k * 2.1;
+          localOffsetX += 13 * Math.sin(k * Math.PI);
+          scaleX *= 1.28;
+          scaleY *= 0.82;
+        } else {
+          const k = (fp - 0.6) / 0.4;
+          renderAngle += 1.15 * (1 - k);
+        }
+      } else {
+        // Ground / Counter-Stagger Execution: heavy overhead windup -> explosive crush slam -> recover
+        if (fp < 0.38) {
+          const k = fp / 0.38;
+          renderAngle -= 0.85 * k;
+          localOffsetX -= 6 * k;
+          scaleX *= 0.9 + k * 0.12;
+          scaleY *= 1.12;
+        } else if (fp < 0.62) {
+          const k = (fp - 0.38) / 0.24;
+          renderAngle += -0.85 + k * 1.65;
+          localOffsetX += 12 * Math.sin(k * Math.PI);
+          scaleX *= 1.24;
+          scaleY *= 0.84;
+        } else {
+          const k = (fp - 0.62) / 0.38;
+          renderAngle += 0.8 * (1 - k);
+        }
+      }
+    } else {
+      // Idle breathing & walk stride sway
+      if (isMoving) {
+        const swayAmp = p.isSprinting ? 0.11 : p.isCrouching ? 0.05 : 0.075;
+        renderAngle += Math.sin(p.walkCycle) * swayAmp;
+        const bob = Math.abs(Math.sin(p.walkCycle));
+        scaleX *= 1 + bob * 0.05;
+        scaleY *= 1 - bob * 0.03;
+      } else {
+        const breath = Math.sin(this.elapsedSeconds * 2.6) * 0.022;
+        scaleX *= 1 + breath;
+        scaleY *= 1 + breath * 0.7;
+      }
+
+      // Searching fidget animation
+      if (p.isSearching) {
+        const freq = p.isFastSearching ? 24 : 11;
+        renderAngle += Math.sin(this.elapsedSeconds * freq) * 0.14;
+        localOffsetX += Math.sin(this.elapsedSeconds * freq * 0.5) * 2;
+      }
+
+      // Deliberate melee windup coil -> explosive strike -> recovery
+      if (p.pendingMelee) {
+        const wt = 1 - p.pendingMelee.timer / Math.max(0.04, p.pendingMelee.maxTimer);
+        const dir = p.lastSwingDir === 0 ? 1 : p.lastSwingDir;
+        const coilAngle = p.pendingMelee.isHeavy ? -0.78 : -0.58 * dir;
+        renderAngle += coilAngle * wt;
+        localOffsetX -= (p.pendingMelee.isHeavy ? 6 : 4) * wt;
+        scaleX *= 1 - 0.08 * wt;
+        scaleY *= 1 + 0.08 * wt;
+      } else if (!p.isAiming && p.swingAnimTimer > 0) {
+        const st = 1 - p.swingAnimTimer / Math.max(0.05, p.swingAnimDuration);
+        const dir = p.lastSwingDir === 0 ? 1 : p.lastSwingDir;
+        if (p.lastSwingDir === 0) {
+          // Heavy 3rd hit forward cleave + recovery
+          if (st < 0.55) {
+            const k = Math.min(1, st / 0.35);
+            renderAngle += -0.78 + k * 1.68;
+            localOffsetX += 9 * Math.sin(Math.min(1, st / 0.45) * Math.PI);
+            scaleX *= 1.18;
+            scaleY *= 0.88;
+          } else {
+            const k = (st - 0.55) / 0.45;
+            renderAngle += 0.9 * (1 - k);
+          }
+        } else {
+          if (st < 0.52) {
+            const k = Math.min(1, st / 0.32);
+            renderAngle += (-0.58 + k * 1.24) * dir;
+            localOffsetX += 6 * Math.sin(Math.min(1, st / 0.42) * Math.PI);
+            scaleX *= 1.12;
+            scaleY *= 0.92;
+          } else {
+            const k = (st - 0.52) / 0.48;
+            renderAngle += 0.66 * dir * (1 - k);
+          }
+        }
+      }
+
+      // Player hit-stagger flinch
+      if (p.stunTimer > 0) {
+        const st = Math.min(1, p.stunTimer / 0.28);
+        localOffsetX -= st * 5.5;
+        renderAngle += Math.sin(this.elapsedSeconds * 44) * 0.22 * st;
+        scaleX *= 0.92;
+        scaleY *= 1.08;
+      }
+
+      // Gunfire recoil kickback
+      if (p.recoilTimer > 0) {
+        const rt = p.recoilTimer / 0.14;
+        localOffsetX -= rt * 5.5;
+        renderAngle -= rt * 0.08;
+      }
+
+      // Reload tilt
+      if (p.reloadTimer > 0) {
+        renderAngle -= 0.22 * Math.sin(this.elapsedSeconds * 10);
+      }
+
+      // Defensive parry guard stance
+      if (p.parryTimer > 0) {
+        const pt = p.parryTimer / Math.max(0.05, p.parryDuration);
+        renderAngle -= 0.35 * Math.sin(pt * Math.PI);
+        localOffsetX += 3 * Math.sin(pt * Math.PI);
+        scaleX *= 0.94;
+        scaleY *= 1.08;
+      }
+    }
+
+    ctx.rotate(renderAngle);
+    ctx.translate(localOffsetX, 0);
+    ctx.scale(scaleX, scaleY);
+
+    // Visible Rucksack carried behind shoulders
+    if (p.rucksack) {
+      ctx.fillStyle = RESOURCE_META[p.rucksack.resource].color;
+      ctx.fillRect(-p.radius - 7, -10, 10, 20);
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(-p.radius - 7, -10, 10, 20);
+    }
+
+    const sprKey = p.isAiming ? 'survivor_gun' : 'survivor_melee';
+    const spr = this.assets.getSprite(sprKey);
+    if (spr) {
+      const targetH = 44;
+      const aspect = spr.width / Math.max(1, spr.height);
+      const drawW = targetH * aspect;
+      ctx.drawImage(spr, -drawW * 0.42, -targetH * 0.5, drawW, targetH);
+
+      if (p.isCrouching && !isDodging) {
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius + 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      if (p.hurtFlashTimer > 0) {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.45)';
+        ctx.beginPath();
+        ctx.arc(0, 0, p.radius + 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = p.hurtFlashTimer > 0 ? '#ef4444' : '#334155';
+      ctx.beginPath();
+      ctx.ellipse(0, 0, p.radius * 0.85, p.radius * 1.15, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Muzzle flash cone when firing
+    if (p.muzzleFlashTimer > 0) {
+      const mt = p.muzzleFlashTimer / 0.055;
+      ctx.save();
+      ctx.globalAlpha = mt;
+      ctx.fillStyle = '#fef08a';
+      ctx.beginPath();
+      ctx.moveTo(22, 1);
+      ctx.lineTo(42, -7);
+      ctx.lineTo(34, 1);
+      ctx.lineTo(42, 9);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(24, 1, 4.5 * mt, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Active Parry guard arc
+    if (p.parryTimer > 0) {
+      const pt = p.parryTimer / Math.max(0.05, p.parryDuration);
+      ctx.save();
+      ctx.globalAlpha = 0.45 + 0.5 * pt;
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 4;
+      ctx.beginPath();
+      ctx.arc(4, 0, p.radius + 11, -0.85, 0.85);
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.arc(4, 0, p.radius + 12.5, -0.7, 0.7);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    ctx.restore();
+
+    // Reload progress ring around survivor
+    if (p.reloadTimer > 0 && p.rangedWeapon.reloadTime > 0) {
+      const prog = 1 - p.reloadTimer / p.rangedWeapon.reloadTime;
+      ctx.save();
+      ctx.strokeStyle = '#f59e0b';
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.arc(p.pos.x, p.pos.y, p.radius + 8, -Math.PI * 0.5, -Math.PI * 0.5 + prog * Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  private renderZombie(ctx: CanvasRenderingContext2D, z: Zombie): void {
+    ctx.save();
+    ctx.globalAlpha = z.visibleAlpha;
+    ctx.translate(z.pos.x, z.pos.y);
+
+    const zKey = `zombie_${z.type}` as const;
+    const spr = this.assets.getSprite(zKey);
+
+    if (z.state === 'downed') {
+      const writhe = Math.sin(this.elapsedSeconds * 6 + z.pos.x) * 0.07;
+      ctx.rotate(z.angle + 0.55 + writhe);
+      if (spr) {
+        ctx.save();
+        ctx.scale(1.08, 0.72);
+        ctx.globalAlpha = z.visibleAlpha * 0.85;
+        const targetH = z.type === 'bloater' ? 48 : 40;
+        const drawW = targetH * (spr.width / Math.max(1, spr.height));
+        ctx.drawImage(spr, -drawW * 0.5, -targetH * 0.5, drawW, targetH);
+        ctx.restore();
+      }
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(0, 0, z.radius + 3, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const zSpeed = Math.hypot(z.vel.x, z.vel.y);
+    const isMoving = zSpeed > 15;
+
+    // Telegraph ring during Screamer windup or melee windup
+    if (z.state === 'windup') {
+      const wt = 1 - z.stateTimer / Math.max(0.1, z.windupMaxTimer);
+      if (z.type === 'screamer') {
+        ctx.save();
+        ctx.strokeStyle = `rgba(239, 68, 68, ${0.35 + wt * 0.5})`;
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.arc(0, 0, 18 + wt * 36, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.rotate(z.angle);
+        ctx.fillStyle = `rgba(239, 68, 68, ${0.15 + wt * 0.25})`;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, z.radius + 20, -0.5, 0.5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+
+    // Animated stepping feet beneath zombie
+    if (isMoving) {
+      ctx.save();
+      ctx.rotate(z.angle);
+      const stride = z.type === 'feral' ? 8.5 : z.type === 'bloater' ? 4 : 6;
+      const stance = z.type === 'bloater' ? 8 : 5.5;
+      this.renderSteppingFeet(ctx, z.walkCycle, stride, stance, '#1b1f1c');
+      ctx.restore();
+    }
+
+    // Archetype-specific procedural motion
+    let angleOffset = 0;
+    let localOffsetX = 0;
+    let scaleX = 1;
+    let scaleY = 1;
+
+    if (z.state === 'windup') {
+      const wt = 1 - z.stateTimer / Math.max(0.1, z.windupMaxTimer);
+      localOffsetX = -5 * wt;
+      angleOffset = Math.sin(this.elapsedSeconds * 48) * 0.08;
+      scaleX = 0.92;
+      scaleY = 1.08;
+    } else if (z.state === 'executed') {
+      // Struggling / pinned violently during execution or stealth kill
+      angleOffset = Math.sin(this.elapsedSeconds * 55) * 0.22;
+      localOffsetX = Math.cos(this.elapsedSeconds * 45) * 2.5;
+      scaleX = 0.9;
+      scaleY = 1.1;
+    } else if (z.attackAnimTimer > 0) {
+      const at = z.attackAnimTimer / 0.24;
+      localOffsetX = Math.sin(at * Math.PI) * 11;
+      scaleX = 1 + at * 0.16;
+      scaleY = 1 - at * 0.08;
+    } else if (z.state === 'staggered') {
+      // Dramatic hit-stagger recoil backward along staggerDir + off-balance twist
+      const st = Math.min(1, z.stateTimer / Math.max(0.1, z.staggerMaxTimer));
+      const relHit = z.staggerDir - z.angle;
+      const pushBack = -8 * st;
+      localOffsetX = Math.cos(relHit) * pushBack;
+      angleOffset = Math.sin(this.elapsedSeconds * 34) * 0.26 * st + (z.isCounterStaggered ? 0.36 * st : 0.18 * st);
+      scaleX = 0.88 + (1 - st) * 0.12;
+      scaleY = 1.14 - (1 - st) * 0.14;
+    } else if (isMoving) {
+      if (z.type === 'feral') {
+        const bound = Math.sin(z.walkCycle);
+        scaleX = 1 + bound * 0.12;
+        scaleY = 1 - bound * 0.08;
+        angleOffset = Math.cos(z.walkCycle) * 0.07;
+      } else if (z.type === 'bloater') {
+        angleOffset = Math.sin(z.walkCycle) * 0.12;
+        const bloatPulse = Math.sin(this.elapsedSeconds * 4 + z.pos.x) * 0.04;
+        scaleX = 1 + bloatPulse;
+        scaleY = 1 - bloatPulse;
+      } else {
+        // Shambling asymmetric limp
+        angleOffset = Math.sin(z.walkCycle) * 0.13 + Math.sin(z.walkCycle * 2) * 0.04;
+        scaleX = 1 + Math.abs(Math.sin(z.walkCycle)) * 0.05;
+      }
+    } else {
+      // Idle twitch / sway
+      angleOffset =
+        z.type === 'screamer'
+          ? Math.sin(this.elapsedSeconds * 8 + z.pos.x) * 0.09
+          : Math.sin(this.elapsedSeconds * 2 + z.pos.x * 0.1) * 0.04;
+      const idleBreath = Math.sin(this.elapsedSeconds * 2.5 + z.pos.y) * 0.03;
+      scaleX = 1 + idleBreath;
+      scaleY = 1 - idleBreath * 0.5;
+    }
+
+    ctx.rotate(z.angle + angleOffset);
+    ctx.translate(localOffsetX, 0);
+    ctx.scale(scaleX, scaleY);
+
+    // Ground shadow
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+    ctx.beginPath();
+    ctx.ellipse(-2, 4, z.radius + 3, z.radius, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    if (spr) {
+      const targetH = z.type === 'bloater' ? 50 : z.type === 'feral' ? 44 : 42;
+      const drawW = targetH * (spr.width / Math.max(1, spr.height));
+      ctx.drawImage(spr, -drawW * 0.44, -targetH * 0.5, drawW, targetH);
+      if (z.hurtFlashTimer > 0) {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+        ctx.beginPath();
+        ctx.arc(0, 0, z.radius + 2, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else {
+      ctx.fillStyle = z.hurtFlashTimer > 0 ? '#ffffff' : '#526052';
+      ctx.beginPath();
+      ctx.arc(0, 0, z.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    ctx.restore();
+
+    // Reeling stagger indicator / Counter-Stagger & Parry-Stunned aura
+    if (z.state === 'staggered') {
+      const st = Math.min(1, z.stateTimer / Math.max(0.1, z.staggerMaxTimer));
+      ctx.save();
+      ctx.globalAlpha = z.visibleAlpha * (0.5 + 0.45 * st);
+      if (z.parryStunned) {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.arc(z.pos.x, z.pos.y, z.radius + 8, this.elapsedSeconds * 6, this.elapsedSeconds * 6 + Math.PI * 1.7);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (let i = 0; i < 3; i++) {
+          const a = this.elapsedSeconds * 7 + (i * Math.PI * 2) / 3;
+          const sx = z.pos.x + Math.cos(a) * 10;
+          const sy = z.pos.y - z.radius - 10 + Math.sin(a) * 3.5;
+          ctx.fillStyle = i === 0 ? '#7dd3fc' : '#fde047';
+          ctx.beginPath();
+          ctx.arc(sx, sy, 2.2, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      } else if (z.isCounterStaggered) {
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(z.pos.x, z.pos.y, z.radius + 7, this.elapsedSeconds * 5, this.elapsedSeconds * 5 + Math.PI * 1.6);
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = '#fde047';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(z.pos.x, z.pos.y - z.radius - 6, 7, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    // Health bar above damaged zombie
+    if (z.hp < z.maxHp) {
+      const bw = 28;
+      ctx.save();
+      ctx.globalAlpha = z.visibleAlpha;
+      ctx.fillStyle = 'rgba(0,0,0,0.7)';
+      ctx.fillRect(z.pos.x - bw * 0.5, z.pos.y - z.radius - 11, bw, 4);
+      ctx.fillStyle = z.type === 'plague' ? '#fb7185' : '#ef4444';
+      ctx.fillRect(z.pos.x - bw * 0.5, z.pos.y - z.radius - 11, bw * Math.max(0, z.hp / z.maxHp), 4);
+      ctx.restore();
+    }
+  }
+
+  private renderPrompt(ctx: CanvasRenderingContext2D, pr: InteractionPrompt): void {
+    ctx.save();
+    ctx.font = '700 11px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    const w = Math.max(150, ctx.measureText(pr.label).width + 22);
+    const h = pr.subLabel ? 34 : 22;
+    const x = pr.pos.x - w * 0.5;
+    const y = pr.pos.y - h;
+
+    ctx.fillStyle = 'rgba(13, 19, 26, 0.9)';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = pr.fastSearch ? '#f97316' : 'rgba(250, 204, 21, 0.65)';
+    ctx.lineWidth = 1.2;
+    ctx.strokeRect(x, y, w, h);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(pr.label, pr.pos.x, y + 14);
+    if (pr.subLabel) {
+      ctx.font = '600 10px Inter, sans-serif';
+      ctx.fillStyle = pr.fastSearch ? '#fb923c' : '#94a3b8';
+      ctx.fillText(pr.subLabel, pr.pos.x, y + 27);
+    }
+
+    if (pr.progress !== undefined && pr.progress > 0) {
+      ctx.strokeStyle = pr.fastSearch ? '#f97316' : '#facc15';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.arc(
+        pr.pos.x,
+        pr.pos.y + 24,
+        15,
+        -Math.PI * 0.5,
+        -Math.PI * 0.5 + pr.progress * Math.PI * 2,
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+}
