@@ -5,6 +5,7 @@ import type {
   MeleeWeaponDef,
   RangedWeaponDef,
   Rucksack,
+  SurvivorSkills,
   Vec2,
 } from '../types/game';
 import type { SavedNPCState, SavedQuestState } from './SurvivorSystem';
@@ -66,6 +67,11 @@ export interface SaveData {
   elapsedSeconds: number;
   muted: boolean;
   player: {
+    id?: string;
+    name?: string;
+    role?: string;
+    traits?: string[];
+    skills?: SurvivorSkills;
     pos: Vec2;
     angle: number;
     hp: number;
@@ -148,8 +154,12 @@ export const SaveSystem = {
 
   getSummary(save: SaveData | null): SaveSummary | null {
     if (!save || !save.player?.alive) return null;
-    const communityCount =
-      1 + (save.npcs ? save.npcs.filter((n) => n.alive && n.faction === 'community').length : 0);
+    const hasPlayerInNpcs = Boolean(
+      save.npcs?.some((n) => n.controlledByPlayer || (save.player.id && n.id === save.player.id)),
+    );
+    const communityCount = hasPlayerInNpcs
+      ? (save.npcs?.filter((n) => n.alive && n.faction === 'community').length ?? 1)
+      : 1 + (save.npcs ? save.npcs.filter((n) => n.alive && n.faction === 'community').length : 0);
     return {
       dayNumber: save.community.dayNumber ?? 1,
       zombiesKilled: save.community.zombiesKilled ?? 0,

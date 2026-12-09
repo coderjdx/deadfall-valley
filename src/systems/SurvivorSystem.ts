@@ -1,5 +1,7 @@
 import type { SoundEngine } from '../audio/SoundEngine';
 import { getBaseSurvivorCap } from '../data/baseUpgrades';
+import { cloneMelee, cloneRanged } from '../data/catalog';
+import { cloneSkills, createSkills } from '../data/skills';
 import type { Camera } from '../engine/Camera';
 import {
   dist,
@@ -12,13 +14,18 @@ import type {
   Building,
   CommunityState,
   Door,
+  MeleeWeaponDef,
   NPCSurvivor,
   PlagueHeart,
+  RangedWeaponDef,
   Rect,
+  Rucksack,
   Segment,
+  SkillId,
   Survivor,
   SurvivorFaction,
   SurvivorQuest,
+  SurvivorSkills,
   VantagePoint,
   Vec2,
   Zombie,
@@ -44,6 +51,15 @@ export interface SavedNPCState {
   recruited: boolean;
   followingPlayer: boolean;
   alive: boolean;
+  skills?: SurvivorSkills;
+  stamina?: number;
+  maxStamina?: number;
+  fatigueCap?: number;
+  plagueInfection?: number;
+  meleeWeapon?: MeleeWeaponDef;
+  rangedWeapon?: RangedWeaponDef;
+  rucksack?: Rucksack | null;
+  controlledByPlayer?: boolean;
 }
 
 export interface SavedQuestState {
@@ -64,6 +80,7 @@ export interface SurvivorCallbacks {
   onZombieKilled: (z: Zombie) => void;
   onMilitiaKilled: (npc: NPCSurvivor) => void;
   onPlayerDamaged: () => void;
+  onCommunityAllyKilled?: (npc: NPCSurvivor) => void;
 }
 
 export class SurvivorSystem {
@@ -71,7 +88,7 @@ export class SurvivorSystem {
   public quests: SurvivorQuest[] = [];
   public tracers: NPCTracer[] = [];
 
-  public spawnInitialPopulation(): void {
+  public spawnInitialPopulation(homePos: Vec2 = { x: 420, y: 1495 }): void {
     this.tracers = [];
     this.quests = [
       {
@@ -146,6 +163,28 @@ export class SurvivorSystem {
     ];
 
     this.npcs = [
+      // Starting leader (tracked in community roster so player can switch back at base)
+      this.makeNpc({
+        id: 'surv_marcus',
+        name: 'Marcus Vance',
+        role: 'Community Leader',
+        faction: 'community',
+        originFaction: 'civilian',
+        campId: 'oakwood_base',
+        pos: { x: homePos.x, y: homePos.y },
+        hp: 110,
+        speed: 136,
+        damage: 22,
+        fireRange: 320,
+        isRanged: true,
+        weaponName: '9mm Sidearm',
+        traits: ['Resourceful', 'Night Watch'],
+        skills: { cardio: 2, wits: 2, fighting: 2, shooting: 1 },
+        meleeId: 'lead_pipe',
+        rangedId: 'pistol_9mm',
+        recruited: true,
+        controlledByPlayer: true,
+      }),
       // 1. Civilian Survivors (regular survivors in valley neighborhoods)
       this.makeNpc({
         id: 'npc_elena',
@@ -162,6 +201,9 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: '9mm Pistol',
         traits: ['Medicine', 'Calm Under Fire'],
+        skills: { cardio: 2, wits: 3, fighting: 1, shooting: 2 },
+        meleeId: 'machete',
+        rangedId: 'pistol_9mm',
         questId: 'q_elena_meds',
       }),
       this.makeNpc({
@@ -179,6 +221,9 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: 'Revolver',
         traits: ['Marathoner', 'Eagle Eye'],
+        skills: { cardio: 4, wits: 3, fighting: 2, shooting: 2 },
+        meleeId: 'machete',
+        rangedId: 'carbine_22',
         questId: 'q_sam_tower',
       }),
       this.makeNpc({
@@ -196,6 +241,9 @@ export class SurvivorSystem {
         isRanged: false,
         weaponName: 'Aluminum Bat',
         traits: ['Nutrition', 'Scrappy'],
+        skills: { cardio: 2, wits: 2, fighting: 3, shooting: 1 },
+        meleeId: 'crowbar',
+        rangedId: 'pistol_9mm',
         questId: 'q_nadia_food',
       }),
 
@@ -215,6 +263,9 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: 'Service Carbine',
         traits: ['Marksman', 'Tactical Lead'],
+        skills: { cardio: 3, wits: 2, fighting: 3, shooting: 4 },
+        meleeId: 'fire_axe',
+        rangedId: 'carbine_22',
         questId: 'q_ray_militia',
       }),
       this.makeNpc({
@@ -232,6 +283,9 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: 'Tactical Shotgun',
         traits: ['Combat Trauma', 'Resilient'],
+        skills: { cardio: 2, wits: 3, fighting: 2, shooting: 3 },
+        meleeId: 'crowbar',
+        rangedId: 'pump_shotgun',
       }),
       this.makeNpc({
         id: 'npc_andre',
@@ -248,6 +302,9 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: 'Breacher Rifle',
         traits: ['Fortifications', 'Heavy Arms'],
+        skills: { cardio: 3, wits: 3, fighting: 4, shooting: 4 },
+        meleeId: 'fire_axe',
+        rangedId: 'pump_shotgun',
         questId: 'q_andre_heart',
       }),
 
@@ -398,8 +455,16 @@ export class SurvivorSystem {
     isRanged: boolean;
     weaponName: string;
     traits: string[];
+    skills?: Partial<Record<SkillId, number>>;
+    meleeId?: string;
+    rangedId?: string;
+    recruited?: boolean;
+    controlledByPlayer?: boolean;
     questId?: string;
   }): NPCSurvivor {
+    const skills = createSkills(cfg.skills);
+    const maxStamina = 100 + (skills.cardio.level - 1) * 8;
+    const maxHp = cfg.hp + (skills.fighting.level - 1) * 10;
     return {
       id: cfg.id,
       name: cfg.name,
@@ -412,8 +477,12 @@ export class SurvivorSystem {
       homePos: { x: cfg.pos.x, y: cfg.pos.y },
       angle: Math.PI * 0.5,
       radius: 13,
-      hp: cfg.hp,
-      maxHp: cfg.hp,
+      hp: maxHp,
+      maxHp,
+      stamina: maxStamina,
+      maxStamina,
+      fatigueCap: maxStamina,
+      plagueInfection: 0,
       speed: cfg.speed,
       damage: cfg.damage,
       fireRange: cfg.fireRange,
@@ -421,8 +490,13 @@ export class SurvivorSystem {
       isRanged: cfg.isRanged,
       weaponName: cfg.weaponName,
       traits: cfg.traits,
+      skills,
+      meleeWeapon: cloneMelee(cfg.meleeId ?? 'lead_pipe'),
+      rangedWeapon: cloneRanged(cfg.rangedId ?? 'pistol_9mm'),
+      rucksack: null,
+      controlledByPlayer: Boolean(cfg.controlledByPlayer),
       questId: cfg.questId,
-      recruited: false,
+      recruited: Boolean(cfg.recruited),
       followingPlayer: false,
       alive: true,
       visibleAlpha: 0,
@@ -437,16 +511,49 @@ export class SurvivorSystem {
   }
 
   public getHostileNPCs(): NPCSurvivor[] {
-    return this.npcs.filter((n) => n.alive && n.faction === 'militia');
+    return this.npcs.filter((n) => n.alive && !n.controlledByPlayer && n.faction === 'militia');
   }
 
   public getCommunitySurvivors(): NPCSurvivor[] {
-    return this.npcs.filter((n) => n.alive && n.faction === 'community');
+    return this.npcs.filter((n) => n.alive && !n.controlledByPlayer && n.faction === 'community');
+  }
+
+  public getAllCommunityRoster(): NPCSurvivor[] {
+    return this.npcs.filter((n) => n.faction === 'community');
   }
 
   public getCommunityCount(): number {
-    // 1 (player leader Marcus Vance) + living recruited community allies
-    return 1 + this.getCommunitySurvivors().length;
+    return this.npcs.filter((n) => n.alive && n.faction === 'community').length;
+  }
+
+  public syncPlayerToNpc(player: Survivor, homeCenter: Vec2): void {
+    for (const n of this.npcs) {
+      if (n.id === player.id) {
+        n.controlledByPlayer = true;
+        n.faction = 'community';
+        n.recruited = true;
+        n.followingPlayer = false;
+        n.pos = { x: player.pos.x, y: player.pos.y };
+        n.angle = player.angle;
+        n.hp = player.hp;
+        n.maxHp = player.maxHp;
+        n.stamina = player.stamina;
+        n.maxStamina = player.maxStamina;
+        n.fatigueCap = player.fatigueCap;
+        n.plagueInfection = player.plagueInfection;
+        n.skills = cloneSkills(player.skills);
+        n.meleeWeapon = { ...player.meleeWeapon };
+        n.rangedWeapon = { ...player.rangedWeapon };
+        n.weaponName = player.rangedWeapon.name;
+        n.rucksack = player.rucksack ? { ...player.rucksack } : null;
+        n.alive = player.alive;
+        if (!n.homePos || Math.hypot(n.homePos.x - homeCenter.x, n.homePos.y - homeCenter.y) > 220) {
+          n.homePos = { x: homeCenter.x, y: homeCenter.y };
+        }
+      } else {
+        n.controlledByPlayer = false;
+      }
+    }
   }
 
   public getQuestForNpc(npc: NPCSurvivor): SurvivorQuest | null {
@@ -468,7 +575,7 @@ export class SurvivorSystem {
     let best: NPCSurvivor | null = null;
     let bestD = maxDist;
     for (const n of this.npcs) {
-      if (!n.alive || n.faction === 'militia') continue;
+      if (!n.alive || n.controlledByPlayer || n.faction === 'militia') continue;
       const d = dist(player.pos, n.pos);
       if (d < bestD) {
         bestD = d;
@@ -728,6 +835,9 @@ export class SurvivorSystem {
       }
       particles.addFloatingText(npc.pos, `+${ammoDrop} AMMO${extra}`, '#fde047');
       callbacks?.onMilitiaKilled(npc);
+    } else if (npc.faction === 'community') {
+      npc.followingPlayer = false;
+      callbacks?.onCommunityAllyKilled?.(npc);
     }
   }
 
@@ -750,6 +860,7 @@ export class SurvivorSystem {
     nowSeconds: number,
     homeBuilding: Building | undefined,
     callbacks: SurvivorCallbacks,
+    infirmaryLevel = 0,
   ): void {
     this.syncQuestProgress(player, vantagePoints, plagueHearts);
 
@@ -765,7 +876,7 @@ export class SurvivorSystem {
       : { x: 420, y: 1495 };
 
     for (const npc of this.npcs) {
-      if (!npc.alive) continue;
+      if (!npc.alive || npc.controlledByPlayer) continue;
 
       if (npc.hurtFlashTimer > 0) npc.hurtFlashTimer = Math.max(0, npc.hurtFlashTimer - dt);
       if (npc.muzzleFlashTimer > 0) npc.muzzleFlashTimer = Math.max(0, npc.muzzleFlashTimer - dt);
@@ -776,8 +887,15 @@ export class SurvivorSystem {
         if (npc.calloutTimer <= 0) npc.calloutText = undefined;
       }
 
-      // Non-hostiles slowly mend light scratches
-      if (npc.faction !== 'militia' && npc.hp < npc.maxHp && npc.hurtFlashTimer <= 0) {
+      // Non-hostiles slowly mend light scratches; community survivors resting at base recover fully
+      if (npc.faction === 'community' && !npc.followingPlayer && npc.hurtFlashTimer <= 0) {
+        npc.hp = Math.min(npc.maxHp, npc.hp + 2.5 * dt);
+        npc.fatigueCap = Math.min(npc.maxStamina, npc.fatigueCap + 4.0 * dt);
+        npc.stamina = Math.min(npc.fatigueCap, npc.stamina + 12.0 * dt);
+        if (npc.plagueInfection > 0) {
+          npc.plagueInfection = Math.max(0, npc.plagueInfection - (0.25 + infirmaryLevel * 0.45) * dt);
+        }
+      } else if (npc.faction !== 'militia' && npc.hp < npc.maxHp && npc.hurtFlashTimer <= 0) {
         npc.hp = Math.min(npc.maxHp, npc.hp + 4.5 * dt);
       }
 
@@ -1145,6 +1263,15 @@ export class SurvivorSystem {
         recruited: n.recruited,
         followingPlayer: n.followingPlayer,
         alive: n.alive,
+        skills: cloneSkills(n.skills),
+        stamina: Math.max(0, Math.round(n.stamina)),
+        maxStamina: Math.round(n.maxStamina),
+        fatigueCap: Math.round(n.fatigueCap),
+        plagueInfection: Math.round(n.plagueInfection * 10) / 10,
+        meleeWeapon: { ...n.meleeWeapon },
+        rangedWeapon: { ...n.rangedWeapon },
+        rucksack: n.rucksack ? { ...n.rucksack } : null,
+        controlledByPlayer: Boolean(n.controlledByPlayer),
       })),
       quests: this.quests.map((q) => ({
         id: q.id,
@@ -1170,6 +1297,18 @@ export class SurvivorSystem {
           npc.homePos.y = s.homePos.y;
         }
         if (typeof s.angle === 'number') npc.angle = s.angle;
+        if (s.skills) npc.skills = cloneSkills(s.skills);
+        if (typeof s.maxStamina === 'number') npc.maxStamina = Math.max(60, s.maxStamina);
+        if (typeof s.fatigueCap === 'number') npc.fatigueCap = Math.max(45, Math.min(npc.maxStamina, s.fatigueCap));
+        if (typeof s.stamina === 'number') npc.stamina = Math.max(0, Math.min(npc.fatigueCap, s.stamina));
+        if (typeof s.plagueInfection === 'number') npc.plagueInfection = Math.max(0, Math.min(99, s.plagueInfection));
+        if (s.meleeWeapon) npc.meleeWeapon = { ...s.meleeWeapon };
+        if (s.rangedWeapon) {
+          npc.rangedWeapon = { ...s.rangedWeapon };
+          npc.weaponName = s.rangedWeapon.name;
+        }
+        npc.rucksack = s.rucksack ? { ...s.rucksack } : null;
+        npc.controlledByPlayer = Boolean(s.controlledByPlayer);
         npc.hp = Math.max(0, Math.min(npc.maxHp, Number(s.hp) || 0));
         npc.recruited = Boolean(s.recruited);
         npc.followingPlayer = Boolean(s.followingPlayer);

@@ -5,6 +5,11 @@ import { dist } from '../engine/Physics';
 import type { FogOfWar } from './FogOfWar';
 import type { ParticleSystem } from './ParticleSystem';
 import type { NoiseSystem } from './NoiseSystem';
+import {
+  getWitsCrashChance,
+  getWitsNoiseMult,
+  getWitsSearchSpeedMult,
+} from '../data/skills';
 import type {
   Building,
   CommunityState,
@@ -12,6 +17,7 @@ import type {
   Door,
   PlagueHeart,
   Segment,
+  SkillId,
   Survivor,
   VantagePoint,
   Zombie,
@@ -224,6 +230,7 @@ export class ScavengeSystem {
     nowSeconds: number,
     onVantageSurveyed: (vp: VantagePoint, stats: SurveyDiscoveryStats) => void,
     onProgressChanged?: () => void,
+    onSkillXp?: (skill: SkillId, xp: number) => void,
   ): void {
     player.isSearching = false;
     player.isFastSearching = false;
@@ -271,7 +278,7 @@ export class ScavengeSystem {
         return;
       }
       if (hPressed) {
-        player.fatigueCap = 100;
+        player.fatigueCap = player.maxStamina;
         player.hp = player.maxHp;
         player.stamina = player.maxStamina;
         const plagueCure = getBaseRestPlagueCure(community.baseUpgrades);
@@ -325,7 +332,9 @@ export class ScavengeSystem {
       const fast = shiftHeld;
       player.isSearching = true;
       player.isFastSearching = fast;
-      const rate = fast ? 1 / 0.95 : 1 / 2.4;
+      const witsSpeed = getWitsSearchSpeedMult(player.skills);
+      const witsNoise = getWitsNoiseMult(player.skills);
+      const rate = (fast ? 1 / 0.95 : 1 / 2.4) * witsSpeed;
       const prevProg = container.searchProgress;
       container.searchProgress = Math.min(1, container.searchProgress + dt * rate);
 
@@ -333,17 +342,17 @@ export class ScavengeSystem {
       if (this.searchAudioTimer <= 0) {
         this.searchAudioTimer = fast ? 0.22 : 0.42;
         sound.playSearchTick(fast);
-        noise.emit(player.pos, fast ? 115 : 42, 'player', zombies, segments, nowSeconds);
+        noise.emit(player.pos, Math.round((fast ? 115 : 42) * witsNoise), 'player', zombies, segments, nowSeconds);
       }
 
       // Fast search crash roll once past 45%
       if (fast && !container.crashed && prevProg < 0.45 && container.searchProgress >= 0.45) {
-        if (Math.random() < 0.28) {
+        if (Math.random() < getWitsCrashChance(player.skills)) {
           container.crashed = true;
           container.searchProgress = Math.max(0.18, container.searchProgress - 0.22);
           player.stunTimer = 0.35;
           sound.playCrashClatter();
-          noise.emit(container.pos, 430, 'player', zombies, segments, nowSeconds);
+          noise.emit(container.pos, Math.round(430 * witsNoise), 'player', zombies, segments, nowSeconds);
           particles.addFloatingText(container.pos, 'CLATTER!!', '#f97316');
           particles.spawnSparks(container.pos, Math.random() * Math.PI * 2, 10, '#f97316');
         }
@@ -351,6 +360,7 @@ export class ScavengeSystem {
 
       if (container.searchProgress >= 1) {
         this.completeSearch(container, containers, player, buildings, particles, sound);
+        onSkillXp?.('wits', 14);
         onProgressChanged?.();
       }
     }

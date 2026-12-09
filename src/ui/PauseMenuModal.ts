@@ -8,6 +8,13 @@ import {
   type ResourceCost,
 } from '../data/baseUpgrades';
 import { CONSUMABLE_META, RESOURCE_META } from '../data/catalog';
+import {
+  formatSkillStars,
+  getSkillXpRequired,
+  SKILL_IDS,
+  SKILL_MAX_LEVEL,
+  SKILL_META,
+} from '../data/skills';
 import type { ControlMode } from '../systems/SaveSystem';
 import type {
   BaseFacilityId,
@@ -17,6 +24,7 @@ import type {
   ResourceType,
   Survivor,
   SurvivorQuest,
+  SurvivorSkills,
 } from '../types/game';
 
 export type PauseTab = 'bag' | 'base' | 'survivors' | 'settings';
@@ -29,6 +37,7 @@ export interface PauseMenuActions {
   onUpgradeFacility: (facilityId: BaseFacilityId) => void;
   onCraftRecipe: (recipeId: 'plague_cure' | 'ammo_pack' | 'molotov_pack' | 'bandages') => void;
   onToggleFollower: (npcId: string) => void;
+  onSwitchSurvivor: (npcId: string) => void;
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
   onChangeControlMode: (mode: ControlMode) => void;
@@ -48,6 +57,7 @@ export interface PauseMenuRenderState {
   isTouchMode: boolean;
   isGamepadMode: boolean;
   gamepadName: string;
+  atHomeBase: boolean;
   controlMode: ControlMode;
 }
 
@@ -240,6 +250,30 @@ export class PauseMenuModal {
         <div class="pstat"><span>STAMINA</span><strong>${Math.round(player.stamina)}/${Math.round(player.fatigueCap)}</strong></div>
         <div class="pstat"><span>PLAGUE</span><strong class="${player.plagueInfection > 0 ? 'danger-txt' : ''}">${Math.round(player.plagueInfection)}%</strong></div>
         <div class="pstat"><span>WORKSHOP</span><strong>+${dmgPct}% DMG</strong></div>
+      </div>
+
+      <div class="inv-section">
+        <h3>Survivor Skills (${player.role})</h3>
+        <div class="skills-grid">
+          ${SKILL_IDS.map((id) => {
+            const meta = SKILL_META[id];
+            const prog = player.skills[id];
+            const req = getSkillXpRequired(prog.level);
+            const pct = prog.level >= SKILL_MAX_LEVEL ? 100 : Math.min(100, Math.round((prog.xp / Math.max(1, req)) * 100));
+            return `
+              <div class="skill-card">
+                <div class="skill-top">
+                  <strong>${meta.name}</strong>
+                  <span class="skill-lvl" style="color:${meta.color}">${prog.level >= SKILL_MAX_LEVEL ? 'MAX Lv 7' : `Lv ${prog.level}/${SKILL_MAX_LEVEL}`}</span>
+                </div>
+                <div class="skill-stars" style="color:${meta.color}">${formatSkillStars(prog.level)}</div>
+                <div class="skill-bar"><div class="skill-bar-fill" style="width:${pct}%;background:${meta.color}"></div></div>
+                <small>${meta.bonusLabel(prog.level)}</small>
+                <small class="skill-src">${prog.level >= SKILL_MAX_LEVEL ? 'Mastered' : `${Math.floor(prog.xp)}/${req} XP • ${meta.xpSource}`}</small>
+              </div>
+            `;
+          }).join('')}
+        </div>
       </div>
 
       <div class="inv-section">
@@ -441,9 +475,18 @@ export class PauseMenuModal {
     });
   }
 
+  private formatSkillChips(skills: SurvivorSkills): string {
+    return `<div class="skill-chips">${SKILL_IDS.map((id) => {
+      const m = SKILL_META[id];
+      const lvl = skills[id]?.level ?? 1;
+      return `<span class="skill-chip" style="border-color:${m.color}44;color:${m.color}">${m.short} ${lvl}</span>`;
+    }).join('')}</div>`;
+  }
+
   private renderSurvivorsTab(state: PauseMenuRenderState): void {
     const { player, community, npcs, quests } = state;
-    const allies = npcs.filter((n) => n.alive && n.faction === 'community');
+    const allies = npcs.filter((n) => n.alive && n.faction === 'community' && !n.controlledByPlayer && n.id !== player.id);
+    const fallenCount = npcs.filter((n) => !n.alive && n.faction === 'community').length;
     const cap = getBaseSurvivorCap(community.baseUpgrades);
 
     const alliesHtml = allies.length
@@ -453,16 +496,22 @@ export class PauseMenuModal {
           <div class="inv-row roster-row">
             <div>
               <strong>${n.name} <span class="faction-badge ${n.originFaction}">${n.originFaction.toUpperCase()}</span></strong>
-              <small>${n.role} • ${n.weaponName} • HP ${Math.ceil(n.hp)}/${n.maxHp}</small>
+              <small>${n.role} • ${n.rangedWeapon.name} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${n.followingPlayer ? 'Following' : 'Resting at Base'}</small>
+              ${this.formatSkillChips(n.skills)}
             </div>
-            <button class="hud-btn ${n.followingPlayer ? 'upgrade-ready' : ''}" data-follow="${n.id}">
-              ${n.followingPlayer ? 'Following' : 'Guard Base'}
-            </button>
+            <div class="roster-actions">
+              <button class="hud-btn ${state.atHomeBase ? 'upgrade-ready' : ''}" data-switch="${n.id}" ${state.atHomeBase ? '' : 'disabled title="Return to Oakwood Base to switch"'}>
+                ${state.atHomeBase ? 'Switch' : 'At Base'}
+              </button>
+              <button class="hud-btn ${n.followingPlayer ? 'upgrade-ready' : ''}" data-follow="${n.id}">
+                ${n.followingPlayer ? 'Following' : 'Follow'}
+              </button>
+            </div>
           </div>
         `,
           )
           .join('')
-      : '<div class="empty-note">No recruited allies yet. Complete Civilian or Military errands to recruit survivors!</div>';
+      : '<div class="empty-note">No other living community survivors yet. Complete Civilian or Military errands to recruit allies!</div>';
 
     const questOrder: Record<SurvivorQuest['state'], number> = {
       ready: 0,
@@ -513,11 +562,12 @@ export class PauseMenuModal {
 
     this.body.innerHTML = `
       <div class="inv-section">
-        <h3>Oakwood Community Roster (${1 + allies.length}/${cap} Beds)</h3>
+        <h3>Oakwood Community Roster (${1 + allies.length}/${cap} Beds${fallenCount > 0 ? ` • ${fallenCount} Fallen` : ''})</h3>
         <div class="inv-row roster-row">
           <div>
-            <strong>${player.name} <span class="faction-badge community">LEADER</span></strong>
-            <small>${player.traits.join(' • ')} • Active Survivor</small>
+            <strong>${player.name} <span class="faction-badge community">ACTIVE</span></strong>
+            <small>${player.role} • ${player.traits.join(' • ')}</small>
+            ${this.formatSkillChips(player.skills)}
           </div>
           <span class="tag active">PLAYER</span>
         </div>
@@ -554,6 +604,15 @@ export class PauseMenuModal {
         if (id) {
           this.actions.onToggleFollower(id);
           if (this.lastState) this.render(this.lastState);
+        }
+      });
+    });
+
+    this.body.querySelectorAll('[data-switch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.switch;
+        if (id) {
+          this.actions.onSwitchSurvivor(id);
         }
       });
     });

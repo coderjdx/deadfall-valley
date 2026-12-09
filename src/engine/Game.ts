@@ -11,6 +11,17 @@ import {
   spendResources,
 } from '../data/baseUpgrades';
 import { cloneMelee, cloneRanged, RESOURCE_META } from '../data/catalog';
+import {
+  cloneSkills,
+  createSkills,
+  getCardioBonusMaxStamina,
+  getCardioFatigueMult,
+  getCardioStaminaCostMult,
+  getFightingBonusMaxHp,
+  getWitsNoiseMult,
+  grantSkillXp,
+  SKILL_META,
+} from '../data/skills';
 import { CombatSystem, type CombatCallbacks } from '../systems/CombatSystem';
 import { FogOfWar } from '../systems/FogOfWar';
 import { NoiseSystem } from '../systems/NoiseSystem';
@@ -36,6 +47,7 @@ import type {
   NPCSurvivor,
   Rect,
   Segment,
+  SkillId,
   Survivor,
   VantagePoint,
   Zombie,
@@ -178,6 +190,7 @@ export class Game {
           this.saveProgress(true);
         }
       },
+      onSwitchSurvivor: (npcId) => this.switchToSurvivor(npcId, false),
       onToggleMute: () => this.toggleMuteSetting(),
       onToggleMusicMute: () => this.toggleMusicSetting(),
       onChangeControlMode: (mode) => this.setControlModeSetting(mode),
@@ -264,12 +277,14 @@ export class Game {
     this.combat = new CombatSystem();
     this.zombieAI = new ZombieAI();
     this.zombieAI.spawnInitialPopulation(this.world.buildings);
-    this.survivors.spawnInitialPopulation();
+    this.survivors.spawnInitialPopulation(homeCenter);
 
     this.player = {
       id: 'surv_marcus',
       name: 'Marcus Vance',
+      role: 'Community Leader',
       traits: ['Resourceful', 'Night Watch'],
+      skills: createSkills({ cardio: 2, wits: 2, fighting: 2, shooting: 1 }),
       pos: { x: this.world.homeSpawn.x, y: this.world.homeSpawn.y },
       vel: { x: 0, y: 0 },
       angle: -Math.PI * 0.5,
@@ -349,6 +364,9 @@ export class Game {
       dayTime: 0.42, // Start in clear morning/daylight
       dayNumber: 1,
     };
+
+    this.syncPlayerCapsFromUpgrades(true);
+    this.survivors.syncPlayerToNpc(this.player, homeCenter);
 
     this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
     this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
@@ -468,6 +486,7 @@ export class Game {
       isTouchMode: this.input.isTouchMode,
       isGamepadMode: this.input.isGamepadMode,
       gamepadName: this.gamepad.padName,
+      atHomeBase: this.isPlayerAtHomeBase(),
       controlMode: this.settings.controlMode,
     };
   }
@@ -547,10 +566,113 @@ export class Game {
     this.saveProgress(false);
   }
 
+  private getHomeCenter(): { x: number; y: number } {
+    const home = this.world.buildings.find((b) => b.kind === 'home');
+    return home
+      ? { x: home.bounds.x + home.bounds.w * 0.5, y: home.bounds.y + home.bounds.h * 0.5 }
+      : this.world.homeSpawn;
+  }
+
+  private isPlayerAtHomeBase(): boolean {
+    const home = this.world.buildings.find((b) => b.kind === 'home');
+    if (home && pointInRect(this.player.pos, home.bounds)) return true;
+    const center = this.getHomeCenter();
+    const safeRadius = getBaseSafeRadius(this.community.baseUpgrades);
+    return dist(this.player.pos, center) <= safeRadius + 30;
+  }
+
+  private awardSkillXp(skill: SkillId, amount: number): void {
+    if (!this.player.alive || amount <= 0) return;
+    const { leveledUp, newLevel } = grantSkillXp(this.player.skills, skill, amount);
+    if (leveledUp) {
+      this.syncPlayerCapsFromUpgrades(true);
+      const meta = SKILL_META[skill];
+      this.particles.addFloatingText(
+        { x: this.player.pos.x, y: this.player.pos.y - 26 },
+        `${meta.name.toUpperCase()} LV ${newLevel}!`,
+        meta.color,
+      );
+      this.sound.playDeposit();
+      if (this.input.isGamepadMode) {
+        this.gamepad.rumble(90, 0.3, 0.35);
+      }
+      this.saveProgress(true);
+    }
+  }
+
+  private switchToSurvivor(targetNpcId: string, forcedAfterDeath = false): boolean {
+    const target = this.survivors.npcs.find(
+      (n) => n.id === targetNpcId && n.alive && n.faction === 'community' && !n.controlledByPlayer,
+    );
+    if (!target) return false;
+    if (!forcedAfterDeath && !this.isPlayerAtHomeBase()) {
+      this.particles.addFloatingText(this.player.pos, 'RETURN TO BASE TO SWITCH', '#fbbf24');
+      return false;
+    }
+
+    const homeCenter = this.getHomeCenter();
+    this.survivors.syncPlayerToNpc(this.player, homeCenter);
+
+    for (const n of this.survivors.npcs) {
+      if (n.id === this.player.id || n.id === target.id) {
+        n.followingPlayer = false;
+      }
+      n.controlledByPlayer = n.id === target.id;
+    }
+
+    this.player.id = target.id;
+    this.player.name = target.name;
+    this.player.role = target.role;
+    this.player.traits = [...target.traits];
+    this.player.skills = cloneSkills(target.skills);
+    this.player.pos = { x: target.pos.x, y: target.pos.y };
+    this.player.vel = { x: 0, y: 0 };
+    this.player.angle = target.angle;
+    this.player.maxHp = target.maxHp;
+    this.player.hp = Math.max(1, target.hp);
+    this.player.maxStamina = target.maxStamina;
+    this.player.fatigueCap = Math.max(45, Math.min(target.maxStamina, target.fatigueCap));
+    this.player.stamina = Math.max(0, Math.min(this.player.fatigueCap, target.stamina));
+    this.player.plagueInfection = target.plagueInfection;
+    this.player.meleeWeapon = { ...target.meleeWeapon };
+    this.player.rangedWeapon = { ...target.rangedWeapon };
+    this.player.rucksack = target.rucksack ? { ...target.rucksack } : null;
+    this.player.alive = true;
+
+    this.player.isCrouching = false;
+    this.player.isSprinting = false;
+    this.player.isAiming = false;
+    this.player.dodgeTimer = 0;
+    this.player.pendingMelee = null;
+    this.player.meleeBuffered = false;
+    this.player.swingAnimTimer = 0;
+    this.player.reloadTimer = 0;
+    this.player.actionLockTimer = 0;
+    this.player.stunTimer = 0;
+    this.player.parryTimer = 0;
+    this.player.comboStep = 0;
+    this.player.comboTargetId = null;
+
+    this.syncPlayerCapsFromUpgrades(false);
+    this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
+
+    if (!forcedAfterDeath) {
+      this.sound.playDeposit();
+      this.particles.addFloatingText(this.player.pos, `NOW PLAYING: ${this.player.name.toUpperCase()}`, '#6ee7b7');
+      if (this.pauseModal.isOpen) {
+        this.togglePauseMenu(false);
+      }
+    }
+    this.saveProgress(false);
+    return true;
+  }
+
   private syncPlayerCapsFromUpgrades(boostCurrent = false): void {
     const u = this.community.baseUpgrades;
-    const targetHp = getBaseMaxHp(u);
-    const targetStam = getBaseMaxStamina(u);
+    const baseHp = getBaseMaxHp(u);
+    const baseStam = getBaseMaxStamina(u);
+    const targetHp = baseHp + getFightingBonusMaxHp(this.player.skills);
+    const targetStam = baseStam + getCardioBonusMaxStamina(this.player.skills);
     if (boostCurrent && targetHp > this.player.maxHp) {
       this.player.hp += targetHp - this.player.maxHp;
     }
@@ -563,6 +685,14 @@ export class Game {
     this.player.maxStamina = targetStam;
     this.player.hp = Math.min(this.player.maxHp, this.player.hp);
     this.player.fatigueCap = Math.min(this.player.maxStamina, this.player.fatigueCap);
+
+    for (const n of this.survivors.npcs) {
+      if (n.faction !== 'community' || n.controlledByPlayer || !n.alive) continue;
+      n.maxHp = Math.max(n.maxHp, baseHp + getFightingBonusMaxHp(n.skills));
+      n.maxStamina = Math.max(100, baseStam + getCardioBonusMaxStamina(n.skills));
+      n.hp = Math.min(n.maxHp, n.hp);
+      n.fatigueCap = Math.min(n.maxStamina, n.fatigueCap);
+    }
 
     const home = this.world.buildings.find((b) => b.kind === 'home');
     if (home) {
@@ -656,6 +786,7 @@ export class Game {
       };
     }
 
+    this.survivors.syncPlayerToNpc(this.player, this.getHomeCenter());
     const exportedSurvivors = this.survivors.exportState();
     const p = this.player;
     const data: SaveData = {
@@ -666,6 +797,11 @@ export class Game {
       elapsedSeconds: this.elapsedSeconds,
       muted: this.sound.muted,
       player: {
+        id: p.id,
+        name: p.name,
+        role: p.role,
+        traits: [...p.traits],
+        skills: cloneSkills(p.skills),
         pos: { x: Math.round(p.pos.x * 10) / 10, y: Math.round(p.pos.y * 10) / 10 },
         angle: Math.round(p.angle * 1000) / 1000,
         hp: Math.round(p.hp * 10) / 10,
@@ -716,6 +852,11 @@ export class Game {
 
       const sp = save.player;
       const p = this.player;
+      if (sp.id) p.id = sp.id;
+      if (sp.name) p.name = sp.name;
+      if (sp.role) p.role = sp.role;
+      if (Array.isArray(sp.traits)) p.traits = [...sp.traits];
+      if (sp.skills) p.skills = cloneSkills(sp.skills);
       p.pos.x = Math.max(p.radius, Math.min(this.world.width - p.radius, Number(sp.pos.x) || p.pos.x));
       p.pos.y = Math.max(p.radius, Math.min(this.world.height - p.radius, Number(sp.pos.y) || p.pos.y));
       p.angle = typeof sp.angle === 'number' ? sp.angle : p.angle;
@@ -803,6 +944,7 @@ export class Game {
 
       this.survivors.restoreState(save.npcs, save.quests);
       this.syncPlayerCapsFromUpgrades(false);
+      this.survivors.syncPlayerToNpc(this.player, this.getHomeCenter());
 
       if (!this.fog.deserializeGrid(save.fogGrid)) {
         this.fog.revealCircle(p.pos.x, p.pos.y, 440);
@@ -843,6 +985,7 @@ export class Game {
         }
         this.saveProgress(true);
       },
+      onSkillXp: (skill, xp) => this.awardSkillXp(skill, xp),
       onHostileNpcKilled: (npc) => {
         this.survivors.handleNpcKilled(npc, this.player, this.particles, this.sound, {
           onZombieKilled: () => {},
@@ -1232,7 +1375,13 @@ export class Game {
           this.saveProgress(false);
         },
         onPlayerDamaged: () => {},
+        onCommunityAllyKilled: (npc) => {
+          this.community.survivorsKilled += 1;
+          this.particles.addFloatingText(npc.pos, `${npc.name.toUpperCase()} KILLED`, '#ef4444');
+          this.saveProgress(false);
+        },
       },
+      this.community.baseUpgrades.infirmary ?? 0,
     );
 
     // Watchtower Lv 1+ automated roof sentry defense around Oakwood Base
@@ -1377,14 +1526,29 @@ export class Game {
       this.player.hp = 0;
     }
     if (this.player.hp <= 0 && this.player.alive) {
+      const fallenName = this.player.name;
       this.player.alive = false;
-      SaveSystem.clear();
-      SaveSystem.setSessionActive(false);
+      this.player.hp = 0;
+      this.survivors.syncPlayerToNpc(this.player, this.getHomeCenter());
       this.community.survivorsKilled += 1;
-      this.hud.showGameOver(
-        true,
-        `${this.player.name} fell on Day ${this.community.dayNumber} after clearing ${this.community.zombiesKilled} zeds.`,
-      );
+      this.particles.spawnBlood(this.player.pos, this.player.angle + Math.PI, 18, false);
+      this.sound.playHurt();
+
+      const nextAlly = this.survivors.getCommunitySurvivors()[0];
+      if (nextAlly) {
+        this.switchToSurvivor(nextAlly.id, true);
+        this.hud.showSectorBanner(
+          `SURVIVOR LOST: ${fallenName.toUpperCase()}`,
+          `Assuming control of ${nextAlly.name} • ${this.survivors.getCommunityCount()} left in Oakwood`,
+        );
+      } else {
+        SaveSystem.clear();
+        SaveSystem.setSessionActive(false);
+        this.hud.showGameOver(
+          true,
+          `${fallenName} fell on Day ${this.community.dayNumber} with no survivors left in Oakwood.`,
+        );
+      }
     }
 
     this.autoSaveTimer += dt;
@@ -1586,15 +1750,17 @@ export class Game {
     }
 
     // Dodge roll (Space / DODGE touch / B button) — can reactively cancel melee windup/recovery
+    const dodgeCost = Math.round(16 * getCardioStaminaCostMult(p.skills));
     if (
       (this.input.wasPressed('Space') || (touchActive && tc.dodgePressed) || (gpActive && gp.wasPressed(GP.B))) &&
       p.dodgeCooldown <= 0 &&
       p.dodgeTimer <= 0 &&
       p.stunTimer <= 0 &&
-      p.stamina >= 16
+      p.stamina >= dodgeCost
     ) {
-      p.stamina -= 16;
+      p.stamina -= dodgeCost;
       p.staminaRegenDelay = 0.52;
+      this.awardSkillXp('cardio', 6);
       p.pendingMelee = null;
       p.meleeBuffered = false;
       p.parryTimer = 0;
@@ -1665,9 +1831,12 @@ export class Game {
       if (p.rucksack) speed *= 0.88;
 
       if (p.isSprinting) {
-        p.stamina = Math.max(0, p.stamina - 22 * dt);
+        const stamMult = getCardioStaminaCostMult(p.skills);
+        const fatMult = getCardioFatigueMult(p.skills);
+        p.stamina = Math.max(0, p.stamina - 22 * stamMult * dt);
         p.staminaRegenDelay = Math.max(p.staminaRegenDelay, 0.35);
-        p.fatigueCap = Math.max(45, p.fatigueCap - 0.85 * dt);
+        p.fatigueCap = Math.max(45, p.fatigueCap - 0.85 * fatMult * dt);
+        this.awardSkillXp('cardio', 3.5 * dt);
       } else if (p.staminaRegenDelay <= 0) {
         const regen = moving ? 14 : 24;
         p.stamina = Math.min(p.fatigueCap, p.stamina + regen * dt);
@@ -1704,11 +1873,12 @@ export class Game {
       if (p.stepTimer <= 0) {
         p.stepTimer = p.isSprinting ? 0.24 : p.isCrouching ? 0.48 : 0.34;
         this.sound.playFootstep(p.isCrouching);
+        const stepNoiseMult = getWitsNoiseMult(p.skills);
         if (p.isSprinting) {
           this.particles.spawnDust(p.pos, p.moveAngle, 2);
-          this.noise.emit(p.pos, 185, 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+          this.noise.emit(p.pos, Math.round(185 * stepNoiseMult), 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
         } else if (!p.isCrouching) {
-          this.noise.emit(p.pos, 72, 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+          this.noise.emit(p.pos, Math.round(72 * stepNoiseMult), 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
         }
       }
     }
@@ -1919,6 +2089,8 @@ export class Game {
         (vp, stats) => {
           this.community.vantagePointsSurveyed += 1;
           this.camera.addShake(0.18);
+          this.awardSkillXp('cardio', 18);
+          this.awardSkillXp('wits', 24);
           if (this.input.isGamepadMode) {
             this.gamepad.rumble(200, 0.45, 0.3);
           }
@@ -1931,6 +2103,7 @@ export class Game {
           this.saveProgress(false);
         },
         () => this.saveProgress(false),
+        (skill, xp) => this.awardSkillXp(skill, xp),
       );
     }
   }
@@ -2286,7 +2459,7 @@ export class Game {
 
     // 9.4 NPC Survivors (Civilians, Government Military, Hostile Ironjaw Militia, Community Allies)
     for (const npc of this.survivors.npcs) {
-      if (!npc.alive || npc.visibleAlpha <= 0.03) continue;
+      if (!npc.alive || npc.controlledByPlayer || npc.visibleAlpha <= 0.03) continue;
       this.renderNPC(ctx, npc);
     }
 
@@ -2534,7 +2707,7 @@ export class Game {
 
     // Hostile Militia Laser Sight Telegraphs & NPC Quest/Nameplate Overlays ABOVE darkness
     for (const npc of this.survivors.npcs) {
-      if (!npc.alive || npc.visibleAlpha <= 0.2) continue;
+      if (!npc.alive || npc.controlledByPlayer || npc.visibleAlpha <= 0.2) continue;
       if (npc.faction === 'militia' && npc.telegraphTimer > 0 && npc.aimTargetPos) {
         const pulse = 0.45 + 0.55 * Math.abs(Math.sin(this.elapsedSeconds * 24));
         ctx.save();

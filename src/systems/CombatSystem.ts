@@ -1,4 +1,11 @@
 import type { SoundEngine } from '../audio/SoundEngine';
+import {
+  getFightingMeleeDamageMult,
+  getShootingDamageMult,
+  getShootingHeadshotBonus,
+  getShootingReloadMult,
+  getShootingSpreadMult,
+} from '../data/skills';
 import type { Camera } from '../engine/Camera';
 import {
   angleDiff,
@@ -16,6 +23,7 @@ import type {
   PlagueHeart,
   Projectile,
   Segment,
+  SkillId,
   Survivor,
   Vec2,
   Zombie,
@@ -27,10 +35,12 @@ export interface CombatCallbacks {
   onZombieKilled: (z: Zombie, stealth: boolean) => void;
   onPlagueHeartDamaged: (ph: PlagueHeart, damage: number) => void;
   onHostileNpcKilled?: (npc: NPCSurvivor) => void;
+  onSkillXp?: (skill: SkillId, xp: number) => void;
 }
 
 export class CombatSystem {
   private nextId = 1;
+  private onSkillXpCb?: (skill: SkillId, xp: number) => void;
   public projectiles: Projectile[] = [];
   public decoys: ActiveDecoy[] = [];
   public hazards: HazardZone[] = [];
@@ -220,6 +230,7 @@ export class CombatSystem {
     player.angle = ang;
 
     sound.playParrySuccess();
+    this.onSkillXpCb?.('fighting', 12);
     particles.spawnImpactRing(z.pos, 42, '#38bdf8', 3.4);
     particles.spawnImpactRing(z.pos, 28, '#facc15', 2.4);
     particles.spawnSparks(
@@ -352,7 +363,8 @@ export class CombatSystem {
   ): void {
     const w = player.meleeWeapon;
     const comboMult = pending.comboIndex === 2 ? 1.3 : pending.comboIndex === 1 ? 1.12 : 1.0;
-    const dmgScale = (pending.exhausted ? 0.6 : 1.0) * damageMult;
+    const fightingMult = getFightingMeleeDamageMult(player.skills);
+    const dmgScale = (pending.exhausted ? 0.6 : 1.0) * damageMult * fightingMult;
     const swingAngle = player.angle;
 
     // Step-in lunge on release
@@ -521,6 +533,7 @@ export class CombatSystem {
       camera.addShake(strongImpact || pending.isHeavy ? 0.28 : 0.16);
       this.hitStopTimer = strongImpact || pending.isHeavy ? 0.068 : 0.05;
       w.durability = Math.max(1, w.durability - 1);
+      callbacks.onSkillXp?.('fighting', strongImpact ? 14 : 5);
     }
   }
 
@@ -528,7 +541,7 @@ export class CombatSystem {
     const rw = player.rangedWeapon;
     if (player.reloadTimer > 0) return false;
     if (rw.ammoInMag >= rw.magSize || player.ammoReserve <= 0) return false;
-    player.reloadTimer = rw.reloadTime;
+    player.reloadTimer = rw.reloadTime * getShootingReloadMult(player.skills);
     sound.playReload();
     return true;
   }
@@ -584,12 +597,13 @@ export class CombatSystem {
     );
     noise.emit(player.pos, rw.noiseRadius, 'player', zombies, segments, nowSeconds);
 
-    const spread = player.isAiming
+    const baseSpread = player.isAiming
       ? rw.aimSpreadRad * Math.max(0.35, 1 - player.aimSteadyTimer * 0.7)
       : rw.spreadRad;
+    const spread = baseSpread * getShootingSpreadMult(player.skills);
     const headshotChance = player.isAiming
-      ? Math.min(0.65, 0.22 + player.aimSteadyTimer * 0.48)
-      : 0.08;
+      ? Math.min(0.85, 0.22 + player.aimSteadyTimer * 0.48 + getShootingHeadshotBonus(player.skills))
+      : 0.08 + getShootingHeadshotBonus(player.skills) * 0.5;
 
     for (let p = 0; p < rw.pellets; p++) {
       const shotAngle = player.angle + (Math.random() - 0.5) * spread;
@@ -663,12 +677,14 @@ export class CombatSystem {
 
       if (hitZombie) {
         const isHeadshot = Math.random() < headshotChance;
-        const dmg = Math.round(rw.damage * damageMult * (isHeadshot ? rw.headshotMult : 1));
+        const gunMult = getShootingDamageMult(player.skills);
+        const dmg = Math.round(rw.damage * damageMult * gunMult * (isHeadshot ? rw.headshotMult : 1));
         hitZombie.hp -= dmg;
         hitZombie.hurtFlashTimer = 0.14;
         hitZombie.vel.x += Math.cos(shotAngle) * 115;
         hitZombie.vel.y += Math.sin(shotAngle) * 115;
         hitZombie.alertTarget = { x: player.pos.x, y: player.pos.y };
+        callbacks.onSkillXp?.('shooting', hitZombie.hp <= 0 ? 15 : 5);
         if (hitZombie.hp > 0) {
           if (hitZombie.state !== 'downed') {
             hitZombie.state = 'staggered';
@@ -702,8 +718,10 @@ export class CombatSystem {
         );
       } else if (hitNpc) {
         const isHeadshot = Math.random() < headshotChance;
-        const dmg = Math.round(rw.damage * damageMult * (isHeadshot ? 1.5 : 1));
+        const gunMult = getShootingDamageMult(player.skills);
+        const dmg = Math.round(rw.damage * damageMult * gunMult * (isHeadshot ? 1.5 : 1));
         hitNpc.hp -= dmg;
+        callbacks.onSkillXp?.('shooting', hitNpc.hp <= 0 ? 15 : 6);
         hitNpc.hurtFlashTimer = 0.16;
         hitNpc.staggerTimer = 0.28;
         hitNpc.telegraphTimer = 0;
@@ -720,9 +738,10 @@ export class CombatSystem {
           callbacks.onHostileNpcKilled?.(hitNpc);
         }
       } else if (hitHeart) {
-        const dmg = Math.round(rw.damage * damageMult);
+        const dmg = Math.round(rw.damage * damageMult * getShootingDamageMult(player.skills));
         hitHeart.hurtFlashTimer = 0.14;
         callbacks.onPlagueHeartDamaged(hitHeart, dmg);
+        callbacks.onSkillXp?.('shooting', 5);
         particles.spawnBlood(finalEnd, shotAngle, 7, true);
         particles.addFloatingText(hitHeart.pos, `-${dmg}`, '#fb7185');
       } else if (wallDist < rw.range) {
@@ -867,6 +886,7 @@ export class CombatSystem {
     hostileNpcs: NPCSurvivor[] = [],
     damageMult = 1,
   ): void {
+    this.onSkillXpCb = callbacks.onSkillXp;
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
     }
@@ -1118,6 +1138,7 @@ export class CombatSystem {
       camera.addShake(isStealth ? 0.24 : 0.36);
       this.hitStopTimer = 0.07;
       callbacks.onZombieKilled(t, isStealth);
+      callbacks.onSkillXp?.(isStealth ? 'wits' : 'fighting', isStealth ? 22 : 16);
     }
 
     if (f.timer <= 0) {

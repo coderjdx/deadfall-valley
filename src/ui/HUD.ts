@@ -45,6 +45,7 @@ export class HUD {
   private minimapCtx!: CanvasRenderingContext2D;
 
   // Cached DOM refs for fast updates
+  private survivorNameEl!: HTMLElement;
   private heartsEl!: HTMLElement;
   private towersEl!: HTMLElement;
   private timeEl!: HTMLElement;
@@ -352,6 +353,7 @@ export class HUD {
     this.minimapCanvas = this.root.querySelector('#minimap-canvas')!;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
 
+    this.survivorNameEl = this.root.querySelector('#survivor-name')!;
     this.heartsEl = this.root.querySelector('#hud-hearts')!;
     this.towersEl = this.root.querySelector('#hud-towers')!;
     this.timeEl = this.root.querySelector('#hud-time')!;
@@ -715,6 +717,7 @@ export class HUD {
     this.locationBadge.textContent = currentBuilding
       ? currentBuilding.name
       : 'Deadfall Valley Streets';
+    this.survivorNameEl.textContent = player.name;
 
     this.hpFill.style.width = `${Math.max(0, (player.hp / player.maxHp) * 100)}%`;
     this.hpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;

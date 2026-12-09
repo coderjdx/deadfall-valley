@@ -75,10 +75,21 @@ export interface PendingMeleeSwing {
   exhausted: boolean;
 }
 
+export type SkillId = 'cardio' | 'wits' | 'fighting' | 'shooting';
+
+export interface SkillProgress {
+  level: number; // 1..7
+  xp: number;
+}
+
+export type SurvivorSkills = Record<SkillId, SkillProgress>;
+
 export interface Survivor {
   id: string;
   name: string;
+  role: string;
   traits: string[];
+  skills: SurvivorSkills;
   pos: Vec2;
   vel: Vec2;
   angle: number;
@@ -503,6 +514,15 @@ export interface NPCSurvivor {
   isRanged: boolean;
   weaponName: string;
   traits: string[];
+  skills: SurvivorSkills;
+  stamina: number;
+  maxStamina: number;
+  fatigueCap: number;
+  plagueInfection: number;
+  meleeWeapon: MeleeWeaponDef;
+  rangedWeapon: RangedWeaponDef;
+  rucksack: Rucksack | null;
+  controlledByPlayer?: boolean;
   questId?: string;
   recruited: boolean;
   followingPlayer: boolean;
