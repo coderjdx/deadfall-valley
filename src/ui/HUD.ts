@@ -1,5 +1,6 @@
 import { CONSUMABLE_META, RESOURCE_META } from '../data/catalog';
 import type { FogOfWar } from '../systems/FogOfWar';
+import type { ControlMode, SaveSummary, UserSettings } from '../systems/SaveSystem';
 import type {
   Building,
   CommunityState,
@@ -11,10 +12,20 @@ import type {
 } from '../types/game';
 import type { WorldData } from '../world/TileMap';
 
+interface BeforeInstallPromptEvent extends Event {
+  prompt(): Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+}
+
 export interface HUDActions {
-  onStartGame: () => void;
+  onNewGame: () => void;
+  onLoadGame: () => void;
   onRestartGame: () => void;
   onContinueAfterVictory: () => void;
+  onReturnToTitle: () => void;
+  onToggleMute: () => void;
+  onChangeControlMode: (mode: ControlMode) => void;
+  onDeleteSave: () => void;
   onOpenMenu: () => void;
   onOpenMap: () => void;
   onSelectQuickSlot: (slot: ConsumableType) => void;
@@ -60,6 +71,22 @@ export class HUD {
   private reloadBanner!: HTMLElement;
   private comboMeter!: HTMLElement;
   private rucksackCard!: HTMLElement;
+  private menuHomeView!: HTMLElement;
+  private menuSettingsView!: HTMLElement;
+  private loadGameBtn!: HTMLButtonElement;
+  private newGameBtn!: HTMLButtonElement;
+  private menuMuteBtn!: HTMLButtonElement;
+  private menuDelSaveBtn!: HTMLButtonElement;
+  private menuSaveStatusEl!: HTMLElement;
+  private menuInstallWrap!: HTMLElement;
+  private menuInstallBtn!: HTMLButtonElement;
+  private menuIosHint!: HTMLElement;
+  private hasSavedRun = false;
+  private newGameConfirmArmed = false;
+  private newGameConfirmTimer: number | null = null;
+  private delSaveConfirmArmed = false;
+  private delSaveConfirmTimer: number | null = null;
+  private deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
   private quickSlotEls: Record<ConsumableType, { el: HTMLElement; count: HTMLElement }> = {} as Record<
     ConsumableType,
     { el: HTMLElement; count: HTMLElement }
@@ -202,28 +229,89 @@ export class HUD {
 
       <div id="title-overlay" class="modal-backdrop">
         <div class="title-card panel">
-          <div class="eyebrow">STATE OF DECAY INSPIRED • 2D TACTICAL SURVIVAL</div>
-          <h1>DEADFALL VALLEY</h1>
-          <p class="subtitle">
-            Explore an overgrown valley shrouded in Fog of War. Climb Vantage Towers to reveal districts, scavenge supplies, survive Blood Plague freaks, and purge every Plague Heart.
-          </p>
-          <div class="controls-grid desktop-only">
-            <div><strong>WASD / Shift</strong><span>Move & Sprint</span></div>
-            <div><strong>LMB / V / F</strong><span>3-Hit Finisher / Parry / Exec</span></div>
-            <div><strong>RMB + LMB / R</strong><span>Aim Firearm / Reload</span></div>
-            <div><strong>Space / C / T</strong><span>Dodge / Crouch / Flashlight</span></div>
-            <div><strong>Hold E / Shift+E</strong><span>Search / Climb Tower / Fast Search</span></div>
-            <div><strong>M / Tab / 1-4</strong><span>Map / Pause & Base Menu / Items</span></div>
+          <div id="menu-home-view">
+            <div class="eyebrow">STATE OF DECAY INSPIRED • OAKWOOD SANDBOX</div>
+            <h1>DEADFALL <span class="title-accent">VALLEY</span></h1>
+            <div class="menu-pill-row">
+              <span>Day/Night</span>
+              <span>Fog of War</span>
+              <span>Base Building</span>
+              <span>3 Factions</span>
+            </div>
+            <p class="subtitle compact">
+              Survey towers, scavenge supplies, upgrade Oakwood Base, recruit allies, and purge every Plague Heart.
+            </p>
+            <div class="menu-btn-stack">
+              <button id="btn-load-game" class="menu-btn secondary" type="button" disabled>
+                <strong>LOAD GAME</strong>
+                <small id="load-game-sub">No saved run available</small>
+              </button>
+              <button id="btn-new-game" class="menu-btn primary" type="button">
+                <strong>NEW GAME</strong>
+                <small id="new-game-sub">Start a fresh run in Deadfall Valley</small>
+              </button>
+              <button id="btn-menu-settings" class="menu-btn secondary" type="button">
+                <strong>SETTINGS</strong>
+                <small>Audio, Controls Mode & Save Data</small>
+              </button>
+            </div>
+            <div id="menu-install-wrap" class="menu-install-wrap hidden">
+              <button id="btn-install-app" class="hud-btn upgrade-ready hidden" type="button">Install App</button>
+              <div id="ios-install-hint" class="ios-install-hint hidden">
+                iOS: Tap <strong>Share</strong> → <strong>Add to Home Screen</strong> to install
+              </div>
+            </div>
           </div>
-          <div class="controls-grid touch-only">
-            <div><strong>Left Stick + Outer Ring</strong><span>Move & Auto-Sprint</span></div>
-            <div><strong>HIT / PARRY / DODGE</strong><span>3-Hit Finisher, Deflect & Roll</span></div>
-            <div><strong>Right AIM Stick</strong><span>Drag to Aim • Release or Tap FIRE</span></div>
-            <div><strong>CROUCH / LIGHT / RLD / THROW</strong><span>Stealth, Vision, Reload & Grenades</span></div>
-            <div><strong>CLIMB / LOOT / TALK / EXEC</strong><span>Contextual Action Button</span></div>
-            <div><strong>Menu / Radar / Quick Slots</strong><span>Base Upgrades, Bag, Quests & Map</span></div>
+
+          <div id="menu-settings-view" class="hidden">
+            <div class="menu-sub-header">
+              <button id="btn-settings-back" class="hud-btn" type="button">← Back</button>
+              <span class="eyebrow">SETTINGS & CONTROLS</span>
+            </div>
+            <div class="inv-section">
+              <div class="inv-row">
+                <div>
+                  <strong>Sound Effects</strong>
+                  <small>Web Audio gunfire, melee, search & alert cues</small>
+                </div>
+                <button id="btn-menu-mute" class="hud-btn" type="button">Audio: ON</button>
+              </div>
+              <div class="inv-row">
+                <div>
+                  <strong>Controls Mode</strong>
+                  <small>Auto-detect device or force touch/keyboard</small>
+                </div>
+                <div class="seg-group" id="menu-ctrl-seg">
+                  <button class="seg-btn active" data-ctrl-mode="auto" type="button">Auto</button>
+                  <button class="seg-btn" data-ctrl-mode="touch" type="button">Touch</button>
+                  <button class="seg-btn" data-ctrl-mode="desktop" type="button">Keys</button>
+                </div>
+              </div>
+              <div class="inv-row">
+                <div>
+                  <strong>Saved Run Data</strong>
+                  <small id="menu-save-status">No active save found</small>
+                </div>
+                <button id="btn-menu-delsave" class="hud-btn danger" type="button" disabled>Delete Save</button>
+              </div>
+            </div>
+            <div class="controls-grid desktop-only compact-grid">
+              <div><strong>WASD / Shift</strong><span>Move & Sprint</span></div>
+              <div><strong>LMB / V / F</strong><span>3-Hit Finisher / Parry / Exec</span></div>
+              <div><strong>RMB + LMB / R</strong><span>Aim Firearm / Reload</span></div>
+              <div><strong>Space / C / T</strong><span>Dodge / Crouch / Flashlight</span></div>
+              <div><strong>E / Q</strong><span>Talk, Loot & Climb / Throw</span></div>
+              <div><strong>M / Tab / 1-4</strong><span>Map / Pause & Base Menu / Items</span></div>
+            </div>
+            <div class="controls-grid touch-only compact-grid">
+              <div><strong>Left Stick + Outer Ring</strong><span>Move & Auto-Sprint</span></div>
+              <div><strong>HIT / PARRY / DODGE</strong><span>3-Hit Finisher, Deflect & Roll</span></div>
+              <div><strong>Right AIM Stick</strong><span>Drag to Aim • Release or Tap FIRE</span></div>
+              <div><strong>CROUCH / LIGHT / RLD / THROW</strong><span>Stealth, Vision, Reload & Grenades</span></div>
+              <div><strong>CLIMB / LOOT / TALK / EXEC</strong><span>Contextual Action Button</span></div>
+              <div><strong>Menu / Radar / Quick Slots</strong><span>Base Upgrades, Bag, Quests & Map</span></div>
+            </div>
           </div>
-          <button id="btn-start" class="btn-primary large" type="button">ENTER THE VALLEY</button>
         </div>
       </div>
 
@@ -232,7 +320,10 @@ export class HUD {
           <div class="eyebrow">SURVIVOR LOST</div>
           <h1>PERMADEATH</h1>
           <p id="gameover-stats" class="subtitle">Marcus Vance fell in Deadfall Valley.</p>
-          <button id="btn-restart" class="btn-primary large" type="button">NEW RUN IN VALLEY</button>
+          <div class="gameover-actions">
+            <button id="btn-restart" class="btn-primary large" type="button">NEW GAME</button>
+            <button id="btn-gameover-menu" class="btn-secondary" type="button">MAIN MENU</button>
+          </div>
         </div>
       </div>
     `;
@@ -271,6 +362,16 @@ export class HUD {
     this.reloadBanner = this.root.querySelector('#reload-banner')!;
     this.comboMeter = this.root.querySelector('#combo-meter')!;
     this.rucksackCard = this.root.querySelector('#rucksack-card')!;
+    this.menuHomeView = this.root.querySelector('#menu-home-view')!;
+    this.menuSettingsView = this.root.querySelector('#menu-settings-view')!;
+    this.loadGameBtn = this.root.querySelector('#btn-load-game')!;
+    this.newGameBtn = this.root.querySelector('#btn-new-game')!;
+    this.menuMuteBtn = this.root.querySelector('#btn-menu-mute')!;
+    this.menuDelSaveBtn = this.root.querySelector('#btn-menu-delsave')!;
+    this.menuSaveStatusEl = this.root.querySelector('#menu-save-status')!;
+    this.menuInstallWrap = this.root.querySelector('#menu-install-wrap')!;
+    this.menuInstallBtn = this.root.querySelector('#btn-install-app')!;
+    this.menuIosHint = this.root.querySelector('#ios-install-hint')!;
 
     for (const k of ['bandage', 'snacks', 'firecracker', 'molotov'] as ConsumableType[]) {
       const el = this.root.querySelector(`.qslot[data-slot="${k}"]`) as HTMLElement;
@@ -279,8 +380,68 @@ export class HUD {
       this.quickSlotEls[k] = { el, count };
     }
 
-    this.root.querySelector('#btn-start')!.addEventListener('click', () => this.actions.onStartGame());
+    this.loadGameBtn.addEventListener('click', () => {
+      this.resetMenuConfirms();
+      this.actions.onLoadGame();
+    });
+
+    this.newGameBtn.addEventListener('click', () => {
+      if (this.hasSavedRun && !this.newGameConfirmArmed) {
+        this.newGameConfirmArmed = true;
+        this.newGameBtn.classList.add('danger-confirm');
+        const sub = this.newGameBtn.querySelector('#new-game-sub');
+        if (sub) sub.textContent = 'Overwrite existing save? Tap again to start fresh';
+        if (this.newGameConfirmTimer !== null) window.clearTimeout(this.newGameConfirmTimer);
+        this.newGameConfirmTimer = window.setTimeout(() => {
+          this.resetMenuConfirms();
+        }, 3000);
+        return;
+      }
+      this.resetMenuConfirms();
+      this.actions.onNewGame();
+    });
+
+    this.root.querySelector('#btn-menu-settings')!.addEventListener('click', () => {
+      this.resetMenuConfirms();
+      this.menuHomeView.classList.add('hidden');
+      this.menuSettingsView.classList.remove('hidden');
+    });
+
+    this.root.querySelector('#btn-settings-back')!.addEventListener('click', () => {
+      this.resetMenuConfirms();
+      this.menuSettingsView.classList.add('hidden');
+      this.menuHomeView.classList.remove('hidden');
+    });
+
+    this.menuMuteBtn.addEventListener('click', () => this.actions.onToggleMute());
+
+    this.root.querySelectorAll('#menu-ctrl-seg [data-ctrl-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn as HTMLElement).dataset.ctrlMode as ControlMode;
+        if (mode) this.actions.onChangeControlMode(mode);
+      });
+    });
+
+    this.menuDelSaveBtn.addEventListener('click', () => {
+      if (!this.hasSavedRun) return;
+      if (!this.delSaveConfirmArmed) {
+        this.delSaveConfirmArmed = true;
+        this.menuDelSaveBtn.textContent = 'Confirm?';
+        if (this.delSaveConfirmTimer !== null) window.clearTimeout(this.delSaveConfirmTimer);
+        this.delSaveConfirmTimer = window.setTimeout(() => {
+          this.delSaveConfirmArmed = false;
+          this.menuDelSaveBtn.textContent = 'Delete Save';
+        }, 3000);
+        return;
+      }
+      this.resetMenuConfirms();
+      this.actions.onDeleteSave();
+    });
+
     this.root.querySelector('#btn-restart')!.addEventListener('click', () => this.actions.onRestartGame());
+    this.root
+      .querySelector('#btn-gameover-menu')!
+      .addEventListener('click', () => this.actions.onReturnToTitle());
     this.root
       .querySelector('#btn-vic-continue')!
       .addEventListener('click', () => this.actions.onContinueAfterVictory());
@@ -296,11 +457,109 @@ export class HUD {
     this.root
       .querySelector('.minimap-frame')!
       .addEventListener('click', () => this.actions.onOpenMap());
+
+    this.setupInstallPrompt();
+  }
+
+  private setupInstallPrompt(): void {
+    const isIos =
+      /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+    const isStandalone =
+      window.matchMedia?.('(display-mode: standalone)').matches ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true;
+
+    if (isIos && !isStandalone) {
+      this.menuInstallWrap.classList.remove('hidden');
+      this.menuIosHint.classList.remove('hidden');
+    }
+
+    window.addEventListener('beforeinstallprompt', (e: Event) => {
+      e.preventDefault();
+      this.deferredInstallPrompt = e as BeforeInstallPromptEvent;
+      this.menuInstallWrap.classList.remove('hidden');
+      this.menuInstallBtn.classList.remove('hidden');
+    });
+
+    window.addEventListener('appinstalled', () => {
+      this.deferredInstallPrompt = null;
+      this.menuInstallBtn.classList.add('hidden');
+      this.menuIosHint.classList.add('hidden');
+      this.menuInstallWrap.classList.add('hidden');
+    });
+
+    this.menuInstallBtn.addEventListener('click', async () => {
+      if (!this.deferredInstallPrompt) return;
+      await this.deferredInstallPrompt.prompt();
+      await this.deferredInstallPrompt.userChoice;
+      this.deferredInstallPrompt = null;
+      this.menuInstallBtn.classList.add('hidden');
+    });
+  }
+
+  private resetMenuConfirms(): void {
+    this.newGameConfirmArmed = false;
+    if (this.newGameConfirmTimer !== null) {
+      window.clearTimeout(this.newGameConfirmTimer);
+      this.newGameConfirmTimer = null;
+    }
+    this.newGameBtn.classList.remove('danger-confirm');
+    const sub = this.newGameBtn.querySelector('#new-game-sub');
+    if (sub) sub.textContent = 'Start a fresh run in Deadfall Valley';
+
+    this.delSaveConfirmArmed = false;
+    if (this.delSaveConfirmTimer !== null) {
+      window.clearTimeout(this.delSaveConfirmTimer);
+      this.delSaveConfirmTimer = null;
+    }
+    this.menuDelSaveBtn.textContent = 'Delete Save';
+  }
+
+  private formatRelativeTime(ts: number): string {
+    const sec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+    if (sec < 60) return 'just now';
+    const min = Math.round(sec / 60);
+    if (min < 60) return `${min}m ago`;
+    const hr = Math.round(min / 60);
+    if (hr < 24) return `${hr}h ago`;
+    return `${Math.round(hr / 24)}d ago`;
+  }
+
+  public updateMainMenu(summary: SaveSummary | null, settings: UserSettings): void {
+    this.hasSavedRun = summary !== null;
+    this.loadGameBtn.disabled = !summary;
+    this.loadGameBtn.classList.toggle('primary', Boolean(summary));
+    this.loadGameBtn.classList.toggle('secondary', !summary);
+    this.newGameBtn.classList.toggle('primary', !summary);
+    this.newGameBtn.classList.toggle('secondary', Boolean(summary));
+
+    const loadSub = this.loadGameBtn.querySelector('#load-game-sub');
+    if (summary) {
+      const detail = `Day ${summary.dayNumber} • ${summary.zombiesKilled} Zeds • ${summary.vantageSurveyed}/${summary.vantageTotal} Towers • ${summary.communityCount} Allies • ${this.formatRelativeTime(summary.savedAt)}`;
+      if (loadSub) loadSub.textContent = detail;
+      this.menuSaveStatusEl.textContent = detail;
+      this.menuDelSaveBtn.disabled = false;
+    } else {
+      if (loadSub) loadSub.textContent = 'No saved run available';
+      this.menuSaveStatusEl.textContent = 'No active save stored';
+      this.menuDelSaveBtn.disabled = true;
+    }
+
+    this.menuMuteBtn.textContent = settings.muted ? 'Audio: OFF' : 'Audio: ON';
+    this.root.querySelectorAll('#menu-ctrl-seg [data-ctrl-mode]').forEach((btn) => {
+      const el = btn as HTMLElement;
+      el.classList.toggle('active', el.dataset.ctrlMode === settings.controlMode);
+    });
   }
 
   public showTitle(show: boolean): void {
     this.titleOverlay.classList.toggle('hidden', !show);
     this.hudLayer.classList.toggle('hidden', show);
+    if (show) {
+      this.resetMenuConfirms();
+      this.menuSettingsView.classList.add('hidden');
+      this.menuHomeView.classList.remove('hidden');
+    }
   }
 
   public showGameOver(show: boolean, summary = ''): void {

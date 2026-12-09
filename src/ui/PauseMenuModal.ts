@@ -8,6 +8,7 @@ import {
   type ResourceCost,
 } from '../data/baseUpgrades';
 import { CONSUMABLE_META, RESOURCE_META } from '../data/catalog';
+import type { ControlMode } from '../systems/SaveSystem';
 import type {
   BaseFacilityId,
   CommunityState,
@@ -29,7 +30,9 @@ export interface PauseMenuActions {
   onCraftRecipe: (recipeId: 'plague_cure' | 'ammo_pack' | 'molotov_pack' | 'bandages') => void;
   onToggleFollower: (npcId: string) => void;
   onToggleMute: () => void;
+  onChangeControlMode: (mode: ControlMode) => void;
   onManualSave: () => void;
+  onReturnToMainMenu: () => void;
   onNewRun: () => void;
   onClose: () => void;
 }
@@ -41,6 +44,7 @@ export interface PauseMenuRenderState {
   quests: SurvivorQuest[];
   muted: boolean;
   isTouchMode: boolean;
+  controlMode: ControlMode;
 }
 
 export class PauseMenuModal {
@@ -572,10 +576,28 @@ export class PauseMenuModal {
         </div>
         <div class="inv-row">
           <div>
+            <strong>Controls Mode</strong>
+            <small>Auto-detect device or force touch/keyboard</small>
+          </div>
+          <div class="seg-group" id="pause-ctrl-seg">
+            <button class="seg-btn ${state.controlMode === 'auto' ? 'active' : ''}" data-ctrl-mode="auto" type="button">Auto</button>
+            <button class="seg-btn ${state.controlMode === 'touch' ? 'active' : ''}" data-ctrl-mode="touch" type="button">Touch</button>
+            <button class="seg-btn ${state.controlMode === 'desktop' ? 'active' : ''}" data-ctrl-mode="desktop" type="button">Keys</button>
+          </div>
+        </div>
+        <div class="inv-row">
+          <div>
             <strong>Manual Save Checkpoint</strong>
             <small>Auto-saves every 4s and on milestones; click to save immediately</small>
           </div>
           <button id="btn-set-save" class="hud-btn upgrade-ready">Save Now</button>
+        </div>
+        <div class="inv-row">
+          <div>
+            <strong>Main Menu</strong>
+            <small>Save current run and return to the title screen</small>
+          </div>
+          <button id="btn-set-mainmenu" class="hud-btn">Save & Menu</button>
         </div>
         <div class="inv-row">
           <div>
@@ -602,10 +624,27 @@ export class PauseMenuModal {
       }
     });
 
+    this.body.querySelectorAll('#pause-ctrl-seg [data-ctrl-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const mode = (btn as HTMLElement).dataset.ctrlMode as ControlMode;
+        if (!mode) return;
+        this.actions.onChangeControlMode(mode);
+        if (this.lastState) {
+          this.lastState.controlMode = mode;
+          this.lastState.isTouchMode = mode === 'touch' ? true : mode === 'desktop' ? false : this.lastState.isTouchMode;
+          this.render(this.lastState);
+        }
+      });
+    });
+
     this.body.querySelector('#btn-set-save')?.addEventListener('click', () => {
       this.actions.onManualSave();
       const saveBtn = this.body.querySelector('#btn-set-save');
       if (saveBtn) saveBtn.textContent = 'Saved!';
+    });
+
+    this.body.querySelector('#btn-set-mainmenu')?.addEventListener('click', () => {
+      this.actions.onReturnToMainMenu();
     });
 
     this.body.querySelector('#btn-set-newrun')?.addEventListener('click', () => {

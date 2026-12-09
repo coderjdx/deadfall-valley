@@ -11,7 +11,26 @@ import type { SavedNPCState, SavedQuestState } from './SurvivorSystem';
 import type { SavedZombie } from './ZombieAI';
 
 const SAVE_KEY = 'deadfall_valley_save_v1';
+const SETTINGS_KEY = 'deadfall_valley_settings_v1';
+const SESSION_ACTIVE_KEY = 'deadfall_session_active';
 const SAVE_VERSION = 1;
+
+export type ControlMode = 'auto' | 'touch' | 'desktop';
+
+export interface UserSettings {
+  muted: boolean;
+  controlMode: ControlMode;
+}
+
+export interface SaveSummary {
+  dayNumber: number;
+  zombiesKilled: number;
+  vantageSurveyed: number;
+  vantageTotal: number;
+  plagueHeartsRemaining: number;
+  communityCount: number;
+  savedAt: number;
+}
 
 export interface SavedContainerState {
   searched: boolean;
@@ -123,6 +142,64 @@ export const SaveSystem = {
       window.localStorage.removeItem(SAVE_KEY);
     } catch {
       // Ignore storage access restrictions
+    }
+  },
+
+  getSummary(save: SaveData | null): SaveSummary | null {
+    if (!save || !save.player?.alive) return null;
+    const communityCount =
+      1 + (save.npcs ? save.npcs.filter((n) => n.alive && n.faction === 'community').length : 0);
+    return {
+      dayNumber: save.community.dayNumber ?? 1,
+      zombiesKilled: save.community.zombiesKilled ?? 0,
+      vantageSurveyed: save.community.vantagePointsSurveyed ?? 0,
+      vantageTotal: save.community.vantagePointsTotal ?? 6,
+      plagueHeartsRemaining: save.community.plagueHeartsRemaining ?? 2,
+      communityCount,
+      savedAt: save.savedAt ?? Date.now(),
+    };
+  },
+
+  loadSettings(): UserSettings {
+    try {
+      const raw = window.localStorage.getItem(SETTINGS_KEY);
+      if (!raw) return { muted: false, controlMode: 'auto' };
+      const parsed = JSON.parse(raw) as Partial<UserSettings> | null;
+      const mode: ControlMode =
+        parsed?.controlMode === 'touch' || parsed?.controlMode === 'desktop'
+          ? parsed.controlMode
+          : 'auto';
+      return {
+        muted: Boolean(parsed?.muted),
+        controlMode: mode,
+      };
+    } catch {
+      return { muted: false, controlMode: 'auto' };
+    }
+  },
+
+  saveSettings(settings: UserSettings): void {
+    try {
+      window.localStorage.setItem(SETTINGS_KEY, JSON.stringify(settings));
+    } catch {
+      // Ignore storage restrictions
+    }
+  },
+
+  setSessionActive(active: boolean): void {
+    try {
+      if (active) window.sessionStorage.setItem(SESSION_ACTIVE_KEY, '1');
+      else window.sessionStorage.removeItem(SESSION_ACTIVE_KEY);
+    } catch {
+      // Ignore sessionStorage restrictions
+    }
+  },
+
+  isSessionActive(): boolean {
+    try {
+      return window.sessionStorage.getItem(SESSION_ACTIVE_KEY) === '1';
+    } catch {
+      return false;
     }
   },
 };

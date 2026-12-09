@@ -17,11 +17,13 @@ import { NoiseSystem } from '../systems/NoiseSystem';
 import { ParticleSystem } from '../systems/ParticleSystem';
 import {
   SaveSystem,
+  type ControlMode,
   type SaveData,
   type SavedContainerState,
   type SavedDoorState,
   type SavedPlagueHeartState,
   type SavedVantageState,
+  type UserSettings,
 } from '../systems/SaveSystem';
 import { ScavengeSystem, type InteractionPrompt } from '../systems/ScavengeSystem';
 import { SurvivorSystem } from '../systems/SurvivorSystem';
@@ -100,6 +102,7 @@ export class Game {
   private watchtowerCooldown = 0;
   private autoSaveTimer = 0;
   private readonly autoSaveInterval = 4.0;
+  private settings: UserSettings;
 
   constructor(canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
     this.canvas = canvas;
@@ -107,9 +110,12 @@ export class Game {
     if (!ctx) throw new Error('2D Canvas context unavailable');
     this.ctx = ctx;
 
+    this.settings = SaveSystem.loadSettings();
     this.input = new Input(canvas);
+    this.input.setControlMode(this.settings.controlMode);
     this.camera = new Camera();
     this.sound = new SoundEngine();
+    this.sound.muted = this.settings.muted;
     this.lighting = new Lighting();
     this.noise = new NoiseSystem();
     this.particles = new ParticleSystem();
@@ -121,12 +127,21 @@ export class Game {
     void this.assets.loadAll();
 
     this.hud = new HUD(hudRoot, {
-      onStartGame: () => this.startGame(),
-      onRestartGame: () => this.restartGame(),
+      onNewGame: () => this.startNewGame(),
+      onLoadGame: () => this.loadSavedGame(),
+      onRestartGame: () => this.startNewGame(),
       onContinueAfterVictory: () => {
         this.victoryDismissed = true;
         this.hud.showVictory(false);
         this.saveProgress(true);
+      },
+      onReturnToTitle: () => this.returnToMainMenu(),
+      onToggleMute: () => this.toggleMuteSetting(),
+      onChangeControlMode: (mode) => this.setControlModeSetting(mode),
+      onDeleteSave: () => {
+        SaveSystem.clear();
+        SaveSystem.setSessionActive(false);
+        this.refreshMainMenu();
       },
       onOpenMenu: () => this.togglePauseMenu(),
       onOpenMap: () => this.toggleMap(),
@@ -156,12 +171,11 @@ export class Game {
           this.saveProgress(true);
         }
       },
-      onToggleMute: () => {
-        this.sound.toggleMute();
-        this.saveProgress(true);
-      },
+      onToggleMute: () => this.toggleMuteSetting(),
+      onChangeControlMode: (mode) => this.setControlModeSetting(mode),
       onManualSave: () => this.saveProgress(false),
-      onNewRun: () => this.restartGame(),
+      onReturnToMainMenu: () => this.returnToMainMenu(),
+      onNewRun: () => this.startNewGame(),
       onClose: () => this.togglePauseMenu(false),
     });
 
@@ -172,15 +186,16 @@ export class Game {
     });
 
     const saved = SaveSystem.load();
-    if (saved && saved.player?.alive && this.restoreFromSave(saved)) {
-      if (saved.inGame) {
-        this.started = true;
-        this.paused = false;
-        this.hud.showTitle(false);
-        this.hud.showAutoSaveNotice('Progress restored');
-      }
+    if (saved && saved.player?.alive && saved.inGame && SaveSystem.isSessionActive() && this.restoreFromSave(saved)) {
+      this.started = true;
+      this.paused = false;
+      this.hud.showTitle(false);
+      this.hud.showAutoSaveNotice('Progress restored');
     } else {
       this.initNewRun();
+      this.started = false;
+      this.hud.showTitle(true);
+      this.refreshMainMenu();
     }
 
     this.handleResize();
@@ -326,24 +341,85 @@ export class Game {
     this.touchControls.reset();
   }
 
-  public startGame(): void {
-    this.sound.unlock();
-    this.started = true;
-    this.paused = false;
-    this.hud.showTitle(false);
-    (document.activeElement as HTMLElement | null)?.blur();
-    this.saveProgress(true);
+  public isInGame(): boolean {
+    return this.started && Boolean(this.player?.alive);
   }
 
-  public restartGame(): void {
+  private refreshMainMenu(): void {
+    const summary = SaveSystem.getSummary(SaveSystem.load());
+    this.hud.updateMainMenu(summary, this.settings);
+  }
+
+  private toggleMuteSetting(): void {
+    const muted = this.sound.toggleMute();
+    this.settings.muted = muted;
+    SaveSystem.saveSettings(this.settings);
+    this.refreshMainMenu();
+    if (this.started) this.saveProgress(true);
+  }
+
+  private setControlModeSetting(mode: ControlMode): void {
+    this.settings.controlMode = mode;
+    this.input.setControlMode(mode);
+    SaveSystem.saveSettings(this.settings);
+    this.refreshMainMenu();
+    if (this.pauseModal.isOpen) {
+      this.pauseModal.render(this.getPauseMenuState());
+    }
+  }
+
+  public loadSavedGame(): void {
+    const saved = SaveSystem.load();
+    if (!saved || !saved.player?.alive || !this.restoreFromSave(saved)) {
+      this.startNewGame();
+      return;
+    }
+    this.sound.unlock();
+    this.sound.muted = this.settings.muted;
+    this.started = true;
+    this.paused = false;
+    SaveSystem.setSessionActive(true);
+    this.hud.showTitle(false);
+    this.hud.showAutoSaveNotice('Saved run loaded');
+    (document.activeElement as HTMLElement | null)?.blur();
+    this.saveProgress(true, true);
+  }
+
+  public startNewGame(): void {
     this.sound.unlock();
     SaveSystem.clear();
     this.initNewRun();
+    this.sound.muted = this.settings.muted;
     this.started = true;
     this.paused = false;
+    SaveSystem.setSessionActive(true);
     this.hud.showTitle(false);
     (document.activeElement as HTMLElement | null)?.blur();
-    this.saveProgress(true);
+    this.saveProgress(true, true);
+  }
+
+  public returnToMainMenu(): void {
+    if (this.started && this.player?.alive) {
+      this.saveProgress(true, false);
+    }
+    this.started = false;
+    this.paused = false;
+    SaveSystem.setSessionActive(false);
+    this.pauseModal.setOpen(false);
+    this.mapModal.setOpen(false);
+    this.touchControls.reset();
+    this.hud.showGameOver(false);
+    this.hud.showVictory(false);
+    this.hud.showTitle(true);
+    this.refreshMainMenu();
+  }
+
+  public startGame(): void {
+    this.startNewGame();
+  }
+
+  public restartGame(): void {
+    this.startNewGame();
   }
 
   private getPauseMenuState(): PauseMenuRenderState {
@@ -354,6 +430,7 @@ export class Game {
       quests: this.survivors.quests,
       muted: this.sound.muted,
       isTouchMode: this.input.isTouchMode,
+      controlMode: this.settings.controlMode,
     };
   }
 
@@ -494,7 +571,7 @@ export class Game {
     this.rafId = requestAnimationFrame(tick);
   }
 
-  public saveProgress(silent = false): void {
+  public saveProgress(silent = false, inGameOverride?: boolean): void {
     if (!this.started || !this.player || !this.player.alive) return;
 
     const containers: Record<string, SavedContainerState> = {};
@@ -546,7 +623,7 @@ export class Game {
     const data: SaveData = {
       version: SaveSystem.version,
       savedAt: Date.now(),
-      inGame: this.started,
+      inGame: inGameOverride !== undefined ? inGameOverride : this.started,
       victoryDismissed: this.victoryDismissed,
       elapsedSeconds: this.elapsedSeconds,
       muted: this.sound.muted,
@@ -632,7 +709,7 @@ export class Game {
 
       this.elapsedSeconds = Math.max(0, Number(save.elapsedSeconds) || 0);
       this.victoryDismissed = Boolean(save.victoryDismissed);
-      this.sound.muted = Boolean(save.muted);
+      this.sound.muted = this.settings.muted;
 
       const clearedSet = new Set(save.world.buildingsCleared || []);
       for (const b of this.world.buildings) {
@@ -1086,6 +1163,7 @@ export class Game {
     if (this.player.hp <= 0 && this.player.alive) {
       this.player.alive = false;
       SaveSystem.clear();
+      SaveSystem.setSessionActive(false);
       this.community.survivorsKilled += 1;
       this.hud.showGameOver(
         true,

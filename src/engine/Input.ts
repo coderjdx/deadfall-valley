@@ -1,4 +1,5 @@
 import type { Vec2 } from '../types/game';
+import type { ControlMode } from '../systems/SaveSystem';
 
 export class Input {
   private downKeys = new Set<string>();
@@ -11,6 +12,7 @@ export class Input {
 
   private canvas: HTMLCanvasElement;
   private isCoarsePrimary = false;
+  private controlMode: ControlMode = 'auto';
   private lastTouchTimestamp = 0;
   private touchModeListeners = new Set<(active: boolean) => void>();
 
@@ -33,6 +35,21 @@ export class Input {
     canvas.addEventListener('mousedown', this.onMouseDown);
     window.addEventListener('mouseup', this.onMouseUp);
     canvas.addEventListener('contextmenu', this.onContextMenu);
+  }
+
+  public setControlMode(mode: ControlMode): void {
+    this.controlMode = mode;
+    if (mode === 'touch') {
+      this.setTouchMode(true);
+    } else if (mode === 'desktop') {
+      this.setTouchMode(false);
+    } else {
+      const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+      const noHover = window.matchMedia?.('(hover: none)').matches ?? false;
+      this.isCoarsePrimary = coarse && noHover;
+      const initialTouch = coarse || (noHover && navigator.maxTouchPoints > 0);
+      this.setTouchMode(initialTouch);
+    }
   }
 
   public onTouchModeChange(cb: (active: boolean) => void): () => void {
@@ -61,15 +78,20 @@ export class Input {
 
   private onTouchStart = (): void => {
     this.lastTouchTimestamp = performance.now();
-    this.setTouchMode(true);
+    if (this.controlMode === 'auto') {
+      this.setTouchMode(true);
+    }
   };
 
   private onPointerEvent = (e: PointerEvent): void => {
     const now = performance.now();
     if (e.pointerType === 'touch') {
       this.lastTouchTimestamp = now;
-      this.setTouchMode(true);
+      if (this.controlMode === 'auto') {
+        this.setTouchMode(true);
+      }
     } else if (
+      this.controlMode === 'auto' &&
       e.pointerType === 'mouse' &&
       !this.isCoarsePrimary &&
       now - this.lastTouchTimestamp > 700
@@ -80,7 +102,7 @@ export class Input {
 
   private onKeyDown = (e: KeyboardEvent): void => {
     const now = performance.now();
-    if (!this.isCoarsePrimary && now - this.lastTouchTimestamp > 700) {
+    if (this.controlMode === 'auto' && !this.isCoarsePrimary && now - this.lastTouchTimestamp > 700) {
       this.setTouchMode(false);
     }
     if (this.isTouchMode) return;
