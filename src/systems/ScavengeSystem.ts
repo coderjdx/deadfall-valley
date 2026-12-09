@@ -84,8 +84,10 @@ export class ScavengeSystem {
     doors: Door[],
     vantagePoints: VantagePoint[],
     isFastHeld: boolean,
-    touchMode = false,
+    inputMode: 'desktop' | 'touch' | 'gamepad' = 'desktop',
   ): InteractionPrompt | null {
+    const touchMode = inputMode === 'touch';
+    const gpMode = inputMode === 'gamepad';
     const vantage = this.getNearestVantage(player, vantagePoints);
     if (vantage) {
       return {
@@ -93,10 +95,14 @@ export class ScavengeSystem {
         pos: { x: vantage.pos.x, y: vantage.pos.y - 34 },
         label: touchMode
           ? `Hold CLIMB to Survey ${vantage.name}`
-          : `Hold [E] Climb & Survey ${vantage.name}`,
+          : gpMode
+            ? `Hold [A] Climb & Survey ${vantage.name}`
+            : `Hold [E] Climb & Survey ${vantage.name}`,
         subLabel: touchMode
           ? `Reveals ${vantage.sectorName} on Map`
-          : `Reveals ${vantage.sectorName} on Map [M]`,
+          : gpMode
+            ? `Reveals ${vantage.sectorName} on Map [View]`
+            : `Reveals ${vantage.sectorName} on Map [M]`,
         progress: vantage.surveyProgress,
       };
     }
@@ -110,14 +116,20 @@ export class ScavengeSystem {
           label: player.rucksack
             ? touchMode
               ? `Tap DEPOSIT (${player.rucksack.label})`
-              : `[E] Deposit ${player.rucksack.label}`
+              : gpMode
+                ? `[A] Deposit ${player.rucksack.label}`
+                : `[E] Deposit ${player.rucksack.label}`
             : touchMode
               ? 'Tap REST & Resupply'
-              : '[H] Rest & Resupply',
+              : gpMode
+                ? '[Y] Rest & Resupply'
+                : '[H] Rest & Resupply',
           subLabel: player.rucksack
             ? touchMode
               ? 'Tap REST to Heal & Resupply'
-              : '[H] Rest & Resupply'
+              : gpMode
+                ? '[Y] Rest & Resupply'
+                : '[H] Rest & Resupply'
             : 'Safe Zone Supply Locker',
         };
       }
@@ -128,15 +140,21 @@ export class ScavengeSystem {
           label: isFastHeld
             ? touchMode
               ? `Fast Searching ${container.label}...`
-              : `[Shift+E] Fast Search ${container.label}`
+              : gpMode
+                ? `[LB+A] Fast Search ${container.label}`
+                : `[Shift+E] Fast Search ${container.label}`
             : touchMode
               ? `Hold LOOT to Search ${container.label}`
-              : `Hold [E] Search ${container.label}`,
+              : gpMode
+                ? `Hold [A] Search ${container.label}`
+                : `Hold [E] Search ${container.label}`,
           subLabel: isFastHeld
             ? 'High noise risk!'
             : touchMode
               ? 'Hold FAST for quick noisy search'
-              : 'Hold [Shift+E] for Fast Search',
+              : gpMode
+                ? 'Hold [LB+A] for Fast Search'
+                : 'Hold [Shift+E] for Fast Search',
           progress: container.searchProgress,
           fastSearch: isFastHeld,
         };
@@ -148,10 +166,14 @@ export class ScavengeSystem {
           label: player.rucksack
             ? touchMode
               ? `Tap SWAP for ${container.containsRucksack.label}`
-              : `[E] Swap for ${container.containsRucksack.label}`
+              : gpMode
+                ? `[A] Swap for ${container.containsRucksack.label}`
+                : `[E] Swap for ${container.containsRucksack.label}`
             : touchMode
               ? `Tap SWAP to Take ${container.containsRucksack.label}`
-              : `[E] Take ${container.containsRucksack.label}`,
+              : gpMode
+                ? `[A] Take ${container.containsRucksack.label}`
+                : `[E] Take ${container.containsRucksack.label}`,
         };
       }
     }
@@ -166,10 +188,14 @@ export class ScavengeSystem {
         label: door.isOpen
           ? touchMode
             ? 'Tap DOOR to Close'
-            : '[E] Close Door'
+            : gpMode
+              ? '[A] Close Door'
+              : '[E] Close Door'
           : touchMode
             ? 'Tap DOOR to Open'
-            : '[E] Open Door',
+            : gpMode
+              ? '[A] Open Door'
+              : '[E] Open Door',
       };
     }
 

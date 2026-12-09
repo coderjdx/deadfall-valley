@@ -46,6 +46,8 @@ export interface PauseMenuRenderState {
   muted: boolean;
   musicMuted: boolean;
   isTouchMode: boolean;
+  isGamepadMode: boolean;
+  gamepadName: string;
   controlMode: ControlMode;
 }
 
@@ -106,6 +108,16 @@ export class PauseMenuModal {
     this.tabBtns.forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.tab === this.activeTab);
     });
+  }
+
+  public cycleTab(delta: -1 | 1): void {
+    const order: PauseTab[] = ['bag', 'base', 'survivors', 'settings'];
+    const idx = order.indexOf(this.activeTab);
+    const nextIdx = (idx + delta + order.length) % order.length;
+    this.activeTab = order[nextIdx];
+    this.resetNewRunConfirm();
+    this.updateTabButtons();
+    if (this.lastState) this.render(this.lastState);
   }
 
   private resetNewRunConfirm(): void {
@@ -548,8 +560,19 @@ export class PauseMenuModal {
   }
 
   private renderSettingsTab(state: PauseMenuRenderState): void {
-    const controlsHtml = state.isTouchMode
+    const controlsHtml = state.isGamepadMode
       ? `
+        <div class="controls-grid compact-grid">
+          <div><strong>Left Stick / L3</strong><span>Move & Sprint Toggle</span></div>
+          <div><strong>Right Stick / LT + RT</strong><span>Aim & Shoot Firearm</span></div>
+          <div><strong>X / LB / B</strong><span>3-Hit Combo / Parry / Dodge Roll</span></div>
+          <div><strong>Y / A / RB</strong><span>Finish & Reload / Loot & Talk / Throw</span></div>
+          <div><strong>D-Pad (U / R / L / D)</strong><span>Bandage / Snacks / Throw Slot / Light</span></div>
+          <div><strong>Start / View / R3</strong><span>Pause Menu / Map / Crouch</span></div>
+        </div>
+      `
+      : state.isTouchMode
+        ? `
         <div class="controls-grid compact-grid">
           <div><strong>Left Stick + Outer Ring</strong><span>Move & Auto-Sprint</span></div>
           <div><strong>Right AIM Stick</strong><span>Drag to Aim • Release or Tap FIRE</span></div>
@@ -557,7 +580,7 @@ export class PauseMenuModal {
           <div><strong>TALK / LOOT / CLIMB</strong><span>Contextual Action Above Combat Cluster</span></div>
         </div>
       `
-      : `
+        : `
         <div class="controls-grid compact-grid">
           <div><strong>WASD / Shift</strong><span>Move & Sprint / Fast Search</span></div>
           <div><strong>LMB / V / F</strong><span>3-Hit Finisher / Parry / Execution</span></div>
@@ -565,6 +588,12 @@ export class PauseMenuModal {
           <div><strong>E / Q / C / T / M</strong><span>Talk & Loot / Throw / Crouch / Light / Map</span></div>
         </div>
       `;
+
+    const controlsTitle = state.isGamepadMode
+      ? `Controller${state.gamepadName ? ` • ${state.gamepadName.slice(0, 26)}` : ''}`
+      : state.isTouchMode
+        ? 'Touchscreen'
+        : 'Keyboard & Mouse';
 
     this.body.innerHTML = `
       <div class="inv-section">
@@ -614,7 +643,7 @@ export class PauseMenuModal {
       </div>
 
       <div class="inv-section">
-        <h3>Controls (${state.isTouchMode ? 'Touchscreen' : 'Keyboard & Mouse'})</h3>
+        <h3>Controls (${controlsTitle})</h3>
         ${controlsHtml}
       </div>
     `;

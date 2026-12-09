@@ -49,6 +49,7 @@ import { generateNeighborhood } from '../world/NeighborhoodGenerator';
 import { renderTerrainLayer, type WorldData } from '../world/TileMap';
 import { Camera } from './Camera';
 import { AssetLoader } from './AssetLoader';
+import { GamepadManager, GP } from './GamepadManager';
 import { Input } from './Input';
 import {
   buildWallSegments,
@@ -78,7 +79,10 @@ export class Game {
   private pauseModal: PauseMenuModal;
   private mapModal: MapModal;
   private touchControls: TouchControls;
+  private gamepad: GamepadManager;
   private unsubTouchMode: () => void;
+  private gpFocusedEl: HTMLElement | null = null;
+  private prevHurtFlash = 0;
 
   private world!: WorldData;
   private player!: Survivor;
@@ -185,6 +189,18 @@ export class Game {
 
     this.mapModal = new MapModal(hudRoot, () => this.toggleMap(false));
     this.touchControls = new TouchControls(hudRoot);
+    this.gamepad = new GamepadManager((connected) => {
+      if (connected) {
+        this.hud.showAutoSaveNotice('Controller connected');
+      } else {
+        this.input.setGamepadMode(false);
+        this.clearGamepadFocus();
+        this.hud.showAutoSaveNotice('Controller disconnected');
+      }
+      if (this.pauseModal.isOpen) {
+        this.pauseModal.render(this.getPauseMenuState());
+      }
+    });
     this.unsubTouchMode = this.input.onTouchModeChange((active) => {
       if (!active) this.touchControls.reset();
     });
@@ -450,6 +466,8 @@ export class Game {
       muted: this.sound.muted,
       musicMuted: this.sound.musicMuted,
       isTouchMode: this.input.isTouchMode,
+      isGamepadMode: this.input.isGamepadMode,
+      gamepadName: this.gamepad.padName,
       controlMode: this.settings.controlMode,
     };
   }
@@ -812,6 +830,7 @@ export class Game {
     window.removeEventListener('keydown', this.onUserGestureUnlockAudio);
     this.unsubTouchMode();
     this.touchControls.destroy();
+    this.gamepad.destroy();
     this.input.destroy();
   }
 
@@ -819,6 +838,9 @@ export class Game {
     return {
       onZombieKilled: (_z, _stealth) => {
         this.community.zombiesKilled += 1;
+        if (this.input.isGamepadMode) {
+          this.gamepad.rumble(75, 0.35, 0.45);
+        }
         this.saveProgress(true);
       },
       onHostileNpcKilled: (npc) => {
@@ -925,7 +947,102 @@ export class Game {
     this.sound.updateMusic(dt, mood);
   }
 
+  private clearGamepadFocus(): void {
+    if (this.gpFocusedEl) {
+      this.gpFocusedEl.classList.remove('gp-focus');
+      this.gpFocusedEl = null;
+    }
+  }
+
+  private getActiveMenuRoot(): HTMLElement | null {
+    const title = document.getElementById('title-overlay');
+    if (!this.started && title && !title.classList.contains('hidden')) {
+      const settingsView = document.getElementById('menu-settings-view');
+      if (settingsView && !settingsView.classList.contains('hidden')) {
+        return settingsView;
+      }
+      return document.getElementById('menu-home-view');
+    }
+    const gameOver = document.getElementById('gameover-overlay');
+    if (!this.player.alive && gameOver && !gameOver.classList.contains('hidden')) {
+      return gameOver;
+    }
+    if (this.pauseModal.isOpen) {
+      return document.getElementById('pause-modal');
+    }
+    const victory = document.getElementById('victory-banner');
+    if (victory && !victory.classList.contains('hidden')) {
+      return victory;
+    }
+    return null;
+  }
+
+  private updateGamepadMenuNav(): void {
+    const gp = this.gamepad;
+    if (!this.input.isGamepadMode || !gp.connected) {
+      this.clearGamepadFocus();
+      return;
+    }
+
+    if (this.pauseModal.isOpen) {
+      if (gp.wasPressed(GP.LB)) {
+        this.pauseModal.cycleTab(-1);
+        this.clearGamepadFocus();
+      } else if (gp.wasPressed(GP.RB)) {
+        this.pauseModal.cycleTab(1);
+        this.clearGamepadFocus();
+      }
+    }
+
+    const root = this.getActiveMenuRoot();
+    if (!root) {
+      this.clearGamepadFocus();
+      return;
+    }
+
+    const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>('button')).filter(
+      (b) => !b.disabled && !b.classList.contains('hidden') && b.offsetParent !== null && !b.classList.contains('ptab'),
+    );
+
+    if (buttons.length === 0) {
+      this.clearGamepadFocus();
+      return;
+    }
+
+    let idx = this.gpFocusedEl ? buttons.indexOf(this.gpFocusedEl as HTMLButtonElement) : -1;
+    if (idx === -1) {
+      idx = 0;
+    } else {
+      const step = gp.navDirY !== 0 ? gp.navDirY : gp.navDirX;
+      if (step !== 0) {
+        idx = (idx + step + buttons.length) % buttons.length;
+      }
+    }
+
+    const next = buttons[idx];
+    if (this.gpFocusedEl !== next) {
+      this.clearGamepadFocus();
+      this.gpFocusedEl = next;
+      next.classList.add('gp-focus');
+      next.scrollIntoView({ block: 'nearest' });
+    }
+
+    if (gp.wasPressed(GP.A)) {
+      next.click();
+    }
+  }
+
   private update(dt: number): void {
+    this.gamepad.poll(dt);
+    const gp = this.gamepad;
+    if (gp.hasActivityThisFrame) {
+      this.sound.unlock();
+      if (this.settings.controlMode !== 'touch') {
+        this.input.setGamepadMode(true);
+      }
+    }
+    this.hud.setInputMode(this.input.activeMode);
+
     // Global hotkeys
     if (this.input.wasPressed('KeyU')) {
       this.toggleMuteSetting();
@@ -933,17 +1050,41 @@ export class Game {
 
     this.updateDynamicMusic(dt);
 
-    if (this.input.wasPressed('KeyM')) {
+    if (this.input.wasPressed('KeyM') || (gp.wasPressed(GP.VIEW) && this.started && this.player.alive)) {
       this.toggleMap();
     }
 
     if (this.input.wasPressed('Tab') || this.input.wasPressed('KeyI')) {
       this.togglePauseMenu();
-    } else if (this.input.wasPressed('Escape')) {
+    } else if (gp.wasPressed(GP.MENU)) {
+      if (!this.started) {
+        const settingsView = document.getElementById('menu-settings-view');
+        if (settingsView && !settingsView.classList.contains('hidden')) {
+          (document.getElementById('btn-settings-back') as HTMLButtonElement | null)?.click();
+        } else {
+          const loadBtn = document.getElementById('btn-load-game') as HTMLButtonElement | null;
+          if (loadBtn && !loadBtn.disabled) this.loadSavedGame();
+          else this.startNewGame();
+        }
+      } else if (this.mapModal.isOpen) {
+        this.toggleMap(false);
+      } else if (this.player.alive) {
+        this.togglePauseMenu();
+      }
+    } else if (this.input.wasPressed('Escape') || gp.wasPressed(GP.B)) {
       if (this.pauseModal.isOpen) this.togglePauseMenu(false);
       else if (this.mapModal.isOpen) this.toggleMap(false);
-      else if (this.started && this.player.alive) this.togglePauseMenu(true);
+      else if (!this.started) {
+        const settingsView = document.getElementById('menu-settings-view');
+        if (settingsView && !settingsView.classList.contains('hidden')) {
+          (document.getElementById('btn-settings-back') as HTMLButtonElement | null)?.click();
+        }
+      } else if (this.input.wasPressed('Escape') && this.started && this.player.alive) {
+        this.togglePauseMenu(true);
+      }
     }
+
+    this.updateGamepadMenuNav();
 
     if (!this.started) {
       // Gentle atmospheric camera sway on title screen
@@ -1252,12 +1393,13 @@ export class Game {
       this.saveProgress(true);
     }
 
-    const cursorWorld = this.input.isTouchMode
-      ? {
-          x: this.player.pos.x + Math.cos(this.player.angle) * (this.player.isAiming ? 260 : 120),
-          y: this.player.pos.y + Math.sin(this.player.angle) * (this.player.isAiming ? 260 : 120),
-        }
-      : this.camera.screenToWorld(this.input.mouseScreen);
+    const cursorWorld =
+      this.input.isTouchMode || this.input.isGamepadMode
+        ? {
+            x: this.player.pos.x + Math.cos(this.player.angle) * (this.player.isAiming ? 260 : 120),
+            y: this.player.pos.y + Math.sin(this.player.angle) * (this.player.isAiming ? 260 : 120),
+          }
+        : this.camera.screenToWorld(this.input.mouseScreen);
     this.camera.update(
       dt,
       this.player.pos,
@@ -1328,32 +1470,57 @@ export class Game {
     }
 
     const tc = this.touchControls;
+    const gp = this.gamepad;
     const touchActive = this.input.isTouchMode;
+    const gpActive = this.input.isGamepadMode && gp.connected;
+
+    if (gpActive && p.hurtFlashTimer > this.prevHurtFlash + 0.05) {
+      gp.rumble(170, 0.5, 0.85);
+    }
+    this.prevHurtFlash = p.hurtFlashTimer;
 
     // Toggles
-    if (this.input.wasPressed('KeyT') || (touchActive && tc.flashlightPressed)) {
+    if (
+      this.input.wasPressed('KeyT') ||
+      (touchActive && tc.flashlightPressed) ||
+      (gpActive && gp.wasPressed(GP.DOWN))
+    ) {
       p.flashlightOn = !p.flashlightOn;
       this.sound.playEmptyClick();
     }
-    if (this.input.wasPressed('KeyC') || (touchActive && tc.crouchPressed)) {
+    if (
+      this.input.wasPressed('KeyC') ||
+      (touchActive && tc.crouchPressed) ||
+      (gpActive && gp.wasPressed(GP.R3))
+    ) {
       p.isCrouching = !p.isCrouching;
     }
-    if (this.input.wasPressed('KeyR') || (touchActive && tc.reloadPressed)) {
+    const gpReload =
+      gpActive &&
+      ((gp.isDown(GP.LT) && gp.wasPressed(GP.X)) ||
+        (gp.wasPressed(GP.Y) && !this.stealthTarget && this.currentPrompt?.kind !== 'locker'));
+    if (this.input.wasPressed('KeyR') || (touchActive && tc.reloadPressed) || gpReload) {
       this.combat.startReload(p, this.sound);
     }
 
     // Quick item hotkeys
-    if (this.input.wasPressed('Digit1')) this.handleQuickSlot('bandage');
-    if (this.input.wasPressed('Digit2')) this.handleQuickSlot('snacks');
+    if (this.input.wasPressed('Digit1') || (gpActive && gp.wasPressed(GP.UP))) this.handleQuickSlot('bandage');
+    if (this.input.wasPressed('Digit2') || (gpActive && gp.wasPressed(GP.RIGHT))) this.handleQuickSlot('snacks');
     if (this.input.wasPressed('Digit3')) this.handleQuickSlot('firecracker');
     if (this.input.wasPressed('Digit4')) this.handleQuickSlot('molotov');
+    if (gpActive && gp.wasPressed(GP.LEFT)) {
+      this.handleQuickSlot(p.selectedQuickSlot === 'firecracker' ? 'molotov' : 'firecracker');
+    }
 
-    // Movement input (analog touch stick or WASD/Arrows)
+    // Movement input (analog touch stick, analog gamepad stick, or WASD/Arrows)
     let mx = 0;
     let my = 0;
     if (touchActive) {
       mx = tc.moveVec.x;
       my = tc.moveVec.y;
+    } else if (gpActive) {
+      mx = gp.moveVec.x;
+      my = gp.moveVec.y;
     } else {
       if (this.input.isDown('KeyW') || this.input.isDown('ArrowUp')) my -= 1;
       if (this.input.isDown('KeyS') || this.input.isDown('ArrowDown')) my += 1;
@@ -1363,18 +1530,19 @@ export class Game {
 
     const moveMag = Math.hypot(mx, my);
     const moving = moveMag > 0.001;
-    if (moveMag > 1 || (!touchActive && moving)) {
+    if (moveMag > 1 || (!touchActive && !gpActive && moving)) {
       mx /= moveMag;
       my /= moveMag;
     }
 
     // Aiming & facing
-    const cursorWorld = touchActive
-      ? {
-          x: p.pos.x + Math.cos(p.angle) * 210,
-          y: p.pos.y + Math.sin(p.angle) * 210,
-        }
-      : this.camera.screenToWorld(this.input.mouseScreen);
+    const cursorWorld =
+      touchActive || gpActive
+        ? {
+            x: p.pos.x + Math.cos(p.angle) * 210,
+            y: p.pos.y + Math.sin(p.angle) * 210,
+          }
+        : this.camera.screenToWorld(this.input.mouseScreen);
 
     if (touchActive) {
       if (tc.shootPressed && tc.releaseAimAngle !== null) {
@@ -1391,6 +1559,18 @@ export class Game {
       }
       const aimHeld = tc.aimActive || (tc.shootPressed && tc.releaseAimAngle !== null);
       p.isAiming = aimHeld && p.dodgeTimer <= 0 && p.stunTimer <= 0;
+    } else if (gpActive) {
+      if (gp.aimActive && gp.aimAngle !== null) {
+        p.angle = gp.aimAngle;
+      } else if (
+        moving &&
+        p.dodgeTimer <= 0 &&
+        p.pendingMelee === null &&
+        p.swingAnimTimer <= 0
+      ) {
+        p.angle = this.lerpAngle(p.angle, Math.atan2(my, mx), Math.min(1, dt * 16));
+      }
+      p.isAiming = gp.isDown(GP.LT) && p.dodgeTimer <= 0 && p.stunTimer <= 0;
     } else {
       if (this.input.hasMouseMoved) {
         p.angle = Math.atan2(cursorWorld.y - p.pos.y, cursorWorld.x - p.pos.x);
@@ -1405,9 +1585,9 @@ export class Game {
       p.aimSteadyTimer = 0;
     }
 
-    // Dodge roll (Space / DODGE touch button) — can reactively cancel melee windup/recovery
+    // Dodge roll (Space / DODGE touch / B button) — can reactively cancel melee windup/recovery
     if (
-      (this.input.wasPressed('Space') || (touchActive && tc.dodgePressed)) &&
+      (this.input.wasPressed('Space') || (touchActive && tc.dodgePressed) || (gpActive && gp.wasPressed(GP.B))) &&
       p.dodgeCooldown <= 0 &&
       p.dodgeTimer <= 0 &&
       p.stunTimer <= 0 &&
@@ -1430,13 +1610,18 @@ export class Game {
       this.ghostSpawnTimer = 0;
       this.particles.spawnDust(p.pos, Math.atan2(p.dodgeDir.y, p.dodgeDir.x), 5);
       this.sound.playDodgeRoll();
+      if (gpActive) gp.rumble(45, 0.2, 0.12);
     }
 
     // Sprint
     const shiftHeld = this.input.isDown('ShiftLeft') || this.input.isDown('ShiftRight');
-    const sprintWanted = touchActive ? tc.isSprinting : shiftHeld;
-    const eHeld = touchActive ? tc.interactHeld : this.input.isDown('KeyE');
-    const fastHeld = touchActive ? tc.fastInteractHeld : shiftHeld;
+    const sprintWanted = touchActive ? tc.isSprinting : gpActive ? gp.sprintActive : shiftHeld;
+    const eHeld = touchActive ? tc.interactHeld : gpActive ? gp.isDown(GP.A) : this.input.isDown('KeyE');
+    const fastHeld = touchActive
+      ? tc.fastInteractHeld
+      : gpActive
+        ? gp.isDown(GP.LB) || gp.isDown(GP.L3)
+        : shiftHeld;
     p.isSprinting =
       sprintWanted &&
       moving &&
@@ -1528,8 +1713,12 @@ export class Game {
       }
     }
 
-    // Parry (V / PARRY touch button)
-    if (this.input.wasPressed('KeyV') || (touchActive && tc.parryPressed)) {
+    // Parry (V / PARRY touch / LB controller button)
+    if (
+      this.input.wasPressed('KeyV') ||
+      (touchActive && tc.parryPressed) ||
+      (gpActive && gp.wasPressed(GP.LB) && !gp.isDown(GP.A))
+    ) {
       this.combat.performParry(
         p,
         this.zombieAI.zombies,
@@ -1540,14 +1729,14 @@ export class Game {
       );
     }
 
-    // Actions: Throwables (Q), Finisher (F), Attack / Combo / Shoot
-    if ((this.input.wasPressed('KeyQ') || (touchActive && tc.throwPressed)) && p.stunTimer <= 0) {
+    // Actions: Throwables (Q / RB), Finisher (F / Y), Attack / Combo / Shoot
+    if ((this.input.wasPressed('KeyQ') || (touchActive && tc.throwPressed) || (gpActive && gp.wasPressed(GP.RB))) && p.stunTimer <= 0) {
       this.combat.throwSelectedItem(p, cursorWorld, this.particles);
     }
 
     this.stealthTarget = this.combat.findStealthTarget(p, this.zombieAI.zombies, this.wallSegments);
     if (
-      (this.input.wasPressed('KeyF') || (touchActive && tc.finisherPressed)) &&
+      (this.input.wasPressed('KeyF') || (touchActive && tc.finisherPressed) || (gpActive && gp.wasPressed(GP.Y))) &&
       this.stealthTarget &&
       p.stunTimer <= 0
     ) {
@@ -1556,6 +1745,7 @@ export class Game {
         this.zombieAI.zombies,
         this.wallSegments,
       );
+      if (gpActive) gp.rumble(150, 0.4, 0.75);
     }
 
     const hostileNpcs = this.survivors.getHostileNPCs();
@@ -1590,6 +1780,42 @@ export class Game {
         this.applyTouchMeleeAutoAim();
         this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
       }
+    } else if (gpActive) {
+      if (gp.wasPressed(GP.RT) && (p.isAiming || gp.aimActive) && p.stunTimer <= 0) {
+        this.combat.performShoot(
+          p,
+          this.zombieAI.zombies,
+          this.world.plagueHearts,
+          this.wallSegments,
+          this.noise,
+          this.particles,
+          this.sound,
+          this.camera,
+          callbacks,
+          this.elapsedSeconds,
+          hostileNpcs,
+          damageMult,
+        );
+        const isShotgun = p.rangedWeapon.pellets > 1;
+        gp.rumble(isShotgun ? 130 : 70, isShotgun ? 0.5 : 0.25, isShotgun ? 0.85 : 0.45);
+      } else if (
+        ((gp.wasPressed(GP.X) && !gp.isDown(GP.LT)) ||
+          (gp.wasPressed(GP.RT) && !p.isAiming && !gp.aimActive)) &&
+        p.stunTimer <= 0
+      ) {
+        if (!gp.aimActive) this.applyTouchMeleeAutoAim();
+        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+        gp.rumble(45, 0.22, 0.18);
+      } else if (
+        p.meleeBuffered &&
+        p.attackCooldown <= 0 &&
+        p.pendingMelee === null &&
+        p.stunTimer <= 0 &&
+        !p.isAiming
+      ) {
+        if (!gp.aimActive) this.applyTouchMeleeAutoAim();
+        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+      }
     } else if (this.input.wasMousePressed(0) && p.stunTimer <= 0) {
       if (p.isAiming) {
         this.combat.performShoot(
@@ -1620,20 +1846,25 @@ export class Game {
     }
 
     // Scavenging / Doors / Supply Locker / Vantage Points / Friendly NPCs
-    const ePressed = touchActive ? tc.interactPressed : this.input.wasPressed('KeyE');
-    const hPressed = touchActive ? tc.restPressed : this.input.wasPressed('KeyH');
+    const ePressed = touchActive ? tc.interactPressed : gpActive ? gp.wasPressed(GP.A) : this.input.wasPressed('KeyE');
+    const hPressed = touchActive
+      ? tc.restPressed
+      : gpActive
+        ? gp.wasPressed(GP.Y) && !this.stealthTarget && this.currentPrompt?.kind === 'locker'
+        : this.input.wasPressed('KeyH');
+    const inputMode = this.input.activeMode;
     const scavengePrompt = this.scavenge.getPrompt(
       p,
       this.world.containers,
       this.world.doors,
       this.world.vantagePoints,
       fastHeld,
-      touchActive,
+      inputMode,
     );
     this.nearestNpcTarget = this.survivors.getNearestInteractable(p);
 
     if (!scavengePrompt && this.nearestNpcTarget) {
-      const npcInfo = this.survivors.getInteractionLabel(this.nearestNpcTarget, touchActive);
+      const npcInfo = this.survivors.getInteractionLabel(this.nearestNpcTarget, inputMode);
       this.currentPrompt = {
         kind: 'npc',
         pos: { x: this.nearestNpcTarget.pos.x, y: this.nearestNpcTarget.pos.y - 30 },
@@ -1688,6 +1919,9 @@ export class Game {
         (vp, stats) => {
           this.community.vantagePointsSurveyed += 1;
           this.camera.addShake(0.18);
+          if (this.input.isGamepadMode) {
+            this.gamepad.rumble(200, 0.45, 0.3);
+          }
           const parts: string[] = [];
           if (stats.buildings > 0) parts.push(`${stats.buildings} buildings`);
           if (stats.containers > 0) parts.push(`${stats.containers} loot spots`);
@@ -2388,18 +2622,13 @@ export class Game {
     if (this.stealthTarget && this.player.alive) {
       const fKind = this.combat.getFinisherKind(this.player, this.stealthTarget, this.wallSegments);
       const isTouch = this.input.isTouchMode;
+      const keyTag = isTouch ? '' : this.input.isGamepadMode ? '[Y] ' : '[F] ';
       const label =
         fKind === 'ground'
-          ? isTouch
-            ? 'EXECUTE'
-            : '[F] EXECUTE'
+          ? `${keyTag}EXECUTE`
           : fKind === 'stagger'
-            ? isTouch
-              ? 'COUNTER FINISH'
-              : '[F] COUNTER FINISH'
-            : isTouch
-              ? 'STEALTH KILL'
-              : '[F] STEALTH KILL';
+            ? `${keyTag}COUNTER FINISH`
+            : `${keyTag}STEALTH KILL`;
       const borderCol =
         fKind === 'ground' ? '#ef4444' : fKind === 'stagger' ? '#facc15' : '#38bdf8';
       const textCol =

@@ -1062,13 +1062,18 @@ body,
   margin-right: 5px;
 }
 
-/* --- Touch Mode Visibility & Hints --- */
-.touch-only {
+/* --- Touch & Gamepad Mode Visibility & Hints --- */
+.touch-only,
+.gamepad-only {
   display: none;
 }
 
 body.touch-mode #game-canvas {
   cursor: default;
+}
+
+body.gamepad-mode #game-canvas {
+  cursor: none;
 }
 
 body.touch-mode .controls-mini,
@@ -1080,6 +1085,23 @@ body.touch-mode .desktop-only {
 
 body.touch-mode .touch-only {
   display: grid;
+}
+
+body.gamepad-mode .desktop-only,
+body.gamepad-mode .touch-only {
+  display: none !important;
+}
+
+body.gamepad-mode .gamepad-only {
+  display: grid;
+}
+
+.gp-focus {
+  outline: 2.5px solid var(--accent) !important;
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 4px rgba(245, 158, 11, 0.28),
+    0 0 16px rgba(245, 158, 11, 0.34) !important;
 }
 
 /* --- Virtual Touch Controls Overlay --- */

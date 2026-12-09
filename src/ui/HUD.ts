@@ -1,4 +1,5 @@
 import { CONSUMABLE_META, RESOURCE_META } from '../data/catalog';
+import type { ActiveInputMode } from '../engine/Input';
 import type { FogOfWar } from '../systems/FogOfWar';
 import type { ControlMode, SaveSummary, UserSettings } from '../systems/SaveSystem';
 import type {
@@ -72,6 +73,8 @@ export class HUD {
   private reloadBanner!: HTMLElement;
   private comboMeter!: HTMLElement;
   private rucksackCard!: HTMLElement;
+  private controlsMiniEl!: HTMLElement;
+  private lastControlsMode: ActiveInputMode = 'desktop';
   private menuHomeView!: HTMLElement;
   private menuSettingsView!: HTMLElement;
   private loadGameBtn!: HTMLButtonElement;
@@ -308,6 +311,14 @@ export class HUD {
               <div><strong>E / Q</strong><span>Talk, Loot & Climb / Throw</span></div>
               <div><strong>M / Tab / 1-4</strong><span>Map / Pause & Base Menu / Items</span></div>
             </div>
+            <div class="controls-grid gamepad-only compact-grid">
+              <div><strong>Left Stick / L3</strong><span>Move & Sprint Toggle</span></div>
+              <div><strong>Right Stick / LT + RT</strong><span>Aim & Shoot Firearm</span></div>
+              <div><strong>X / LB / B</strong><span>3-Hit Combo / Parry / Dodge Roll</span></div>
+              <div><strong>Y / A / RB</strong><span>Finish & Reload / Loot & Talk / Throw</span></div>
+              <div><strong>D-Pad</strong><span>Items (Up/Right/Left) / Light (Down)</span></div>
+              <div><strong>Start / View / R3</strong><span>Pause Menu / Map / Crouch</span></div>
+            </div>
             <div class="controls-grid touch-only compact-grid">
               <div><strong>Left Stick + Outer Ring</strong><span>Move & Auto-Sprint</span></div>
               <div><strong>HIT / PARRY / DODGE</strong><span>3-Hit Finisher, Deflect & Roll</span></div>
@@ -367,6 +378,7 @@ export class HUD {
     this.reloadBanner = this.root.querySelector('#reload-banner')!;
     this.comboMeter = this.root.querySelector('#combo-meter')!;
     this.rucksackCard = this.root.querySelector('#rucksack-card')!;
+    this.controlsMiniEl = this.root.querySelector('.controls-mini')!;
     this.menuHomeView = this.root.querySelector('#menu-home-view')!;
     this.menuSettingsView = this.root.querySelector('#menu-settings-view')!;
     this.loadGameBtn = this.root.querySelector('#btn-load-game')!;
@@ -530,6 +542,38 @@ export class HUD {
     const hr = Math.round(min / 60);
     if (hr < 24) return `${hr}h ago`;
     return `${Math.round(hr / 24)}d ago`;
+  }
+
+  public setInputMode(mode: ActiveInputMode): void {
+    if (this.lastControlsMode === mode) return;
+    this.lastControlsMode = mode;
+    if (mode === 'gamepad') {
+      this.controlsMiniEl.innerHTML = `
+        <span><b>LS / L3</b> Move & Sprint</span>
+        <span><b>RS / LT+RT</b> Aim & Shoot</span>
+        <span><b>X / LB</b> Combo / Parry</span>
+        <span><b>B / R3</b> Dodge / Crouch</span>
+        <span><b>Y</b> Finish / Reload / Rest</span>
+        <span><b>A</b> Loot / Climb / Talk</span>
+        <span><b>RB / D-Pad</b> Throw / Items</span>
+        <span><b>View / Start</b> Map / Menu</span>
+      `;
+    } else {
+      this.controlsMiniEl.innerHTML = `
+        <span><b>WASD</b> Move</span>
+        <span><b>Shift</b> Sprint / Fast Search</span>
+        <span><b>Space</b> Dodge</span>
+        <span><b>C</b> Crouch</span>
+        <span><b>LMB</b> Combo/Finish</span>
+        <span><b>V</b> Parry</span>
+        <span><b>RMB+LMB</b> Aim/Shoot</span>
+        <span><b>F</b> Finisher</span>
+        <span><b>E</b> Loot/Tower</span>
+        <span><b>Q</b> Throw</span>
+        <span><b>T</b> Light</span>
+        <span><b>M</b> Map</span>
+      `;
+    }
   }
 
   public updateMainMenu(summary: SaveSummary | null, settings: UserSettings): void {

@@ -478,8 +478,11 @@ export class SurvivorSystem {
     return best;
   }
 
-  public getInteractionLabel(npc: NPCSurvivor, touchMode = false): { label: string; subLabel?: string } {
-    const prefix = touchMode ? 'Tap TALK' : '[E]';
+  public getInteractionLabel(
+    npc: NPCSurvivor,
+    inputMode: 'desktop' | 'touch' | 'gamepad' = 'desktop',
+  ): { label: string; subLabel?: string } {
+    const prefix = inputMode === 'touch' ? 'Tap TALK' : inputMode === 'gamepad' ? '[A]' : '[E]';
     const q = this.getQuestForNpc(npc);
     if (npc.faction === 'community') {
       return {
