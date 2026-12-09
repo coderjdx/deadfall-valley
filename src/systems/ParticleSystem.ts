@@ -94,16 +94,26 @@ export class ParticleSystem {
     });
   }
 
-  public spawnEmber(pos: Vec2, radius: number, kind: 'fire' | 'toxic'): void {
+  public spawnEmber(pos: Vec2, radius: number, kind: 'fire' | 'toxic' | 'acid'): void {
     const a = Math.random() * Math.PI * 2;
     const r = Math.random() * radius * 0.85;
     const life = 0.4 + Math.random() * 0.45;
+    const color =
+      kind === 'fire'
+        ? Math.random() < 0.5
+          ? '#ff7b29'
+          : '#ffd166'
+        : kind === 'acid'
+          ? Math.random() < 0.5
+            ? '#a3e635'
+            : '#bef264'
+          : '#8ac926';
     this.particles.push({
       pos: { x: pos.x + Math.cos(a) * r, y: pos.y + Math.sin(a) * r },
       vel: { x: (Math.random() - 0.5) * 24, y: -18 - Math.random() * 32 },
-      size: kind === 'fire' ? 3 + Math.random() * 4 : 5 + Math.random() * 6,
-      color: kind === 'fire' ? (Math.random() < 0.5 ? '#ff7b29' : '#ffd166') : '#8ac926',
-      alpha: kind === 'fire' ? 0.85 : 0.48,
+      size: kind === 'fire' ? 3 + Math.random() * 4 : 4 + Math.random() * 5,
+      color,
+      alpha: kind === 'fire' ? 0.85 : kind === 'acid' ? 0.72 : 0.48,
       life,
       maxLife: life,
       drag: 1.5,

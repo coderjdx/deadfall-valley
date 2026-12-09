@@ -33,6 +33,7 @@ import type {
 import { applyPlayerDamage, interruptPlayerBandage } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
+import { isInPlayerView } from './ZombieAI';
 
 export interface NPCTracer {
   from: Vec2;
@@ -114,6 +115,11 @@ export class SurvivorSystem {
   public tracers: NPCTracer[] = [];
   private roamSpawnTimer = 18;
   private nextRoamerNum = 1;
+  private lastPlayerGunshotTime = -999;
+
+  public notifyPlayerFiredGun(nowSeconds: number): void {
+    this.lastPlayerGunshotTime = nowSeconds;
+  }
 
   public spawnInitialPopulation(
     startSpawn: Vec2 = { x: 295, y: 245 },
@@ -122,6 +128,7 @@ export class SurvivorSystem {
     this.tracers = [];
     this.roamSpawnTimer = 18;
     this.nextRoamerNum = 1;
+    this.lastPlayerGunshotTime = -999;
 
     const starter = getCharacterById(startingCharId);
     const others = CHARACTER_ROSTER.filter((c) => c.id !== starter.id);
@@ -366,6 +373,7 @@ export class SurvivorSystem {
     walls: Rect[],
     fences: Rect[],
     startSpawn: Vec2,
+    camera?: Camera,
   ): Vec2 | null {
     for (let attempt = 0; attempt < 28; attempt++) {
       const ang = Math.random() * Math.PI * 2;
@@ -375,6 +383,7 @@ export class SurvivorSystem {
         y: Math.max(110, Math.min(worldH - 110, refPos.y + Math.sin(ang) * d)),
       };
       if (dist(cand, startSpawn) < 580) continue;
+      if (camera && isInPlayerView(cand, camera, 120)) continue;
 
       let blocked = false;
       for (const b of buildings) {
@@ -418,6 +427,7 @@ export class SurvivorSystem {
     startSpawn: Vec2,
     worldW: number,
     worldH: number,
+    camera?: Camera,
   ): void {
     if (!player.alive) return;
     this.roamSpawnTimer -= dt;
@@ -438,6 +448,7 @@ export class SurvivorSystem {
       walls,
       fences,
       startSpawn,
+      camera,
     );
     if (pos) {
       this.spawnRoamerUnitOrGroup(pos, worldW, worldH);
@@ -532,7 +543,10 @@ export class SurvivorSystem {
       aimTargetPos: null,
       telegraphTimer: 0,
       staggerTimer: 0,
+      calloutText: undefined,
       calloutTimer: 0,
+      usingFirearm: cfg.isRanged,
+      weaponsFreeTimer: 0,
     };
   }
 
@@ -943,13 +957,59 @@ export class SurvivorSystem {
         continue;
       }
 
-      // Find nearest valid threat target
+      if ((npc.weaponsFreeTimer ?? 0) > 0) {
+        npc.weaponsFreeTimer = Math.max(0, (npc.weaponsFreeTimer ?? 0) - dt);
+      }
+
+      // Recruited companions enforce firearm stealth discipline:
+      // default to melee unless player fired first, >3 zombies target them, or a Juggernaut threatens them.
       const isHostile = isNpcHostile(npc);
+      const isCompanion = npc.faction === 'community' && npc.recruited;
+      let allowFirearm = npc.isRanged;
+      if (isCompanion) {
+        let targetingMeCount = 0;
+        let targetedByJuggernaut = false;
+        for (const z of zombies) {
+          if (z.hp <= 0 || z.state === 'executed') continue;
+          const aggro = z.state === 'chase' || z.state === 'windup' || z.state === 'attack';
+          if (!aggro) continue;
+          const dzNpc = dist(z.pos, npc.pos);
+          const dzPlayer = dist(z.pos, player.pos);
+          const targetingNpc = dzNpc <= 260 && (dzNpc <= dzPlayer + 45 || dzNpc <= 135);
+          if (targetingNpc) targetingMeCount += 1;
+          if (
+            z.type === 'juggernaut' &&
+            dzNpc <= 340 &&
+            (dzNpc <= dzPlayer + 85 || dzNpc <= 230 || hasLineOfSight(npc.pos, z.pos, segments))
+          ) {
+            targetedByJuggernaut = true;
+          }
+        }
+        const playerUsedGunFirst = nowSeconds - this.lastPlayerGunshotTime <= 10.0;
+        const overwhelmed = targetingMeCount > 3;
+        if (overwhelmed || targetedByJuggernaut) {
+          npc.weaponsFreeTimer = 3.0;
+        }
+        allowFirearm =
+          playerUsedGunFirst ||
+          overwhelmed ||
+          targetedByJuggernaut ||
+          (npc.weaponsFreeTimer ?? 0) > 0;
+      }
+      npc.usingFirearm = allowFirearm;
+      const useFirearm = isCompanion ? allowFirearm : npc.isRanged;
+
+      // Find nearest valid threat target
       let targetKind: 'player' | 'zombie' | 'npc' | null = null;
       let targetPos: Vec2 | null = null;
       let targetZombie: Zombie | null = null;
       let targetNpc: NPCSurvivor | null = null;
-      let bestDist = npc.fireRange;
+      const sneakMeleeDiscipline = isCompanion && !useFirearm;
+      let bestDist = sneakMeleeDiscipline
+        ? player.isCrouching && npc.followingPlayer
+          ? 155
+          : 205
+        : npc.fireRange;
 
       // 1. Hostile humans consider player within sight
       if (isHostile && player.alive) {
@@ -976,7 +1036,8 @@ export class SurvivorSystem {
         const shouldFight = isHostile ? !isNpcHostile(other) : isNpcHostile(other);
         if (!shouldFight) continue;
         const dn = dist(npc.pos, other.pos);
-        if (dn < bestDist && hasLineOfSight(npc.pos, other.pos, segments)) {
+        const maxHostileRange = sneakMeleeDiscipline ? (player.isCrouching ? 155 : 210) : bestDist;
+        if (dn < Math.min(bestDist, maxHostileRange) && hasLineOfSight(npc.pos, other.pos, segments)) {
           bestDist = dn;
           targetKind = 'npc';
           targetNpc = other;
@@ -989,7 +1050,15 @@ export class SurvivorSystem {
       for (const z of zombies) {
         if (z.hp <= 0 || z.state === 'executed') continue;
         const dz = dist(npc.pos, z.pos);
-        const zRange = isHostile ? 260 : npc.fireRange;
+        let zRange = isHostile ? 260 : npc.fireRange;
+        if (sneakMeleeDiscipline) {
+          if (player.isCrouching && npc.followingPlayer) {
+            const zAggro = z.state === 'chase' || z.state === 'windup' || z.state === 'attack';
+            zRange = zAggro ? 150 : 85;
+          } else {
+            zRange = 190;
+          }
+        }
         if (dz <= zRange && dz < bestDist && hasLineOfSight(npc.pos, z.pos, segments)) {
           bestDist = dz;
           targetKind = 'zombie';
@@ -1034,7 +1103,7 @@ export class SurvivorSystem {
         const ang = Math.atan2(targetPos.y - npc.pos.y, targetPos.x - npc.pos.x);
         npc.angle = ang;
 
-        if (npc.isRanged) {
+        if (useFirearm) {
           if (bestDist < 125) {
             // Backpedal slightly for spacing
             npc.vel.x = -Math.cos(ang) * npc.speed * 0.6;
@@ -1095,21 +1164,36 @@ export class SurvivorSystem {
             }
           }
         } else {
-          // Melee survivor (e.g., Nadia with bat)
-          if (bestDist > 42) {
+          // Melee engagement (e.g., stealth companions holding fire or melee-only survivors)
+          const meleeReach = Math.max(40, Math.min(48, npc.meleeWeapon.range * 0.72));
+          if (bestDist > meleeReach) {
             npc.vel.x = Math.cos(ang) * npc.speed;
             npc.vel.y = Math.sin(ang) * npc.speed;
           } else {
             npc.vel.x *= Math.exp(-9 * dt);
             npc.vel.y *= Math.exp(-9 * dt);
             if (npc.fireCooldown <= 0) {
-              npc.fireCooldown = 0.72;
-              sound.playMeleeHit(false);
+              npc.fireCooldown = 0.68;
+              const isBlade = npc.meleeWeapon.style === 'blade';
+              sound.playMeleeHit(isBlade);
+              const meleeDmg = isCompanion
+                ? Math.round(npc.meleeWeapon.damage * npc.stats.meleeDamageMult)
+                : npc.damage;
+              if (isCompanion) {
+                noise.emit(npc.pos, 32, 'player', zombies, segments, nowSeconds);
+              }
               if (targetZombie && targetZombie.hp > 0) {
-                targetZombie.hp -= npc.damage;
+                targetZombie.hp -= meleeDmg;
                 targetZombie.hurtFlashTimer = 0.14;
-                targetZombie.vel.x += Math.cos(ang) * 140;
-                targetZombie.vel.y += Math.sin(ang) * 140;
+                const kbScale = targetZombie.type === 'juggernaut' ? 0.25 : 1;
+                targetZombie.vel.x += Math.cos(ang) * 125 * kbScale;
+                targetZombie.vel.y += Math.sin(ang) * 125 * kbScale;
+                if (targetZombie.hp > 0 && targetZombie.type !== 'juggernaut' && targetZombie.state !== 'downed') {
+                  targetZombie.state = 'staggered';
+                  targetZombie.stateTimer = 0.28;
+                  targetZombie.staggerMaxTimer = 0.28;
+                  targetZombie.staggerDir = ang;
+                }
                 particles.spawnBlood(targetZombie.pos, ang, 6, targetZombie.type === 'plague');
                 if (targetZombie.hp <= 0) {
                   particles.addDyingCorpse(targetZombie, ang);
@@ -1128,7 +1212,7 @@ export class SurvivorSystem {
                 interruptPlayerBandage(player, particles);
                 callbacks.onPlayerDamaged();
               } else if (targetNpc && targetNpc.alive) {
-                targetNpc.hp -= npc.damage;
+                targetNpc.hp -= meleeDmg;
                 targetNpc.hurtFlashTimer = 0.14;
                 particles.spawnBlood(targetNpc.pos, ang, 6, false);
                 if (targetNpc.hp <= 0) {
@@ -1325,11 +1409,12 @@ export class SurvivorSystem {
       color: isHostile ? '#fb7185' : npc.faction === 'military' ? '#7dd3fc' : '#fde047',
     });
 
+    const activeGun = getActiveFirearm(npc);
     if (npc.visibleAlpha > 0.1 || dist(npc.pos, player.pos) < 550) {
-      sound.playGunshot(false);
+      sound.playGunshot(activeGun.pellets > 1, Boolean(activeGun.suppressed));
     }
     particles.spawnSparks(muzzle, shotAngle, 4, '#fde047');
-    const gunNoise = Math.round(getActiveFirearm(npc).noiseRadius * 0.85);
+    const gunNoise = Math.round(activeGun.noiseRadius * 0.85);
     noise.emit(npc.pos, gunNoise, 'gunfire', zombies, segments, nowSeconds);
 
     if (hitType === 'player') {

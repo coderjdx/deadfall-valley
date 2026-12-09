@@ -5,7 +5,6 @@ export class NoiseSystem {
   private nextId = 1;
   public ripples: NoiseRipple[] = [];
   public playerNoiseLevel = 0; // 0..1 rolling meter for HUD
-  public onGunfire?: (pos: Vec2, radius: number) => void;
 
   public emit(
     pos: Vec2,
@@ -15,9 +14,10 @@ export class NoiseSystem {
     segments: Segment[],
     nowSeconds: number,
   ): void {
+    const isSuppressedGun = source === 'gunfire' && radius <= 200;
     const colorMap: Record<NoiseRipple['source'], string> = {
       player: radius > 300 ? '#f97316' : '#cbd5e1',
-      gunfire: '#ef4444',
+      gunfire: isSuppressedGun ? '#38bdf8' : '#ef4444',
       zombie: '#ef4444',
       decoy: '#facc15',
       explosion: '#fb923c',
@@ -28,24 +28,30 @@ export class NoiseSystem {
       pos: { x: pos.x, y: pos.y },
       radius: 10,
       maxRadius: radius,
-      alpha: 0.78,
+      alpha: isSuppressedGun ? 0.56 : 0.78,
       color: colorMap[source],
       source,
     });
 
     if (source === 'player' || source === 'gunfire') {
-      const denom = source === 'gunfire' ? 520 : 620;
+      const denom = isSuppressedGun ? 900 : source === 'gunfire' ? 540 : 620;
       this.playerNoiseLevel = Math.min(1, Math.max(this.playerNoiseLevel, radius / denom));
     }
 
-    // Alert zombies within effective radius (gunfire punches through walls much better than footsteps)
+    // Alert existing zombies within effective radius (never spawn new zombies on noise)
     for (const z of zombies) {
       if (z.state === 'downed' || z.state === 'executed') continue;
       const d = dist(z.pos, pos);
       if (d > radius) continue;
 
       const los = hasLineOfSight(pos, z.pos, segments);
-      const effectiveRadius = los ? radius : source === 'gunfire' ? radius * 0.88 : radius * 0.62;
+      const effectiveRadius = los
+        ? radius
+        : isSuppressedGun
+          ? radius * 0.52
+          : source === 'gunfire'
+            ? radius * 0.88
+            : radius * 0.62;
       if (d > effectiveRadius) continue;
 
       // Decoys override chasing unless zombie is right on top of player
@@ -81,10 +87,6 @@ export class NoiseSystem {
         z.alertTarget = { x: pos.x, y: pos.y };
         z.lastHeardTime = nowSeconds;
       }
-    }
-
-    if (source === 'gunfire') {
-      this.onGunfire?.(pos, radius);
     }
   }
 

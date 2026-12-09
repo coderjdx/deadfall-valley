@@ -604,6 +604,8 @@ export function generateNeighborhood(): WorldData {
       { kind: 'armor', armorId: 'tactical_vest', label: 'Tactical Plate Vest' },
     ]),
     makeContainer('c_pol_2', 'sheriff_substation', 'Evidence Cage', 2725, 1525, 60, 36, 'weapons', [
+      { kind: 'ranged', weaponId: 'suppressed_smg', label: 'Suppressed 9mm SMG' },
+      { kind: 'ammo', count: 24, label: '9mm Rounds x24' },
       { kind: 'ranged', weaponId: 'carbine_22', label: '.22 Prepper Carbine' },
       { kind: 'ammo', count: 14, label: '.22 Rounds x14' },
     ]),

@@ -15,10 +15,10 @@ import type {
 import type { SavedNPCState, SavedQuestState } from './SurvivorSystem';
 import type { SavedZombie } from './ZombieAI';
 
-const SAVE_KEY = 'deadfall_valley_save_v4';
+const SAVE_KEY = 'deadfall_valley_save_v5';
 const SETTINGS_KEY = 'deadfall_valley_settings_v1';
 const SESSION_ACTIVE_KEY = 'deadfall_session_active';
-const SAVE_VERSION = 4;
+const SAVE_VERSION = 5;
 
 export type ControlMode = 'auto' | 'touch' | 'desktop';
 
@@ -112,6 +112,7 @@ export interface SaveData {
     };
   };
   zombies: SavedZombie[];
+  spawnedZones?: string[];
   npcs?: SavedNPCState[];
   quests?: SavedQuestState[];
   fogGrid: string;

@@ -16,7 +16,6 @@ export interface PauseMenuActions {
   onSelectFirearmSlot: (slot: FirearmSlot) => void;
   onUseItem: (type: ConsumableType) => void;
   onToggleFollower: (npcId: string) => void;
-  onSwitchSurvivor: (npcId: string) => void;
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
   onChangeControlMode: (mode: ControlMode) => void;
@@ -316,7 +315,6 @@ export class PauseMenuModal {
               </div>
             </div>
             <div class="roster-actions">
-              <button class="hud-btn upgrade-ready" data-switch="${n.id}">Switch</button>
               <button class="hud-btn ${n.followingPlayer ? 'upgrade-ready' : ''}" data-follow="${n.id}">
                 ${n.followingPlayer ? 'Following' : 'Hold Pos'}
               </button>
@@ -420,15 +418,6 @@ export class PauseMenuModal {
         if (id) {
           this.actions.onToggleFollower(id);
           if (this.lastState) this.render(this.lastState);
-        }
-      });
-    });
-
-    this.body.querySelectorAll('[data-switch]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const id = (btn as HTMLElement).dataset.switch;
-        if (id) {
-          this.actions.onSwitchSurvivor(id);
         }
       });
     });

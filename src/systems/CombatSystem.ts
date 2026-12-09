@@ -66,6 +66,7 @@ export interface CombatCallbacks {
   onPlagueHeartDamaged: (ph: PlagueHeart, damage: number) => void;
   onHostileNpcKilled?: (npc: NPCSurvivor) => void;
   onNpcShot?: (npc: NPCSurvivor, wasHostile: boolean) => void;
+  onPlayerShot?: () => void;
 }
 
 export class CombatSystem {
@@ -82,6 +83,7 @@ export class CombatSystem {
     segments: Segment[],
   ): 'stealth' | 'ground' | 'stagger' | null {
     if (z.hp <= 0 || z.state === 'executed') return null;
+    if (z.type === 'juggernaut' && z.state !== 'downed') return null;
     if (z.state === 'downed') {
       return dist(player.pos, z.pos) <= 68 && hasLineOfSight(player.pos, z.pos, segments)
         ? 'ground'
@@ -454,10 +456,11 @@ export class CombatSystem {
 
       hitSomething = true;
       const wasWindingUp = z.state === 'windup';
+      const isJugg = z.type === 'juggernaut';
       const dmg = Math.max(8, Math.round(w.damage * comboMult * dmgScale));
       // Controlled knockback on Hits 1 & 2 keeps enemy inside combo reach
       const kbScale = pending.exhausted ? 0.5 : pending.isHeavy ? 0.72 : 0.52;
-      const kb = w.knockback * kbScale;
+      const kb = w.knockback * kbScale * (isJugg ? 0.25 : 1);
 
       z.hp -= dmg;
       z.hurtFlashTimer = 0.16;
@@ -465,10 +468,23 @@ export class CombatSystem {
       z.vel.y += Math.sin(ang) * kb;
 
       if (z.hp > 0) {
-        if (z.type !== 'bloater' && !finisherCandidate) {
+        if (z.type !== 'bloater' && (!isJugg || z.state === 'downed') && !finisherCandidate) {
           finisherCandidate = z;
         }
-        if (wasWindingUp && !pending.exhausted) {
+        if (isJugg) {
+          if (z.hp <= 55 && z.state !== 'downed' && (pending.isHeavy || wasWindingUp)) {
+            z.state = 'downed';
+            z.stateTimer = 2.8;
+            z.chargeTimer = 0;
+            strongImpact = true;
+            particles.spawnImpactRing(z.pos, 42, '#facc15', 3.4);
+            particles.addFloatingText(
+              { x: z.pos.x, y: z.pos.y - 18 },
+              'STAGGERED — EXECUTE!',
+              '#facc15',
+            );
+          }
+        } else if (wasWindingUp && !pending.exhausted) {
           z.state = 'staggered';
           z.stateTimer = 1.15;
           z.staggerMaxTimer = 1.15;
@@ -515,6 +531,18 @@ export class CombatSystem {
 
       if (z.type === 'bloater' && z.hp <= 0) {
         this.triggerBloaterPop(z, player, zombies, segments, noise, particles, sound, nowSeconds);
+      } else if (z.type === 'cinder' && z.hp <= 0) {
+        this.triggerCinderExplosion(
+          z,
+          player,
+          zombies,
+          segments,
+          noise,
+          particles,
+          sound,
+          camera,
+          nowSeconds,
+        );
       }
 
       particles.spawnBlood(z.pos, ang, 8, z.type === 'plague');
@@ -644,7 +672,7 @@ export class CombatSystem {
     player.recoilTimer = 0.14;
     player.muzzleFlashTimer = 0.055;
     const isShotgun = rw.pellets > 1;
-    sound.playGunshot(isShotgun);
+    sound.playGunshot(isShotgun, Boolean(rw.suppressed));
     camera.addShake(isShotgun ? 0.34 : 0.18);
 
     const barrelHit = raycastDistance(player.pos, player.angle, 22, segments);
@@ -662,6 +690,7 @@ export class CombatSystem {
       player.angle,
     );
     noise.emit(player.pos, rw.noiseRadius, 'gunfire', zombies, segments, nowSeconds);
+    callbacks.onPlayerShot?.();
 
     const spread = player.isAiming
       ? rw.aimSpreadRad * Math.max(0.35, 1 - player.aimSteadyTimer * 0.7)
@@ -751,13 +780,26 @@ export class CombatSystem {
       if (hitZombie) {
         const isHeadshot = Math.random() < headshotChance;
         const dmg = Math.round(rw.damage * damageMult * (isHeadshot ? rw.headshotMult : 1));
+        const kbMult = hitZombie.type === 'juggernaut' ? 0.22 : 1;
         hitZombie.hp -= dmg;
         hitZombie.hurtFlashTimer = 0.14;
-        hitZombie.vel.x += Math.cos(shotAngle) * 115;
-        hitZombie.vel.y += Math.sin(shotAngle) * 115;
+        hitZombie.vel.x += Math.cos(shotAngle) * 115 * kbMult;
+        hitZombie.vel.y += Math.sin(shotAngle) * 115 * kbMult;
         hitZombie.alertTarget = { x: player.pos.x, y: player.pos.y };
         if (hitZombie.hp > 0) {
-          if (hitZombie.state !== 'downed') {
+          if (hitZombie.type === 'juggernaut') {
+            if (hitZombie.hp <= 55 && isHeadshot && hitZombie.state !== 'downed') {
+              hitZombie.state = 'downed';
+              hitZombie.stateTimer = 2.6;
+              hitZombie.chargeTimer = 0;
+              particles.spawnImpactRing(hitZombie.pos, 40, '#facc15', 3);
+              particles.addFloatingText(
+                { x: hitZombie.pos.x, y: hitZombie.pos.y - 18 },
+                'STAGGERED — EXECUTE!',
+                '#facc15',
+              );
+            }
+          } else if (hitZombie.state !== 'downed') {
             hitZombie.state = 'staggered';
             hitZombie.stateTimer = 0.34;
             hitZombie.staggerMaxTimer = 0.34;
@@ -777,6 +819,18 @@ export class CombatSystem {
               noise,
               particles,
               sound,
+              nowSeconds,
+            );
+          } else if (hitZombie.type === 'cinder') {
+            this.triggerCinderExplosion(
+              hitZombie,
+              player,
+              zombies,
+              segments,
+              noise,
+              particles,
+              sound,
+              camera,
               nowSeconds,
             );
           }
@@ -972,6 +1026,76 @@ export class CombatSystem {
     }
   }
 
+  public spawnAcidSpit(from: Vec2, target: Vec2): void {
+    const d = dist(from, target);
+    const flight = Math.max(0.32, Math.min(0.62, d / 480));
+    this.projectiles.push({
+      id: this.nextId++,
+      pos: { x: from.x, y: from.y },
+      prevPos: { x: from.x, y: from.y },
+      vel: {
+        x: (target.x - from.x) / flight,
+        y: (target.y - from.y) / flight,
+      },
+      damage: 14,
+      headshotChance: 0,
+      headshotMult: 1,
+      rangeRemaining: d + 40,
+      alive: true,
+      isAcidSpit: true,
+      targetPos: { x: target.x, y: target.y },
+      flightTime: 0,
+      maxFlightTime: flight,
+    });
+  }
+
+  public triggerCinderExplosion(
+    z: Zombie,
+    player: Survivor,
+    zombies: Zombie[],
+    segments: Segment[],
+    noise: NoiseSystem,
+    particles: ParticleSystem,
+    sound: SoundEngine,
+    camera: Camera,
+    nowSeconds: number,
+  ): void {
+    if (z.cinderExploded) return;
+    z.cinderExploded = true;
+
+    sound.playMolotov();
+    camera.addShake(0.42);
+    this.hazards.push({
+      id: this.nextId++,
+      kind: 'fire',
+      pos: { x: z.pos.x, y: z.pos.y },
+      radius: 78,
+      timer: 4.5,
+      maxTimer: 4.5,
+      damagePerSec: 22,
+    });
+    particles.addDecal(z.pos, 'scorch', 42);
+    particles.spawnImpactRing(z.pos, 86, '#f97316', 3.8);
+    particles.spawnSparks(z.pos, 0, 20, '#fb923c');
+    particles.addFloatingText(z.pos, 'CINDER BLAST!', '#f97316');
+    noise.emit(z.pos, 420, 'explosion', zombies, segments, nowSeconds);
+
+    if (player.alive && dist(player.pos, z.pos) <= 82 + player.radius && player.dodgeTimer <= 0) {
+      const { hpDamage } = applyPlayerDamage(player, 24, particles);
+      player.hurtFlashTimer = 0.28;
+      particles.addFloatingText(player.pos, `-${hpDamage} BLAST`, '#f97316');
+      interruptPlayerBandage(player, particles);
+    }
+
+    for (const other of zombies) {
+      if (other.id === z.id || other.hp <= 0 || other.type === 'cinder') continue;
+      if (dist(other.pos, z.pos) <= 90 + other.radius) {
+        other.hp -= 36;
+        other.hurtFlashTimer = 0.14;
+      }
+    }
+  }
+
   public update(
     dt: number,
     player: Survivor,
@@ -1031,10 +1155,38 @@ export class CombatSystem {
       );
     }
 
-    // Update projectiles / tracers / throwables
+    // Update projectiles / tracers / throwables / acid spit
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
       pr.flightTime = (pr.flightTime ?? 0) + dt;
+      if (pr.isAcidSpit) {
+        pr.prevPos = { x: pr.pos.x, y: pr.pos.y };
+        pr.pos.x += pr.vel.x * dt;
+        pr.pos.y += pr.vel.y * dt;
+        const hitWall = !hasLineOfSight(pr.prevPos, pr.pos, segments);
+        if (hitWall || pr.flightTime >= (pr.maxFlightTime ?? 0.5)) {
+          const splashPos = hitWall ? pr.prevPos : pr.pos;
+          this.hazards.push({
+            id: this.nextId++,
+            kind: 'acid',
+            pos: { x: splashPos.x, y: splashPos.y },
+            radius: 54,
+            timer: 4.8,
+            maxTimer: 4.8,
+            damagePerSec: 16,
+          });
+          particles.spawnImpactRing(splashPos, 54, '#a3e635', 2.8);
+          particles.spawnSparks(splashPos, 0, 12, '#bef264');
+          if (player.alive && dist(player.pos, splashPos) <= 42 + player.radius && player.dodgeTimer <= 0) {
+            const { hpDamage } = applyPlayerDamage(player, 12, particles);
+            player.hurtFlashTimer = 0.22;
+            particles.addFloatingText(player.pos, `-${hpDamage} ACID!`, '#a3e635');
+            interruptPlayerBandage(player, particles);
+          }
+          this.projectiles.splice(i, 1);
+        }
+        continue;
+      }
       if (!pr.isThrowable) {
         if (pr.flightTime >= (pr.maxFlightTime ?? 0.05)) {
           this.projectiles.splice(i, 1);
@@ -1120,7 +1272,7 @@ export class CombatSystem {
 
       if (h.kind === 'fire') {
         for (const z of zombies) {
-          if (z.hp <= 0) continue;
+          if (z.hp <= 0 || z.type === 'cinder') continue;
           if (dist(z.pos, h.pos) <= h.radius + z.radius) {
             z.hp -= h.damagePerSec * dt;
             z.hurtFlashTimer = 0.08;
@@ -1143,6 +1295,36 @@ export class CombatSystem {
         for (const ph of plagueHearts) {
           if (!ph.destroyed && dist(ph.pos, h.pos) <= h.radius + ph.radius) {
             callbacks.onPlagueHeartDamaged(ph, 26 * dt);
+          }
+        }
+      } else if (h.kind === 'acid') {
+        if (player.alive && dist(player.pos, h.pos) <= h.radius + player.radius && player.dodgeTimer <= 0) {
+          player.hp = Math.max(0, player.hp - h.damagePerSec * dt);
+          player.hurtFlashTimer = 0.12;
+          interruptPlayerBandage(player, particles);
+        }
+        for (const z of zombies) {
+          if (z.hp <= 0 || z.type === 'spitter') continue;
+          if (dist(z.pos, h.pos) <= h.radius + z.radius) {
+            z.hp -= 8 * dt;
+            z.hurtFlashTimer = 0.06;
+            if (z.hp <= 0) {
+              particles.addDyingCorpse(z, z.angle + Math.PI);
+              callbacks.onZombieKilled(z, false);
+              if (z.type === 'cinder') {
+                this.triggerCinderExplosion(
+                  z,
+                  player,
+                  zombies,
+                  segments,
+                  noise,
+                  particles,
+                  sound,
+                  camera,
+                  nowSeconds,
+                );
+              }
+            }
           }
         }
       } else if (h.kind === 'toxic' && player.alive) {
@@ -1239,6 +1421,21 @@ export class CombatSystem {
       camera.addShake(isStealth ? 0.24 : 0.36);
       this.hitStopTimer = 0.07;
       callbacks.onZombieKilled(t, isStealth);
+      if (t.type === 'bloater') {
+        this.triggerBloaterPop(t, player, zombies, segments, noise, particles, sound, nowSeconds);
+      } else if (t.type === 'cinder') {
+        this.triggerCinderExplosion(
+          t,
+          player,
+          zombies,
+          segments,
+          noise,
+          particles,
+          sound,
+          camera,
+          nowSeconds,
+        );
+      }
     }
 
     if (f.timer <= 0) {

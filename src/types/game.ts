@@ -51,6 +51,7 @@ export interface RangedWeaponDef {
   fireRate: number;
   range: number;
   noiseRadius: number;
+  suppressed?: boolean;
   magSize: number;
   ammoInMag: number;
   reloadTime: number;
@@ -179,7 +180,16 @@ export interface ExtractionZone {
   nextWaveTimer: number;
 }
 
-export type ZombieType = 'walker' | 'plague' | 'screamer' | 'feral' | 'bloater';
+export type ZombieType =
+  | 'walker'
+  | 'plague'
+  | 'screamer'
+  | 'feral'
+  | 'bloater'
+  | 'juggernaut'
+  | 'spitter'
+  | 'stalker'
+  | 'cinder';
 
 export type ZombieState =
   | 'idle'
@@ -220,6 +230,11 @@ export interface Zombie {
   staggerMaxTimer: number;
   isCounterStaggered: boolean;
   parryStunned: boolean;
+  chargeTimer?: number;
+  chargeCooldown?: number;
+  spitCooldown?: number;
+  cinderExploded?: boolean;
+  hordeId?: string;
 }
 
 export interface PlagueHeart {
@@ -379,6 +394,7 @@ export interface Projectile {
   headshotMult: number;
   rangeRemaining: number;
   alive: boolean;
+  isAcidSpit?: boolean;
   isThrowable?: boolean;
   throwType?: 'firecracker' | 'molotov';
   targetPos?: Vec2;
@@ -394,7 +410,7 @@ export interface ActiveDecoy {
 
 export interface HazardZone {
   id: number;
-  kind: 'fire' | 'toxic';
+  kind: 'fire' | 'toxic' | 'acid';
   pos: Vec2;
   radius: number;
   timer: number;
@@ -560,4 +576,6 @@ export interface NPCSurvivor {
   staggerTimer: number;
   calloutText?: string;
   calloutTimer: number;
+  usingFirearm?: boolean;
+  weaponsFreeTimer?: number;
 }

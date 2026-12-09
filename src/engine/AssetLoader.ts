@@ -27,6 +27,7 @@ export type SpriteKey =
   | 'weapon_pump_shotgun'
   | 'weapon_carbine_22'
   | 'weapon_smg_9mm'
+  | 'weapon_suppressed_smg'
   | 'weapon_service_rifle'
   | 'weapon_hunting_rifle'
   | 'zombie_walker'
@@ -34,6 +35,10 @@ export type SpriteKey =
   | 'zombie_screamer'
   | 'zombie_bloater'
   | 'zombie_feral'
+  | 'zombie_juggernaut'
+  | 'zombie_spitter'
+  | 'zombie_stalker'
+  | 'zombie_cinder'
   | 'plague_heart'
   | 'vehicle_pickup'
   | 'vehicle_sedan'
@@ -80,6 +85,7 @@ const SPRITE_FILES: Record<SpriteKey, string> = {
   weapon_pump_shotgun: `${ASSET_BASE}assets/sprites/weapons/weapon_pump_shotgun.png`,
   weapon_carbine_22: `${ASSET_BASE}assets/sprites/weapons/weapon_carbine_22.png`,
   weapon_smg_9mm: `${ASSET_BASE}assets/sprites/weapons/weapon_smg_9mm.png`,
+  weapon_suppressed_smg: `${ASSET_BASE}assets/sprites/weapons/weapon_suppressed_smg.png`,
   weapon_service_rifle: `${ASSET_BASE}assets/sprites/weapons/weapon_service_rifle.png`,
   weapon_hunting_rifle: `${ASSET_BASE}assets/sprites/weapons/weapon_hunting_rifle.png`,
   zombie_walker: `${ASSET_BASE}assets/sprites/zombie_walker.png`,
@@ -87,6 +93,10 @@ const SPRITE_FILES: Record<SpriteKey, string> = {
   zombie_screamer: `${ASSET_BASE}assets/sprites/zombie_screamer.png`,
   zombie_bloater: `${ASSET_BASE}assets/sprites/zombie_bloater.png`,
   zombie_feral: `${ASSET_BASE}assets/sprites/zombie_feral.png`,
+  zombie_juggernaut: `${ASSET_BASE}assets/sprites/zombie_juggernaut.png`,
+  zombie_spitter: `${ASSET_BASE}assets/sprites/zombie_spitter.png`,
+  zombie_stalker: `${ASSET_BASE}assets/sprites/zombie_stalker.png`,
+  zombie_cinder: `${ASSET_BASE}assets/sprites/zombie_cinder.png`,
   plague_heart: `${ASSET_BASE}assets/sprites/plague_heart.png`,
   vehicle_pickup: `${ASSET_BASE}assets/sprites/vehicle_pickup.png`,
   vehicle_sedan: `${ASSET_BASE}assets/sprites/vehicle_sedan.png`,

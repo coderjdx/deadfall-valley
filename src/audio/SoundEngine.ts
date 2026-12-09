@@ -84,6 +84,7 @@ interface PlaySfxOptions {
   pitchMin?: number;
   pitchMax?: number;
   cooldownMs?: number;
+  lowpassHz?: number;
 }
 
 /**
@@ -345,7 +346,16 @@ export class SoundEngine {
     const voiceGain = ctx.createGain();
     voiceGain.gain.value = opts.volume ?? 0.85;
 
-    src.connect(voiceGain);
+    if (opts.lowpassHz !== undefined) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = opts.lowpassHz;
+      filter.Q.value = 0.8;
+      src.connect(filter);
+      filter.connect(voiceGain);
+    } else {
+      src.connect(voiceGain);
+    }
     voiceGain.connect(this.sfxGain);
     src.start(ctx.currentTime);
   }
@@ -406,7 +416,17 @@ export class SoundEngine {
     });
   }
 
-  public playGunshot(isShotgun: boolean): void {
+  public playGunshot(isShotgun: boolean, suppressed = false): void {
+    if (suppressed) {
+      this.playSfx('gunshot_pistol', {
+        volume: 0.42,
+        pitchMin: 1.18,
+        pitchMax: 1.28,
+        cooldownMs: 50,
+        lowpassHz: 1100,
+      });
+      return;
+    }
     this.playSfx(isShotgun ? 'gunshot_shotgun' : 'gunshot_pistol', {
       volume: isShotgun ? 0.95 : 0.88,
       pitchMin: 0.95,

@@ -163,7 +163,6 @@ export class Game {
         this.survivors.toggleFollower(npcId);
         this.saveProgress(true);
       },
-      onSwitchSurvivor: (npcId) => this.switchToSurvivor(npcId, false),
       onToggleMute: () => this.toggleMuteSetting(),
       onToggleMusicMute: () => this.toggleMusicSetting(),
       onChangeControlMode: (mode) => this.setControlModeSetting(mode),
@@ -254,20 +253,6 @@ export class Game {
     this.fog = new FogOfWar(this.world.width, this.world.height);
     this.fog.reset(this.world.startSpawn);
     this.noise = new NoiseSystem();
-    this.noise.onGunfire = (pos, radius) => {
-      this.zombieAI.handleGunfireAttraction(
-        pos,
-        radius,
-        this.player,
-        this.getActiveCompanionCount(),
-        this.world.buildings,
-        this.world.walls,
-        this.world.fences,
-        this.world.startSpawn,
-        this.world.width,
-        this.world.height,
-      );
-    };
     this.particles = new ParticleSystem();
     this.combat = new CombatSystem();
     this.zombieAI = new ZombieAI();
@@ -543,82 +528,6 @@ export class Game {
     this.wallFenceSegments = buildWallSegments(this.world.walls, [], this.world.fences);
   }
 
-  private switchToSurvivor(targetNpcId: string, forcedAfterDeath = false): boolean {
-    const target = this.survivors.npcs.find(
-      (n) => n.id === targetNpcId && n.alive && n.faction === 'community' && !n.controlledByPlayer,
-    );
-    if (!target) return false;
-    if (!forcedAfterDeath && this.combat.activeFinisher !== null) {
-      return false;
-    }
-
-    const prevId = this.player.id;
-    const prevPos = { x: this.player.pos.x, y: this.player.pos.y };
-    this.survivors.syncPlayerToNpc(this.player);
-
-    for (const n of this.survivors.npcs) {
-      if (!forcedAfterDeath && n.id === prevId && n.alive) {
-        n.controlledByPlayer = false;
-        n.followingPlayer = true;
-        n.homePos = prevPos;
-      } else if (n.id === target.id) {
-        n.followingPlayer = false;
-      }
-      n.controlledByPlayer = n.id === target.id;
-    }
-
-    this.player.id = target.id;
-    this.player.name = target.name;
-    this.player.role = target.role;
-    this.player.traits = [...target.traits];
-    this.player.stats = cloneStats(target.stats);
-    this.player.pos = { x: target.pos.x, y: target.pos.y };
-    this.player.vel = { x: 0, y: 0 };
-    this.player.angle = target.angle;
-    this.player.maxHp = target.maxHp;
-    this.player.hp = Math.max(1, target.hp);
-    this.player.maxStamina = target.maxStamina;
-    this.player.fatigueCap = Math.max(45, Math.min(target.maxStamina, target.fatigueCap));
-    this.player.stamina = Math.max(0, Math.min(this.player.fatigueCap, target.stamina));
-    this.player.plagueInfection = target.plagueInfection;
-    this.player.armor = target.armor ? { ...target.armor } : null;
-    this.player.meleeWeapon = { ...target.meleeWeapon };
-    this.player.primaryWeapon = target.primaryWeapon ? { ...target.primaryWeapon } : null;
-    this.player.sidearmWeapon = { ...target.sidearmWeapon };
-    this.player.activeFirearmSlot = target.activeFirearmSlot;
-    this.player.alive = true;
-
-    this.player.isCrouching = false;
-    this.player.isSprinting = false;
-    this.player.isAiming = false;
-    this.player.dodgeTimer = 0;
-    this.player.pendingMelee = null;
-    this.player.meleeBuffered = false;
-    this.player.swingAnimTimer = 0;
-    this.player.reloadTimer = 0;
-    this.player.reloadDuration = 1.35;
-    this.player.bandageTimer = 0;
-    this.player.pendingHealAmount = 38;
-    this.player.pendingHealCuresPlague = 0;
-    this.player.actionLockTimer = 0;
-    this.player.stunTimer = 0;
-    this.player.parryTimer = 0;
-    this.player.comboStep = 0;
-    this.player.comboTargetId = null;
-
-    this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
-
-    if (!forcedAfterDeath) {
-      this.sound.playDeposit();
-      this.particles.addFloatingText(this.player.pos, `NOW PLAYING: ${this.player.name.toUpperCase()}`, '#6ee7b7');
-      if (this.pauseModal.isOpen) {
-        this.togglePauseMenu(false);
-      }
-    }
-    this.saveProgress(false);
-    return true;
-  }
-
   private toggleFirearmSlot(slot?: FirearmSlot): void {
     if (!this.started || !this.player?.alive) return;
     if (this.player.bandageTimer > 0) return;
@@ -779,6 +688,7 @@ export class Game {
         },
       },
       zombies: this.zombieAI.exportZombies(),
+      spawnedZones: this.zombieAI.exportSpawnedZones(),
       npcs: exportedSurvivors.npcs,
       quests: exportedSurvivors.quests,
       fogGrid: this.fog.serializeGrid(),
@@ -913,6 +823,7 @@ export class Game {
       if (Array.isArray(save.zombies)) {
         this.zombieAI.restoreZombies(save.zombies);
       }
+      this.zombieAI.restoreSpawnedZones(save.spawnedZones);
 
       this.survivors.restoreState(save.npcs, save.quests);
       this.survivors.syncPlayerToNpc(this.player);
@@ -981,13 +892,22 @@ export class Game {
         }
         this.saveProgress(false);
       },
+      onPlayerShot: () => {
+        this.survivors.notifyPlayerFiredGun(this.elapsedSeconds);
+      },
       onPlagueHeartDamaged: (ph, damage) => {
         if (ph.destroyed) return;
         ph.hp = Math.max(0, ph.hp - damage);
         const ratio = ph.hp / ph.maxHp;
         if (ratio <= ph.nextWaveThreshold && ph.hp > 0) {
           ph.nextWaveThreshold -= 0.32;
-          this.zombieAI.spawnPlagueWave(ph.pos, 4 + this.getActiveCompanionCount());
+          this.zombieAI.spawnPlagueWave(
+            ph.pos,
+            4 + Math.min(2, this.getActiveCompanionCount()),
+            this.camera,
+            this.world.width,
+            this.world.height,
+          );
           this.particles.addFloatingText(ph.pos, 'PLAGUE WAVE!', '#e11d48');
           this.sound.playScreamerShriek();
           this.noise.emit(ph.pos, 500, 'zombie', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
@@ -1390,9 +1310,9 @@ export class Game {
       this.solidSegments,
     );
 
-    this.zombieAI.maintainCompanionDensity(
-      dt,
+    this.zombieAI.updateAreaPreSpawns(
       this.player,
+      this.camera,
       this.getActiveCompanionCount(),
       this.world.buildings,
       this.world.walls,
@@ -1411,6 +1331,7 @@ export class Game {
       this.world.startSpawn,
       this.world.width,
       this.world.height,
+      this.camera,
     );
 
     this.survivors.update(
@@ -1431,8 +1352,21 @@ export class Game {
       this.world.height,
       this.elapsedSeconds,
       {
-        onZombieKilled: () => {
+        onZombieKilled: (z) => {
           this.community.zombiesKilled += 1;
+          if (z.type === 'cinder' && !z.cinderExploded) {
+            this.combat.triggerCinderExplosion(
+              z,
+              this.player,
+              this.zombieAI.zombies,
+              this.solidSegments,
+              this.noise,
+              this.particles,
+              this.sound,
+              this.camera,
+              this.elapsedSeconds,
+            );
+          }
           this.saveProgress(true);
         },
         onMilitiaKilled: () => {
@@ -1467,7 +1401,17 @@ export class Game {
         this.world.streetLamps,
         this.combat.hazards,
       );
-      const targetA = visible ? 1 : 0;
+      let targetA = visible ? 1 : 0;
+      if (visible && z.type === 'stalker') {
+        const dz = dist(this.player.pos, z.pos);
+        const angToZ = Math.atan2(z.pos.y - this.player.pos.y, z.pos.x - this.player.pos.x);
+        const angDiff = Math.abs(Math.atan2(Math.sin(angToZ - this.player.angle), Math.cos(angToZ - this.player.angle)));
+        const inFlashlight = this.player.flashlightOn && dz < 320 && angDiff < 0.42;
+        const exposed = z.state === 'windup' || z.state === 'attack' || z.state === 'staggered' || dz <= 120 || inFlashlight;
+        if (!exposed) {
+          targetA = 0.22;
+        }
+      }
       z.visibleAlpha += (targetA - z.visibleAlpha) * Math.min(1, dt * 14);
     }
 
@@ -1543,21 +1487,12 @@ export class Game {
       this.particles.spawnBlood(this.player.pos, this.player.angle + Math.PI, 18, false);
       this.sound.playHurt();
 
-      const nextAlly = this.survivors.getCommunitySurvivors()[0];
-      if (nextAlly) {
-        this.switchToSurvivor(nextAlly.id, true);
-        this.hud.showSectorBanner(
-          `SURVIVOR LOST: ${fallenName.toUpperCase()}`,
-          `Assuming control of ${nextAlly.name} • ${this.survivors.getCommunityCount()} left in Escape Squad`,
-        );
-      } else {
-        SaveSystem.clear();
-        SaveSystem.setSessionActive(false);
-        this.hud.showGameOver(
-          true,
-          `${fallenName} fell on Day ${this.community.dayNumber} with no survivors left in the squad.`,
-        );
-      }
+      SaveSystem.clear();
+      SaveSystem.setSessionActive(false);
+      this.hud.showGameOver(
+        true,
+        `${fallenName} fell on Day ${this.community.dayNumber}. No switching — run ended.`,
+      );
     }
 
     this.autoSaveTimer += dt;
@@ -2343,6 +2278,7 @@ export class Game {
           this.world.height,
           this.extractionWaveIndex,
           this.getActiveCompanionCount(),
+          this.camera,
         );
         this.extractionWaveIndex += 1;
         ez.nextWaveTimer = 8.4;
@@ -2466,15 +2402,20 @@ export class Game {
       ctx.restore();
     }
 
-    // 4. Hazard zones (fire & toxic gas)
+    // 4. Hazard zones (fire, acid spit pools & toxic gas)
     for (const h of this.combat.hazards) {
       const fade = Math.min(1, h.timer / 1.2);
       ctx.save();
-      ctx.globalAlpha = 0.42 * fade;
-      ctx.fillStyle = h.kind === 'fire' ? '#f97316' : '#84cc16';
+      ctx.globalAlpha = (h.kind === 'acid' ? 0.46 : 0.42) * fade;
+      ctx.fillStyle = h.kind === 'fire' ? '#f97316' : h.kind === 'acid' ? '#a3e635' : '#84cc16';
       ctx.beginPath();
       ctx.arc(h.pos.x, h.pos.y, h.radius, 0, Math.PI * 2);
       ctx.fill();
+      if (h.kind === 'acid') {
+        ctx.strokeStyle = 'rgba(236, 252, 203, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -2489,7 +2430,7 @@ export class Game {
       ctx.rotate(c.angle);
       const flat = 0.65 + t * 0.35;
       ctx.scale(1.12, flat);
-      const targetH = c.type === 'bloater' ? 48 : 40;
+      const targetH = c.type === 'juggernaut' ? 60 : c.type === 'bloater' ? 48 : c.type === 'cinder' ? 46 : 40;
       const drawW = targetH * (spr.width / Math.max(1, spr.height));
       ctx.drawImage(spr, -drawW * 0.5, -targetH * 0.5, drawW, targetH);
       ctx.restore();
@@ -2760,7 +2701,18 @@ export class Game {
 
     // 15. Projectiles & Decoys
     for (const pr of this.combat.projectiles) {
-      if (pr.isThrowable) {
+      if (pr.isAcidSpit) {
+        ctx.save();
+        ctx.fillStyle = '#a3e635';
+        ctx.beginPath();
+        ctx.arc(pr.pos.x, pr.pos.y, 6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillStyle = '#ecfccb';
+        ctx.beginPath();
+        ctx.arc(pr.pos.x - 1, pr.pos.y - 1, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (pr.isThrowable) {
         ctx.fillStyle = pr.throwType === 'molotov' ? '#f97316' : '#facc15';
         ctx.beginPath();
         ctx.arc(pr.pos.x, pr.pos.y, 5, 0, Math.PI * 2);
@@ -3577,7 +3529,28 @@ export class Game {
     ctx.fill();
 
     if (spr) {
-      const targetH = z.type === 'bloater' ? 50 : z.type === 'feral' ? 44 : 42;
+      const targetH =
+        z.type === 'juggernaut'
+          ? 64
+          : z.type === 'bloater'
+            ? 50
+            : z.type === 'cinder'
+              ? 46
+              : z.type === 'feral'
+                ? 44
+                : 42;
+      if (z.type === 'cinder') {
+        const pulse = 0.35 + 0.25 * Math.sin(this.elapsedSeconds * 7 + z.pos.x);
+        ctx.fillStyle = `rgba(249, 115, 22, ${pulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(0, 0, z.radius + 7, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (z.type === 'juggernaut' && (z.chargeTimer ?? 0) > 0) {
+        ctx.fillStyle = 'rgba(239, 68, 68, 0.26)';
+        ctx.beginPath();
+        ctx.arc(0, 0, z.radius + 9, 0, Math.PI * 2);
+        ctx.fill();
+      }
       const drawW = targetH * (spr.width / Math.max(1, spr.height));
       ctx.drawImage(spr, -drawW * 0.44, -targetH * 0.5, drawW, targetH);
       if (z.hurtFlashTimer > 0) {
@@ -3636,13 +3609,14 @@ export class Game {
 
     // Health bar above damaged zombie
     if (z.hp < z.maxHp) {
-      const bw = 28;
+      const bw = z.type === 'juggernaut' ? 44 : 28;
+      const bh = z.type === 'juggernaut' ? 5 : 4;
       ctx.save();
       ctx.globalAlpha = z.visibleAlpha;
-      ctx.fillStyle = 'rgba(0,0,0,0.7)';
-      ctx.fillRect(z.pos.x - bw * 0.5, z.pos.y - z.radius - 11, bw, 4);
-      ctx.fillStyle = z.type === 'plague' ? '#fb7185' : '#ef4444';
-      ctx.fillRect(z.pos.x - bw * 0.5, z.pos.y - z.radius - 11, bw * Math.max(0, z.hp / z.maxHp), 4);
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(z.pos.x - bw * 0.5, z.pos.y - z.radius - 12, bw, bh);
+      ctx.fillStyle = z.type === 'plague' ? '#fb7185' : z.type === 'juggernaut' ? '#dc2626' : '#ef4444';
+      ctx.fillRect(z.pos.x - bw * 0.5, z.pos.y - z.radius - 12, bw * Math.max(0, z.hp / z.maxHp), bh);
       ctx.restore();
     }
   }
@@ -3824,7 +3798,7 @@ export class Game {
     }
 
     const npcBarrelTip = this.renderHeldWeapon(ctx, {
-      isRanged: npc.isRanged,
+      isRanged: npc.usingFirearm ?? npc.isRanged,
       gunId: getActiveFirearm(npc).id,
       meleeId: npc.meleeWeapon.id,
     });
@@ -3869,19 +3843,21 @@ export class Game {
         opts.gunId === 'carbine_22' ||
         opts.gunId === 'service_rifle' ||
         opts.gunId === 'hunting_rifle';
-      const isSmg = opts.gunId === 'smg_9mm';
+      const isSmg = opts.gunId === 'smg_9mm' || opts.gunId === 'suppressed_smg';
       const targetW =
         opts.gunId === 'hunting_rifle'
           ? 34
           : isLongGun
             ? 31
-            : isSmg
-              ? 25
-              : opts.gunId === 'suppressed_22'
-                ? 22
-                : opts.gunId === 'revolver_357'
-                  ? 20
-                  : 17;
+            : opts.gunId === 'suppressed_smg'
+              ? 28
+              : isSmg
+                ? 25
+                : opts.gunId === 'suppressed_22'
+                  ? 22
+                  : opts.gunId === 'revolver_357'
+                    ? 20
+                    : 17;
       const kick = opts.recoilTimer && opts.recoilTimer > 0 ? -(opts.recoilTimer / 0.14) * 3.5 : 0;
       const baseX = isLongGun ? 7 : isSmg ? 9 : 13;
       const anchorX = baseX + kick;
