@@ -1,4 +1,6 @@
 import type {
+  ArmorDef,
+  CharacterStats,
   CommunityState,
   ConsumableType,
   Container,
@@ -13,10 +15,10 @@ import type {
 import type { SavedNPCState, SavedQuestState } from './SurvivorSystem';
 import type { SavedZombie } from './ZombieAI';
 
-const SAVE_KEY = 'deadfall_valley_save_v3';
+const SAVE_KEY = 'deadfall_valley_save_v4';
 const SETTINGS_KEY = 'deadfall_valley_settings_v1';
 const SESSION_ACTIVE_KEY = 'deadfall_session_active';
-const SAVE_VERSION = 3;
+const SAVE_VERSION = 4;
 
 export type ControlMode = 'auto' | 'touch' | 'desktop';
 
@@ -67,11 +69,13 @@ export interface SaveData {
   victoryDismissed: boolean;
   elapsedSeconds: number;
   muted: boolean;
+  startingCharId?: string;
   player: {
     id?: string;
     name?: string;
     role?: string;
     traits?: string[];
+    stats: CharacterStats;
     pos: Vec2;
     angle: number;
     hp: number;
@@ -84,6 +88,7 @@ export interface SaveData {
     flashlightOn: boolean;
     ammoReserve: number;
     alive: boolean;
+    armor: ArmorDef | null;
     meleeWeapon: MeleeWeaponDef;
     primaryWeapon: RangedWeaponDef | null;
     sidearmWeapon: RangedWeaponDef;

@@ -1,4 +1,4 @@
-import type { ConsumableType, FirearmSlot, MeleeWeaponDef, RangedWeaponDef, ThrowableType } from '../types/game';
+import type { ArmorDef, ConsumableType, FirearmSlot, MeleeWeaponDef, RangedWeaponDef, ThrowableType } from '../types/game';
 
 export const MELEE_WEAPONS: Record<string, MeleeWeaponDef> = {
   lead_pipe: {
@@ -64,6 +64,54 @@ export const MELEE_WEAPONS: Record<string, MeleeWeaponDef> = {
     maxDurability: 90,
     style: 'blade',
     color: '#e0564b',
+  },
+  tactical_knife: {
+    id: 'tactical_knife',
+    name: 'Combat Knife',
+    damage: 22,
+    range: 46,
+    arcRad: 1.35,
+    staminaCost: 9,
+    knockback: 75,
+    knockdownChance: 0.14,
+    swingSpeed: 0.30,
+    windupTime: 0.07,
+    durability: 70,
+    maxDurability: 70,
+    style: 'blade',
+    color: '#cbd5e1',
+  },
+  baseball_bat: {
+    id: 'baseball_bat',
+    name: 'Spiked Bat',
+    damage: 31,
+    range: 60,
+    arcRad: 1.55,
+    staminaCost: 17,
+    knockback: 145,
+    knockdownChance: 0.44,
+    swingSpeed: 0.49,
+    windupTime: 0.13,
+    durability: 85,
+    maxDurability: 85,
+    style: 'blunt',
+    color: '#d4a373',
+  },
+  katana: {
+    id: 'katana',
+    name: 'Tactical Katana',
+    damage: 42,
+    range: 68,
+    arcRad: 1.75,
+    staminaCost: 15,
+    knockback: 110,
+    knockdownChance: 0.28,
+    swingSpeed: 0.39,
+    windupTime: 0.09,
+    durability: 95,
+    maxDurability: 95,
+    style: 'blade',
+    color: '#f1f5f9',
   },
 };
 
@@ -170,6 +218,57 @@ export const RANGED_WEAPONS: Record<string, RangedWeaponDef> = {
     headshotMult: 2.5,
     ammoType: '5.56',
   },
+  suppressed_22: {
+    id: 'suppressed_22',
+    name: 'Suppressed .22 Pistol',
+    slot: 'sidearm',
+    damage: 30,
+    pellets: 1,
+    spreadRad: 0.07,
+    aimSpreadRad: 0.012,
+    fireRate: 0.22,
+    range: 560,
+    noiseRadius: 210,
+    magSize: 10,
+    ammoInMag: 10,
+    reloadTime: 1.25,
+    headshotMult: 2.6,
+    ammoType: '.22',
+  },
+  tactical_45: {
+    id: 'tactical_45',
+    name: '.45 Tactical Pistol',
+    slot: 'sidearm',
+    damage: 42,
+    pellets: 1,
+    spreadRad: 0.10,
+    aimSpreadRad: 0.018,
+    fireRate: 0.30,
+    range: 580,
+    noiseRadius: 820,
+    magSize: 8,
+    ammoInMag: 8,
+    reloadTime: 1.45,
+    headshotMult: 2.3,
+    ammoType: '.45',
+  },
+  hunting_rifle: {
+    id: 'hunting_rifle',
+    name: '.308 Hunting Rifle',
+    slot: 'primary',
+    damage: 72,
+    pellets: 1,
+    spreadRad: 0.11,
+    aimSpreadRad: 0.008,
+    fireRate: 0.72,
+    range: 780,
+    noiseRadius: 1050,
+    magSize: 5,
+    ammoInMag: 5,
+    reloadTime: 2.1,
+    headshotMult: 2.8,
+    ammoType: '.308',
+  },
 };
 
 export function cloneMelee(id: string): MeleeWeaponDef {
@@ -179,6 +278,46 @@ export function cloneMelee(id: string): MeleeWeaponDef {
 
 export function cloneRanged(id: string): RangedWeaponDef {
   const def = RANGED_WEAPONS[id] ?? RANGED_WEAPONS.pistol_9mm;
+  return { ...def };
+}
+
+export const ARMOR_TYPES: Record<string, ArmorDef> = {
+  leather_jacket: {
+    id: 'leather_jacket',
+    name: 'Padded Jacket',
+    armor: 35,
+    maxArmor: 35,
+    damageReduction: 0.40,
+    color: '#a16207',
+  },
+  light_vest: {
+    id: 'light_vest',
+    name: 'Light Kevlar Vest',
+    armor: 55,
+    maxArmor: 55,
+    damageReduction: 0.50,
+    color: '#38bdf8',
+  },
+  tactical_vest: {
+    id: 'tactical_vest',
+    name: 'Tactical Plate Vest',
+    armor: 80,
+    maxArmor: 80,
+    damageReduction: 0.60,
+    color: '#60a5fa',
+  },
+  riot_armor: {
+    id: 'riot_armor',
+    name: 'SWAT Riot Armor',
+    armor: 115,
+    maxArmor: 115,
+    damageReduction: 0.70,
+    color: '#818cf8',
+  },
+};
+
+export function cloneArmor(id: string): ArmorDef {
+  const def = ARMOR_TYPES[id] ?? ARMOR_TYPES.leather_jacket;
   return { ...def };
 }
 
@@ -201,7 +340,14 @@ export const CONSUMABLE_META: Record<
     short: 'Bandage',
     keyHint: '1',
     color: '#4cc9f0',
-    description: 'Takes 2.4s to apply (+45 HP). Taking damage wastes it.',
+    description: 'Takes 2.4s to apply (+38 HP). Taking damage wastes it.',
+  },
+  medkit: {
+    name: 'Trauma Medkit',
+    short: 'Medkit',
+    keyHint: '3',
+    color: '#34d399',
+    description: 'Takes 3.0s to apply (+85 HP, -25% Plague). Taking damage wastes it.',
   },
   snacks: {
     name: 'Trail Snacks',
@@ -213,7 +359,7 @@ export const CONSUMABLE_META: Record<
   plague_cure: {
     name: 'Blood Plague Cure',
     short: 'Cure',
-    keyHint: 'Tab',
+    keyHint: '4',
     color: '#e63946',
     description: 'Completely purges Blood Plague infection.',
   },

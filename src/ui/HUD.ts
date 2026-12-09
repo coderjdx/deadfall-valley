@@ -1,4 +1,12 @@
-import { CONSUMABLE_META, getActiveFirearm, THROWABLE_META } from '../data/catalog';
+import {
+  ARMOR_TYPES,
+  CONSUMABLE_META,
+  getActiveFirearm,
+  MELEE_WEAPONS,
+  RANGED_WEAPONS,
+  THROWABLE_META,
+} from '../data/catalog';
+import { CHARACTER_ROSTER, getCharacterById } from '../data/characters';
 import type { ActiveInputMode } from '../engine/Input';
 import type { FogOfWar } from '../systems/FogOfWar';
 import type { ControlMode, SaveSummary, UserSettings } from '../systems/SaveSystem';
@@ -20,7 +28,7 @@ interface BeforeInstallPromptEvent extends Event {
 }
 
 export interface HUDActions {
-  onNewGame: () => void;
+  onNewGame: (characterId: string) => void;
   onLoadGame: () => void;
   onRestartGame: () => void;
   onContinueAfterVictory: () => void;
@@ -62,6 +70,10 @@ export class HUD {
   private autosaveTimer = 0;
   private hpFill!: HTMLElement;
   private hpText!: HTMLElement;
+  private armorWrap!: HTMLElement;
+  private armorLabelEl!: HTMLElement;
+  private armorFill!: HTMLElement;
+  private armorText!: HTMLElement;
   private stamFill!: HTMLElement;
   private fatigueShade!: HTMLElement;
   private stamText!: HTMLElement;
@@ -84,6 +96,11 @@ export class HUD {
   private lastControlsMode: ActiveInputMode = 'desktop';
   private menuHomeView!: HTMLElement;
   private menuSettingsView!: HTMLElement;
+  private menuCharSelectView!: HTMLElement;
+  private titleCardEl!: HTMLElement;
+  private charGridEl!: HTMLElement;
+  private deployCharBtn!: HTMLButtonElement;
+  private selectedCharId = CHARACTER_ROSTER[0].id;
   private loadGameBtn!: HTMLButtonElement;
   private newGameBtn!: HTMLButtonElement;
   private menuMuteBtn!: HTMLButtonElement;
@@ -166,6 +183,10 @@ export class HUD {
             <div class="bar-label"><span>HEALTH</span><span id="hp-text">100 / 100</span></div>
             <div class="bar-track"><div id="hp-fill" class="bar-fill hp"></div></div>
           </div>
+          <div id="armor-wrap" class="bar-group hidden">
+            <div class="bar-label"><span id="armor-label" class="armor-lbl">ARMOR</span><span id="armor-text">0 / 0</span></div>
+            <div class="bar-track"><div id="armor-fill" class="bar-fill armor"></div></div>
+          </div>
           <div class="bar-group">
             <div class="bar-label"><span>STAMINA</span><span id="stam-text">100</span></div>
             <div class="bar-track">
@@ -198,7 +219,7 @@ export class HUD {
             <div id="weapon-melee" class="weapon-box"></div>
           </div>
           <div class="quick-slots">
-            ${(['bandage', 'snacks'] as Array<'bandage' | 'snacks'>)
+            ${(['bandage', 'snacks', 'medkit'] as Array<'bandage' | 'snacks' | 'medkit'>)
               .map(
                 (k) => `
               <button class="qslot panel" data-slot="${k}" type="button">
@@ -320,8 +341,8 @@ export class HUD {
               <div><strong>LMB / V / F</strong><span>3-Hit Finisher / Parry / Exec</span></div>
               <div><strong>RMB + LMB / R</strong><span>Aim Firearm / Reload</span></div>
               <div><strong>Space / C / T</strong><span>Dodge / Crouch / Flashlight</span></div>
-              <div><strong>E / Q</strong><span>Talk, Loot & Climb / Throw</span></div>
-              <div><strong>M / Tab / 1-3</strong><span>Map / Bag & Squad / Swap Gun</span></div>
+              <div><strong>E / Q / X</strong><span>Loot & Talk / Throw / Swap Gun</span></div>
+              <div><strong>M / Tab / 1-4</strong><span>Map / Bag & Squad / Quick Items</span></div>
             </div>
             <div class="controls-grid gamepad-only compact-grid">
               <div><strong>Left Stick / L3</strong><span>Move & Sprint Toggle</span></div>
@@ -338,6 +359,23 @@ export class HUD {
               <div><strong>CROUCH / LIGHT / RLD / THROW</strong><span>Stealth, Vision, Reload & Grenades</span></div>
               <div><strong>CLIMB / LOOT / TALK / EXEC</strong><span>Contextual Action Button</span></div>
               <div><strong>Menu / Radar / Quick Slots</strong><span>Squad, Bag, Quests & Map</span></div>
+            </div>
+          </div>
+
+          <div id="menu-charselect-view" class="hidden">
+            <div class="menu-sub-header">
+              <button id="btn-charselect-back" class="hud-btn" type="button">← Back</button>
+              <span class="eyebrow">SELECT STARTING SURVIVOR (1 OF 8)</span>
+            </div>
+            <p class="subtitle compact" style="margin-bottom:10px;">
+              The other 7 survivors roam or hold out across Deadfall Valley—complete their errands to recruit them!
+            </p>
+            <div id="char-grid" class="char-grid"></div>
+            <div class="char-deploy-bar">
+              <button id="btn-deploy-char" class="menu-btn primary" type="button">
+                <strong>DEPLOY AS MARCUS VANCE</strong>
+                <small>Begin NW → SE Escape Run</small>
+              </button>
             </div>
           </div>
         </div>
@@ -376,6 +414,10 @@ export class HUD {
     this.autosavePill = this.root.querySelector('#autosave-pill')!;
     this.hpFill = this.root.querySelector('#hp-fill')!;
     this.hpText = this.root.querySelector('#hp-text')!;
+    this.armorWrap = this.root.querySelector('#armor-wrap')!;
+    this.armorLabelEl = this.root.querySelector('#armor-label')!;
+    this.armorFill = this.root.querySelector('#armor-fill')!;
+    this.armorText = this.root.querySelector('#armor-text')!;
     this.stamFill = this.root.querySelector('#stam-fill')!;
     this.fatigueShade = this.root.querySelector('#fatigue-shade')!;
     this.stamText = this.root.querySelector('#stam-text')!;
@@ -397,6 +439,10 @@ export class HUD {
     this.controlsMiniEl = this.root.querySelector('.controls-mini')!;
     this.menuHomeView = this.root.querySelector('#menu-home-view')!;
     this.menuSettingsView = this.root.querySelector('#menu-settings-view')!;
+    this.menuCharSelectView = this.root.querySelector('#menu-charselect-view')!;
+    this.titleCardEl = this.titleOverlay.querySelector('.title-card')!;
+    this.charGridEl = this.root.querySelector('#char-grid')!;
+    this.deployCharBtn = this.root.querySelector('#btn-deploy-char')!;
     this.loadGameBtn = this.root.querySelector('#btn-load-game')!;
     this.newGameBtn = this.root.querySelector('#btn-new-game')!;
     this.menuMuteBtn = this.root.querySelector('#btn-menu-mute')!;
@@ -407,7 +453,7 @@ export class HUD {
     this.menuInstallBtn = this.root.querySelector('#btn-install-app')!;
     this.menuIosHint = this.root.querySelector('#ios-install-hint')!;
 
-    for (const k of ['bandage', 'snacks'] as Array<'bandage' | 'snacks'>) {
+    for (const k of ['bandage', 'snacks', 'medkit'] as Array<'bandage' | 'snacks' | 'medkit'>) {
       const el = this.root.querySelector(`.qslot[data-slot="${k}"]`) as HTMLElement;
       const count = this.root.querySelector(`#qcount-${k}`) as HTMLElement;
       el.addEventListener('click', () => this.actions.onSelectQuickSlot(k));
@@ -435,8 +481,21 @@ export class HUD {
         return;
       }
       this.resetMenuConfirms();
-      this.actions.onNewGame();
+      this.openCharacterSelect();
     });
+
+    this.root.querySelector('#btn-charselect-back')!.addEventListener('click', () => {
+      this.menuCharSelectView.classList.add('hidden');
+      this.titleCardEl.classList.remove('wide-charselect');
+      this.menuHomeView.classList.remove('hidden');
+    });
+
+    this.deployCharBtn.addEventListener('click', () => {
+      this.resetMenuConfirms();
+      this.actions.onNewGame(this.selectedCharId);
+    });
+
+    this.renderCharacterSelect();
 
     this.root.querySelector('#btn-menu-settings')!.addEventListener('click', () => {
       this.resetMenuConfirms();
@@ -588,7 +647,7 @@ export class HUD {
         <span><b>RMB+LMB</b> Aim/Shoot</span>
         <span><b>F</b> Finisher</span>
         <span><b>E</b> Loot/Swap</span>
-        <span><b>3</b> Swap Gun</span>
+        <span><b>X</b> Swap Gun</span>
         <span><b>Q</b> Throw</span>
         <span><b>T / M</b> Light / Map</span>
       `;
@@ -629,8 +688,67 @@ export class HUD {
     if (show) {
       this.resetMenuConfirms();
       this.menuSettingsView.classList.add('hidden');
+      this.menuCharSelectView.classList.add('hidden');
+      this.titleCardEl.classList.remove('wide-charselect');
       this.menuHomeView.classList.remove('hidden');
     }
+  }
+
+  public openCharacterSelect(): void {
+    this.titleOverlay.classList.remove('hidden');
+    this.hudLayer.classList.add('hidden');
+    this.gameOverOverlay.classList.add('hidden');
+    this.victoryBanner.classList.add('hidden');
+    this.menuHomeView.classList.add('hidden');
+    this.menuSettingsView.classList.add('hidden');
+    this.menuCharSelectView.classList.remove('hidden');
+    this.titleCardEl.classList.add('wide-charselect');
+    this.renderCharacterSelect();
+  }
+
+  private renderCharacterSelect(): void {
+    const selected = getCharacterById(this.selectedCharId);
+    this.charGridEl.innerHTML = CHARACTER_ROSTER.map((c) => {
+      const isSelected = c.id === selected.id;
+      const meleeName = MELEE_WEAPONS[c.meleeId]?.name ?? 'Lead Pipe';
+      const primaryName = c.primaryId ? RANGED_WEAPONS[c.primaryId]?.name : null;
+      const sidearmName = RANGED_WEAPONS[c.sidearmId]?.name ?? '9mm Sidearm';
+      const armorName = c.armorId ? ARMOR_TYPES[c.armorId]?.name : null;
+      const gearParts = [
+        meleeName,
+        primaryName ? `${primaryName} + ${sidearmName}` : sidearmName,
+        armorName ? armorName : null,
+      ].filter(Boolean);
+      const chips = c.bonusSummary.map((b) => `<span class="char-chip">${b}</span>`).join('');
+      return `
+        <button class="char-card ${isSelected ? 'selected' : ''}" data-char-id="${c.id}" type="button">
+          <div class="char-card-top">
+            <div>
+              <strong>${c.name}</strong>
+              <small>${c.role} • ${c.archetype}</small>
+            </div>
+            <span class="faction-badge ${c.originFaction}">${c.originFaction.toUpperCase()}</span>
+          </div>
+          <div class="char-metrics">HP ${c.maxHp} • STAM ${c.maxStamina} • AMMO ${c.ammoReserve}</div>
+          <div class="char-bonuses">${chips}</div>
+          <div class="char-gear">${gearParts.join(' • ')}</div>
+        </button>
+      `;
+    }).join('');
+
+    this.charGridEl.querySelectorAll('[data-char-id]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const id = (btn as HTMLElement).dataset.charId;
+        if (!id) return;
+        this.selectedCharId = id;
+        this.renderCharacterSelect();
+      });
+    });
+
+    const strong = this.deployCharBtn.querySelector('strong');
+    const small = this.deployCharBtn.querySelector('small');
+    if (strong) strong.textContent = `DEPLOY AS ${selected.name.toUpperCase()}`;
+    if (small) small.textContent = `${selected.archetype} • ${selected.bonusSummary.slice(0, 2).join(' • ')}`;
   }
 
   public showGameOver(show: boolean, summary = ''): void {
@@ -753,6 +871,15 @@ export class HUD {
     this.hpFill.style.width = `${Math.max(0, (player.hp / player.maxHp) * 100)}%`;
     this.hpText.textContent = `${Math.ceil(player.hp)} / ${player.maxHp}`;
 
+    if (player.armor && player.armor.armor > 0) {
+      this.armorWrap.classList.remove('hidden');
+      this.armorLabelEl.textContent = player.armor.name.toUpperCase();
+      this.armorFill.style.width = `${Math.max(0, (player.armor.armor / player.armor.maxArmor) * 100)}%`;
+      this.armorText.textContent = `${Math.round(player.armor.armor)} / ${player.armor.maxArmor}`;
+    } else {
+      this.armorWrap.classList.add('hidden');
+    }
+
     this.stamFill.style.width = `${Math.max(0, (player.stamina / player.maxStamina) * 100)}%`;
     this.fatigueShade.style.width = `${Math.max(0, 100 - player.fatigueCap)}%`;
     this.stamText.textContent = `${Math.round(player.stamina)} / ${Math.round(player.fatigueCap)}`;
@@ -800,19 +927,19 @@ export class HUD {
     this.weaponPrimaryEl.classList.toggle('empty-slot', player.primaryWeapon === null);
     this.weaponPrimaryEl.innerHTML = player.primaryWeapon
       ? `
-      <span class="wlabel">MAIN [3]</span>
+      <span class="wlabel">MAIN [X]</span>
       <strong>${player.primaryWeapon.name}</strong>
       <small class="ammo-readout">${player.primaryWeapon.ammoInMag} / ${player.primaryWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
     `
       : `
-      <span class="wlabel">MAIN [3]</span>
+      <span class="wlabel">MAIN [X]</span>
       <strong>Empty Slot</strong>
       <small>Find rifle / shotgun / SMG</small>
     `;
 
     this.weaponSidearmEl.classList.toggle('active', !primaryActive);
     this.weaponSidearmEl.innerHTML = `
-      <span class="wlabel">SIDEARM [3]</span>
+      <span class="wlabel">SIDEARM [X]</span>
       <strong>${player.sidearmWeapon.name}</strong>
       <small class="ammo-readout">${player.sidearmWeapon.ammoInMag} / ${player.sidearmWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
     `;
@@ -823,7 +950,7 @@ export class HUD {
       <small>DMG ${player.meleeWeapon.damage} • DUR ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
     `;
 
-    for (const k of ['bandage', 'snacks'] as Array<'bandage' | 'snacks'>) {
+    for (const k of ['bandage', 'snacks', 'medkit'] as Array<'bandage' | 'snacks' | 'medkit'>) {
       const slot = this.quickSlotEls[k];
       slot.count.textContent = String(player.consumables[k]);
       slot.el.classList.toggle('empty', player.consumables[k] <= 0);

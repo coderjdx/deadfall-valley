@@ -1,14 +1,19 @@
 import type { SoundEngine } from '../audio/SoundEngine';
-import { cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
+import { cloneArmor, cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
+import { CHARACTER_ROSTER, cloneStats, getCharacterById } from '../data/characters';
 import type { Camera } from '../engine/Camera';
 import {
   dist,
   hasLineOfSight,
   lineCircleIntersect,
+  pointInRect,
   raycastDistance,
   resolveCircleRect,
 } from '../engine/Physics';
 import type {
+  ArmorDef,
+  Building,
+  CharacterStats,
   CommunityState,
   Door,
   FirearmSlot,
@@ -25,7 +30,7 @@ import type {
   Vec2,
   Zombie,
 } from '../types/game';
-import { interruptPlayerBandage } from './CombatSystem';
+import { applyPlayerDamage, interruptPlayerBandage } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
 
@@ -39,11 +44,24 @@ export interface NPCTracer {
 
 export interface SavedNPCState {
   id: string;
+  name?: string;
+  role?: string;
   faction: SurvivorFaction;
+  originFaction?: 'civilian' | 'military' | 'militia';
+  campId?: string;
   pos: Vec2;
   homePos: Vec2;
   angle: number;
   hp: number;
+  maxHp?: number;
+  speed?: number;
+  damage?: number;
+  fireRange?: number;
+  isRanged?: boolean;
+  weaponName?: string;
+  traits?: string[];
+  stats?: CharacterStats;
+  armor?: ArmorDef | null;
   recruited: boolean;
   followingPlayer: boolean;
   alive: boolean;
@@ -58,6 +76,10 @@ export interface SavedNPCState {
   controlledByPlayer?: boolean;
   friendlyFireHits?: number;
   hostileToPlayer?: boolean;
+  isRoamer?: boolean;
+  roamGroupId?: string;
+  roamTarget?: Vec2 | null;
+  roamWaitTimer?: number;
 }
 
 export interface SavedQuestState {
@@ -90,221 +112,91 @@ export class SurvivorSystem {
   public npcs: NPCSurvivor[] = [];
   public quests: SurvivorQuest[] = [];
   public tracers: NPCTracer[] = [];
+  private roamSpawnTimer = 18;
+  private nextRoamerNum = 1;
 
-  public spawnInitialPopulation(startSpawn: Vec2 = { x: 295, y: 245 }): void {
+  public spawnInitialPopulation(
+    startSpawn: Vec2 = { x: 295, y: 245 },
+    startingCharId = 'char_marcus',
+  ): void {
     this.tracers = [];
-    this.quests = [
-      {
-        id: 'q_elena_meds',
-        title: 'Triage Supplies',
-        description: 'Elena needs 2 Field Bandages for wounded neighbors near Maple Residence.',
-        giverId: 'npc_elena',
-        giverName: 'Elena Morales',
-        giverFaction: 'civilian',
-        kind: 'deliver_consumable',
-        targetConsumable: 'bandage',
-        targetCount: 2,
-        progress: 0,
-        state: 'available',
-        rewardText: '+1 Plague Cure, +2 Snacks & Elena joins squad',
-      },
-      {
-        id: 'q_sam_tower',
-        title: 'High Ground Recon',
-        description: 'Scout Sam wants you to climb & survey the Oakwood Water Tower.',
-        giverId: 'npc_sam',
-        giverName: 'Sam Kowalski',
-        giverFaction: 'civilian',
-        kind: 'survey_vantage',
-        targetVantageId: 'vp_oakwood_water',
-        targetCount: 1,
-        progress: 0,
-        state: 'available',
-        rewardText: '+10 Ammo, +2 Firecrackers & Sam joins squad',
-      },
-      {
-        id: 'q_nadia_food',
-        title: 'Hungry Mouths',
-        description: 'Bring 3 Trail Snacks to Nadia outside Southside Diner.',
-        giverId: 'npc_nadia',
-        giverName: 'Nadia Patel',
-        giverFaction: 'civilian',
-        kind: 'deliver_consumable',
-        targetConsumable: 'snacks',
-        targetCount: 3,
-        progress: 0,
-        state: 'available',
-        rewardText: '+2 Molotovs, +2 Bandages & Nadia joins squad',
-      },
-      {
-        id: 'q_ray_militia',
-        title: 'Clear Red Star Raiders',
-        description: 'Sgt. Ray asks you to wipe out the 2 Ironjaw Militia raiders at Red Star Fuel.',
-        giverId: 'npc_ray',
-        giverName: 'Sgt. Ray Kowalczyk',
-        giverFaction: 'military',
-        kind: 'kill_militia',
-        targetCampId: 'camp_red_star',
-        targetCount: 2,
-        progress: 0,
-        state: 'available',
-        rewardText: '+18 Ammo, +2 Bandages & Sgt. Ray joins squad',
-      },
-      {
-        id: 'q_andre_heart',
-        title: 'Operation Blackout',
-        description: 'Lt. Andre needs 1 Plague Heart purged before moving out.',
-        giverId: 'npc_andre',
-        giverName: 'Lt. Andre Vance',
-        giverFaction: 'military',
-        kind: 'destroy_heart',
-        targetCount: 1,
-        progress: 0,
-        state: 'available',
-        rewardText: '+24 Ammo, +2 Molotovs & Lt. Andre joins squad',
-      },
-    ];
+    this.roamSpawnTimer = 18;
+    this.nextRoamerNum = 1;
 
+    const starter = getCharacterById(startingCharId);
+    const others = CHARACTER_ROSTER.filter((c) => c.id !== starter.id);
+
+    this.quests = others.map((c) => ({
+      id: c.quest.id,
+      title: c.quest.title,
+      description: c.quest.description,
+      giverId: c.id,
+      giverName: c.name,
+      giverFaction: c.originFaction,
+      kind: c.quest.kind,
+      targetConsumable: c.quest.targetConsumable,
+      targetVantageId: c.quest.targetVantageId,
+      targetCount: c.quest.targetCount,
+      progress: 0,
+      state: 'available',
+      rewardText: c.quest.rewardText,
+    }));
+
+    const starterGun = cloneRanged(starter.primaryId ?? starter.sidearmId);
     this.npcs = [
       // Starting survivor (tracked in Escape Squad roster)
       this.makeNpc({
-        id: 'surv_marcus',
-        name: 'Marcus Vance',
-        role: 'Lead Scavenger',
+        id: starter.id,
+        name: starter.name,
+        role: starter.role,
         faction: 'community',
-        originFaction: 'civilian',
+        originFaction: starter.originFaction,
         campId: 'escape_squad',
         pos: { x: startSpawn.x, y: startSpawn.y },
-        hp: 110,
-        speed: 136,
-        damage: 22,
-        fireRange: 320,
-        isRanged: true,
-        weaponName: '9mm Sidearm',
-        traits: ['Resourceful', 'Night Watch'],
-        meleeId: 'lead_pipe',
-        rangedId: 'pistol_9mm',
+        hp: starter.maxHp,
+        maxStamina: starter.maxStamina,
+        speed: starter.npcSpeed,
+        damage: starter.npcDamage,
+        fireRange: starter.npcFireRange,
+        isRanged: starter.npcIsRanged,
+        weaponName: starterGun.name,
+        traits: [...starter.traits],
+        stats: cloneStats(starter.stats),
+        armorId: starter.armorId,
+        meleeId: starter.meleeId,
+        primaryId: starter.primaryId,
+        sidearmId: starter.sidearmId,
         recruited: true,
         controlledByPlayer: true,
       }),
-      // 1. Civilian Survivors (regular survivors in valley neighborhoods)
-      this.makeNpc({
-        id: 'npc_elena',
-        name: 'Elena Morales',
-        role: 'Field Nurse',
-        faction: 'civilian',
-        originFaction: 'civilian',
-        campId: 'civ_maple',
-        pos: { x: 1190, y: 1205 },
-        hp: 110,
-        speed: 128,
-        damage: 18,
-        fireRange: 300,
-        isRanged: true,
-        weaponName: '9mm Pistol',
-        traits: ['Medicine', 'Calm Under Fire'],
-        meleeId: 'machete',
-        rangedId: 'pistol_9mm',
-        questId: 'q_elena_meds',
+      // Remaining 7 selectable characters placed across the valley for encounter & recruitment
+      ...others.map((c) => {
+        const g = cloneRanged(c.primaryId ?? c.sidearmId);
+        return this.makeNpc({
+          id: c.id,
+          name: c.name,
+          role: c.role,
+          faction: c.originFaction,
+          originFaction: c.originFaction,
+          campId: c.npcCampId,
+          pos: { x: c.npcPos.x, y: c.npcPos.y },
+          hp: c.maxHp,
+          maxStamina: c.maxStamina,
+          speed: c.npcSpeed,
+          damage: c.npcDamage,
+          fireRange: c.npcFireRange,
+          isRanged: c.npcIsRanged,
+          weaponName: c.npcIsRanged ? g.name : cloneMelee(c.meleeId).name,
+          traits: [...c.traits],
+          stats: cloneStats(c.stats),
+          armorId: c.armorId,
+          meleeId: c.meleeId,
+          primaryId: c.primaryId,
+          sidearmId: c.sidearmId,
+          questId: c.quest.id,
+        });
       }),
-      this.makeNpc({
-        id: 'npc_sam',
-        name: 'Sam Kowalski',
-        role: 'Valley Scout',
-        faction: 'civilian',
-        originFaction: 'civilian',
-        campId: 'civ_ranger',
-        pos: { x: 480, y: 1830 },
-        hp: 115,
-        speed: 140,
-        damage: 20,
-        fireRange: 320,
-        isRanged: true,
-        weaponName: 'Revolver',
-        traits: ['Marathoner', 'Eagle Eye'],
-        meleeId: 'machete',
-        rangedId: 'revolver_357',
-        questId: 'q_sam_tower',
-      }),
-      this.makeNpc({
-        id: 'npc_nadia',
-        name: 'Nadia Patel',
-        role: 'Line Cook',
-        faction: 'civilian',
-        originFaction: 'civilian',
-        campId: 'civ_diner',
-        pos: { x: 3120, y: 2605 },
-        hp: 115,
-        speed: 132,
-        damage: 24,
-        fireRange: 85,
-        isRanged: false,
-        weaponName: 'Aluminum Bat',
-        traits: ['Nutrition', 'Scrappy'],
-        meleeId: 'crowbar',
-        rangedId: 'pistol_9mm',
-        questId: 'q_nadia_food',
-      }),
-
-      // 2. Government Military (FOB checkpoints saving civilians)
-      this.makeNpc({
-        id: 'npc_ray',
-        name: 'Sgt. Ray Kowalczyk',
-        role: 'National Guard',
-        faction: 'military',
-        originFaction: 'military',
-        campId: 'mil_sheriff',
-        pos: { x: 2560, y: 1225 },
-        hp: 155,
-        speed: 136,
-        damage: 28,
-        fireRange: 380,
-        isRanged: true,
-        weaponName: 'Service Carbine',
-        traits: ['Marksman', 'Tactical Lead'],
-        meleeId: 'fire_axe',
-        rangedId: 'service_rifle',
-        questId: 'q_ray_militia',
-      }),
-      this.makeNpc({
-        id: 'npc_maya',
-        name: 'Cpl. Maya Lin',
-        role: 'Combat Medic',
-        faction: 'military',
-        originFaction: 'military',
-        campId: 'mil_sheriff',
-        pos: { x: 2635, y: 1225 },
-        hp: 140,
-        speed: 134,
-        damage: 26,
-        fireRange: 330,
-        isRanged: true,
-        weaponName: 'Tactical Shotgun',
-        traits: ['Combat Trauma', 'Resilient'],
-        meleeId: 'crowbar',
-        rangedId: 'pump_shotgun',
-      }),
-      this.makeNpc({
-        id: 'npc_andre',
-        name: 'Lt. Andre Vance',
-        role: 'Army Engineer',
-        faction: 'military',
-        originFaction: 'military',
-        campId: 'mil_stjude',
-        pos: { x: 1360, y: 2605 },
-        hp: 160,
-        speed: 134,
-        damage: 30,
-        fireRange: 360,
-        isRanged: true,
-        weaponName: 'Breacher Rifle',
-        traits: ['Fortifications', 'Heavy Arms'],
-        meleeId: 'fire_axe',
-        rangedId: 'service_rifle',
-        questId: 'q_andre_heart',
-      }),
-
-      // 3. Ironjaw Militia (ALWAYS HOSTILE opportunistic raiders)
+      // Static Ironjaw Militia compound guards (Red Star Fuel & Valley Gun & Pawn)
       this.makeNpc({
         id: 'militia_redstar_1',
         name: 'Ironjaw Raider',
@@ -318,9 +210,9 @@ export class SurvivorSystem {
         damage: 13,
         fireRange: 375,
         isRanged: true,
-        weaponName: '9mm Pistol',
+        weaponName: '9mm Sidearm',
         traits: ['Hostile'],
-        rangedId: 'pistol_9mm',
+        sidearmId: 'pistol_9mm',
       }),
       this.makeNpc({
         id: 'militia_redstar_2',
@@ -337,7 +229,9 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: '.22 Prepper Carbine',
         traits: ['Hostile'],
-        rangedId: 'carbine_22',
+        armorId: 'leather_jacket',
+        primaryId: 'carbine_22',
+        sidearmId: 'pistol_9mm',
       }),
       this.makeNpc({
         id: 'militia_gunpawn_1',
@@ -352,29 +246,14 @@ export class SurvivorSystem {
         damage: 15,
         fireRange: 390,
         isRanged: true,
-        weaponName: '.22 Prepper Carbine',
+        weaponName: '9mm Tactical SMG',
         traits: ['Hostile'],
-        rangedId: 'carbine_22',
+        armorId: 'leather_jacket',
+        primaryId: 'smg_9mm',
+        sidearmId: 'pistol_9mm',
       }),
       this.makeNpc({
         id: 'militia_gunpawn_2',
-        name: 'Ironjaw Scrapper',
-        role: 'Militia Gunman',
-        faction: 'militia',
-        originFaction: 'militia',
-        campId: 'camp_gun_pawn',
-        pos: { x: 2405, y: 2770 },
-        hp: 100,
-        speed: 136,
-        damage: 14,
-        fireRange: 370,
-        isRanged: true,
-        weaponName: '9mm Pistol',
-        traits: ['Hostile'],
-        rangedId: 'pistol_9mm',
-      }),
-      this.makeNpc({
-        id: 'militia_gunpawn_3',
         name: 'Ironjaw Captain',
         role: 'Militia Commander',
         faction: 'militia',
@@ -388,60 +267,181 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: '5.56 Service Carbine',
         traits: ['Hostile'],
-        rangedId: 'service_rifle',
-      }),
-      this.makeNpc({
-        id: 'militia_cedar_1',
-        name: 'Ironjaw Hijacker',
-        role: 'Militia Gunman',
-        faction: 'militia',
-        originFaction: 'militia',
-        campId: 'camp_cedar_auto',
-        pos: { x: 3960, y: 760 },
-        hp: 105,
-        speed: 136,
-        damage: 14,
-        fireRange: 375,
-        isRanged: true,
-        weaponName: '9mm Tactical SMG',
-        traits: ['Hostile'],
-        rangedId: 'smg_9mm',
-      }),
-      this.makeNpc({
-        id: 'militia_cedar_2',
-        name: 'Ironjaw Bruiser',
-        role: 'Militia Enforcer',
-        faction: 'militia',
-        originFaction: 'militia',
-        campId: 'camp_cedar_auto',
-        pos: { x: 3775, y: 520 },
-        hp: 120,
-        speed: 142,
-        damage: 16,
-        fireRange: 380,
-        isRanged: true,
-        weaponName: '12g Pump Shotgun',
-        traits: ['Hostile'],
-        rangedId: 'pump_shotgun',
-      }),
-      this.makeNpc({
-        id: 'militia_cedar_3',
-        name: 'Ironjaw Sniper',
-        role: 'Militia Overwatch',
-        faction: 'militia',
-        originFaction: 'militia',
-        campId: 'camp_cedar_auto',
-        pos: { x: 4120, y: 760 },
-        hp: 100,
-        speed: 132,
-        damage: 18,
-        fireRange: 420,
-        isRanged: true,
-        weaponName: '5.56 Service Carbine',
-        traits: ['Hostile'],
-        rangedId: 'service_rifle',
+        armorId: 'light_vest',
+        primaryId: 'service_rifle',
+        sidearmId: 'tactical_45',
       }),
     ];
+
+    // Seed initial roaming hostile patrols across street corridors (mostly solo, small chance of group)
+    const roamAnchors: Vec2[] = [
+      { x: 980, y: 1055 },
+      { x: 2135, y: 840 },
+      { x: 2135, y: 2050 },
+      { x: 3555, y: 1055 },
+      { x: 3555, y: 2220 },
+    ];
+    for (const anchor of roamAnchors) {
+      this.spawnRoamerUnitOrGroup(anchor, 4800, 3600);
+    }
+  }
+
+  private spawnRoamerUnitOrGroup(anchor: Vec2, worldW: number, worldH: number): void {
+    const isGroup = Math.random() < 0.25;
+    const count = isGroup ? (Math.random() < 0.6 ? 2 : 3) : 1;
+    const groupId = isGroup ? `roam_grp_${this.nextRoamerNum}` : undefined;
+    const patrolAng = Math.random() * Math.PI * 2;
+    const patrolDist = 480 + Math.random() * 520;
+    const target: Vec2 = {
+      x: Math.max(220, Math.min(worldW - 220, anchor.x + Math.cos(patrolAng) * patrolDist)),
+      y: Math.max(220, Math.min(worldH - 220, anchor.y + Math.sin(patrolAng) * patrolDist)),
+    };
+
+    const loadouts: Array<{
+      role: string;
+      primaryId: string | null;
+      sidearmId: string;
+      meleeId: string;
+      armorId: string | null;
+      isRanged: boolean;
+      hp: number;
+      damage: number;
+      fireRange: number;
+    }> = [
+      { role: 'Hostile Scavenger', primaryId: null, sidearmId: 'pistol_9mm', meleeId: 'crowbar', armorId: null, isRanged: true, hp: 92, damage: 13, fireRange: 360 },
+      { role: 'Hostile Stalker', primaryId: null, sidearmId: 'revolver_357', meleeId: 'machete', armorId: 'leather_jacket', isRanged: true, hp: 98, damage: 15, fireRange: 375 },
+      { role: 'Hostile Rifleman', primaryId: 'carbine_22', sidearmId: 'pistol_9mm', meleeId: 'lead_pipe', armorId: 'leather_jacket', isRanged: true, hp: 102, damage: 14, fireRange: 390 },
+      { role: 'Hostile Gunman', primaryId: 'smg_9mm', sidearmId: 'pistol_9mm', meleeId: 'tactical_knife', armorId: 'light_vest', isRanged: true, hp: 108, damage: 14, fireRange: 365 },
+      { role: 'Hostile Breacher', primaryId: 'pump_shotgun', sidearmId: 'tactical_45', meleeId: 'baseball_bat', armorId: 'light_vest', isRanged: true, hp: 112, damage: 16, fireRange: 335 },
+      { role: 'Hostile Enforcer', primaryId: null, sidearmId: 'pistol_9mm', meleeId: 'fire_axe', armorId: 'leather_jacket', isRanged: false, hp: 115, damage: 19, fireRange: 95 },
+    ];
+
+    for (let i = 0; i < count; i++) {
+      const idx = this.nextRoamerNum++;
+      const l = loadouts[Math.floor(Math.random() * loadouts.length)];
+      const spreadA = (i / Math.max(1, count)) * Math.PI * 2;
+      const offset = count > 1 ? 44 : 0;
+      const pos = {
+        x: Math.max(60, Math.min(worldW - 60, anchor.x + Math.cos(spreadA) * offset)),
+        y: Math.max(60, Math.min(worldH - 60, anchor.y + Math.sin(spreadA) * offset)),
+      };
+      const wName = l.isRanged
+        ? cloneRanged(l.primaryId ?? l.sidearmId).name
+        : cloneMelee(l.meleeId).name;
+      this.npcs.push(
+        this.makeNpc({
+          id: `roamer_${idx}`,
+          name: isGroup ? `Raider Pack #${idx}` : `Hostile Drifter #${idx}`,
+          role: l.role,
+          faction: 'militia',
+          originFaction: 'militia',
+          campId: 'roaming',
+          pos,
+          hp: l.hp,
+          speed: 132 + Math.floor(Math.random() * 12),
+          damage: l.damage,
+          fireRange: l.fireRange,
+          isRanged: l.isRanged,
+          weaponName: wName,
+          traits: ['Hostile', isGroup ? 'Roaming Pack' : 'Lone Wanderer'],
+          armorId: l.armorId,
+          meleeId: l.meleeId,
+          primaryId: l.primaryId,
+          sidearmId: l.sidearmId,
+          isRoamer: true,
+          roamGroupId: groupId,
+          roamTarget: { ...target },
+        }),
+      );
+    }
+  }
+
+  private findOpenRoamPos(
+    refPos: Vec2,
+    minDist: number,
+    maxDist: number,
+    worldW: number,
+    worldH: number,
+    buildings: Building[],
+    walls: Rect[],
+    fences: Rect[],
+    startSpawn: Vec2,
+  ): Vec2 | null {
+    for (let attempt = 0; attempt < 28; attempt++) {
+      const ang = Math.random() * Math.PI * 2;
+      const d = minDist + Math.random() * (maxDist - minDist);
+      const cand: Vec2 = {
+        x: Math.max(110, Math.min(worldW - 110, refPos.x + Math.cos(ang) * d)),
+        y: Math.max(110, Math.min(worldH - 110, refPos.y + Math.sin(ang) * d)),
+      };
+      if (dist(cand, startSpawn) < 580) continue;
+
+      let blocked = false;
+      for (const b of buildings) {
+        if (
+          pointInRect(cand, {
+            x: b.bounds.x - 28,
+            y: b.bounds.y - 28,
+            w: b.bounds.w + 56,
+            h: b.bounds.h + 56,
+          })
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      for (const w of walls) {
+        if (pointInRect(cand, { x: w.x - 22, y: w.y - 22, w: w.w + 44, h: w.h + 44 })) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+      for (const f of fences) {
+        if (pointInRect(cand, { x: f.x - 22, y: f.y - 22, w: f.w + 44, h: f.h + 44 })) {
+          blocked = true;
+          break;
+        }
+      }
+      if (!blocked) return cand;
+    }
+    return null;
+  }
+
+  public maintainRoamingHostiles(
+    dt: number,
+    player: Survivor,
+    buildings: Building[],
+    walls: Rect[],
+    fences: Rect[],
+    startSpawn: Vec2,
+    worldW: number,
+    worldH: number,
+  ): void {
+    if (!player.alive) return;
+    this.roamSpawnTimer -= dt;
+    if (this.roamSpawnTimer > 0) return;
+    this.roamSpawnTimer = 28 + Math.random() * 10;
+
+    const aliveRoamers = this.npcs.filter((n) => n.alive && n.isRoamer).length;
+    const aliveHostiles = this.npcs.filter((n) => n.alive && isNpcHostile(n)).length;
+    if (aliveRoamers >= 6 || aliveHostiles >= 12) return;
+
+    const pos = this.findOpenRoamPos(
+      player.pos,
+      780,
+      1250,
+      worldW,
+      worldH,
+      buildings,
+      walls,
+      fences,
+      startSpawn,
+    );
+    if (pos) {
+      this.spawnRoamerUnitOrGroup(pos, worldW, worldH);
+    }
   }
 
   private makeNpc(cfg: {
@@ -453,24 +453,36 @@ export class SurvivorSystem {
     campId: string;
     pos: Vec2;
     hp: number;
+    maxStamina?: number;
     speed: number;
     damage: number;
     fireRange: number;
     isRanged: boolean;
     weaponName: string;
     traits: string[];
+    stats?: CharacterStats;
+    armorId?: string | null;
     meleeId?: string;
+    primaryId?: string | null;
+    sidearmId?: string;
     rangedId?: string;
     recruited?: boolean;
     controlledByPlayer?: boolean;
     questId?: string;
+    isRoamer?: boolean;
+    roamGroupId?: string;
+    roamTarget?: Vec2 | null;
   }): NPCSurvivor {
-    const maxStamina = 100;
+    const maxStamina = cfg.maxStamina ?? 100;
     const maxHp = cfg.hp;
-    const gun = cloneRanged(cfg.rangedId ?? 'pistol_9mm');
-    const primaryWeapon = gun.slot === 'primary' ? gun : null;
-    const sidearmWeapon = gun.slot === 'sidearm' ? gun : cloneRanged('pistol_9mm');
-    const activeFirearmSlot: FirearmSlot = gun.slot === 'primary' ? 'primary' : 'sidearm';
+    let primaryWeapon: RangedWeaponDef | null = cfg.primaryId ? cloneRanged(cfg.primaryId) : null;
+    let sidearmWeapon: RangedWeaponDef = cloneRanged(cfg.sidearmId ?? 'pistol_9mm');
+    if (!cfg.primaryId && !cfg.sidearmId && cfg.rangedId) {
+      const legacy = cloneRanged(cfg.rangedId);
+      if (legacy.slot === 'primary') primaryWeapon = legacy;
+      else sidearmWeapon = legacy;
+    }
+    const activeFirearmSlot: FirearmSlot = primaryWeapon ? 'primary' : 'sidearm';
     return {
       id: cfg.id,
       name: cfg.name,
@@ -496,6 +508,8 @@ export class SurvivorSystem {
       isRanged: cfg.isRanged,
       weaponName: cfg.weaponName,
       traits: cfg.traits,
+      stats: cloneStats(cfg.stats),
+      armor: cfg.armorId ? cloneArmor(cfg.armorId) : null,
       meleeWeapon: cloneMelee(cfg.meleeId ?? 'lead_pipe'),
       primaryWeapon,
       sidearmWeapon,
@@ -506,6 +520,10 @@ export class SurvivorSystem {
       followingPlayer: false,
       friendlyFireHits: 0,
       hostileToPlayer: false,
+      isRoamer: Boolean(cfg.isRoamer),
+      roamGroupId: cfg.roamGroupId,
+      roamTarget: cfg.roamTarget ? { ...cfg.roamTarget } : null,
+      roamWaitTimer: 0,
       alive: true,
       visibleAlpha: 0,
       hurtFlashTimer: 0,
@@ -583,6 +601,8 @@ export class SurvivorSystem {
         n.maxStamina = player.maxStamina;
         n.fatigueCap = player.fatigueCap;
         n.plagueInfection = player.plagueInfection;
+        n.stats = cloneStats(player.stats);
+        n.armor = player.armor ? { ...player.armor } : null;
         n.meleeWeapon = { ...player.meleeWeapon };
         n.primaryWeapon = player.primaryWeapon ? { ...player.primaryWeapon } : null;
         n.sidearmWeapon = { ...player.sidearmWeapon };
@@ -767,22 +787,31 @@ export class SurvivorSystem {
       // Grant field supply rewards
       if (q.id === 'q_elena_meds') {
         player.consumables.plague_cure += 1;
-        player.consumables.snacks += 2;
-      } else if (q.id === 'q_sam_tower') {
+        player.consumables.medkit += 1;
+      } else if (q.id === 'q_marcus_tower') {
         player.ammoReserve += 10;
-        if (!player.equippedThrowable) player.equippedThrowable = 'firecracker';
-        else player.consumables.bandage += 2;
+        const vest = cloneArmor('light_vest');
+        if (!player.armor || vest.armor > player.armor.armor) player.armor = vest;
+      } else if (q.id === 'q_sam_tower') {
+        player.ammoReserve += 12;
+        player.consumables.snacks += 2;
       } else if (q.id === 'q_nadia_food') {
         player.consumables.bandage += 2;
         if (!player.equippedThrowable) player.equippedThrowable = 'molotov';
-        else player.consumables.snacks += 2;
+        else player.consumables.snacks += 1;
       } else if (q.id === 'q_ray_militia') {
-        player.ammoReserve += 18;
-        player.consumables.bandage += 2;
+        player.ammoReserve += 16;
+        player.consumables.medkit += 1;
+      } else if (q.id === 'q_maya_raiders') {
+        player.consumables.medkit += 1;
+        player.ammoReserve += 14;
       } else if (q.id === 'q_andre_heart') {
-        player.ammoReserve += 24;
-        if (!player.equippedThrowable) player.equippedThrowable = 'molotov';
-        else player.consumables.bandage += 2;
+        player.ammoReserve += 20;
+        player.consumables.medkit += 1;
+      } else if (q.id === 'q_diego_lookout') {
+        player.ammoReserve += 16;
+        const plate = cloneArmor('tactical_vest');
+        if (!player.armor || plate.armor > player.armor.armor) player.armor = plate;
       }
 
       q.state = 'completed';
@@ -925,11 +954,19 @@ export class SurvivorSystem {
       // 1. Hostile humans consider player within sight
       if (isHostile && player.alive) {
         const dp = dist(npc.pos, player.pos);
-        const detectR = player.isCrouching ? 275 : 390;
+        const detectR = (player.isCrouching ? 275 : 390) * player.stats.stealthDetectMult;
         if (dp <= detectR && dp < bestDist && hasLineOfSight(npc.pos, player.pos, segments)) {
           bestDist = dp;
           targetKind = 'player';
           targetPos = player.pos;
+          if (npc.roamGroupId) {
+            for (const mate of this.npcs) {
+              if (mate.alive && mate.roamGroupId === npc.roamGroupId) {
+                mate.roamTarget = { x: player.pos.x, y: player.pos.y };
+                mate.roamWaitTimer = 0;
+              }
+            }
+          }
         }
       }
 
@@ -1079,11 +1116,15 @@ export class SurvivorSystem {
                   callbacks.onZombieKilled(targetZombie);
                 }
               } else if (targetKind === 'player' && player.alive && player.dodgeTimer <= 0) {
-                player.hp = Math.max(0, player.hp - npc.damage);
+                const { hpDamage, armorAbsorbed } = applyPlayerDamage(player, npc.damage, particles);
                 player.hurtFlashTimer = 0.25;
                 camera.addShake(0.24);
                 particles.spawnBlood(player.pos, ang, 6, false);
-                particles.addFloatingText(player.pos, `-${npc.damage}`, '#ef4444');
+                particles.addFloatingText(
+                  player.pos,
+                  armorAbsorbed > 0 ? `-${hpDamage} (ARM -${armorAbsorbed})` : `-${hpDamage}`,
+                  '#ef4444',
+                );
                 interruptPlayerBandage(player, particles);
                 callbacks.onPlayerDamaged();
               } else if (targetNpc && targetNpc.alive) {
@@ -1123,6 +1164,58 @@ export class SurvivorSystem {
           } else {
             npc.vel.x *= Math.exp(-10 * dt);
             npc.vel.y *= Math.exp(-10 * dt);
+          }
+        } else if (npc.isRoamer) {
+          const groupMates = npc.roamGroupId
+            ? this.npcs.filter((o) => o.alive && !o.controlledByPlayer && o.roamGroupId === npc.roamGroupId)
+            : [npc];
+          const leader = groupMates[0] ?? npc;
+          if (leader.id === npc.id) {
+            if (!npc.roamTarget) {
+              if ((npc.roamWaitTimer ?? 0) > 0) {
+                npc.roamWaitTimer = Math.max(0, (npc.roamWaitTimer ?? 0) - dt);
+                npc.vel.x *= Math.exp(-10 * dt);
+                npc.vel.y *= Math.exp(-10 * dt);
+              } else {
+                const a = Math.random() * Math.PI * 2;
+                const d = 420 + Math.random() * 580;
+                let tx = Math.max(180, Math.min(worldW - 180, npc.pos.x + Math.cos(a) * d));
+                let ty = Math.max(180, Math.min(worldH - 180, npc.pos.y + Math.sin(a) * d));
+                if (dist({ x: tx, y: ty }, { x: 295, y: 245 }) < 580) {
+                  tx = Math.min(worldW - 220, tx + 640);
+                  ty = Math.min(worldH - 220, ty + 640);
+                }
+                npc.roamTarget = { x: tx, y: ty };
+              }
+            } else {
+              const dTgt = dist(npc.pos, npc.roamTarget);
+              if (dTgt < 48) {
+                npc.roamTarget = null;
+                npc.roamWaitTimer = 2.0 + Math.random() * 2.4;
+              } else {
+                const ang = Math.atan2(npc.roamTarget.y - npc.pos.y, npc.roamTarget.x - npc.pos.x);
+                npc.angle = ang;
+                npc.vel.x = Math.cos(ang) * npc.speed * 0.62;
+                npc.vel.y = Math.sin(ang) * npc.speed * 0.62;
+              }
+            }
+          } else {
+            const mateIdx = Math.max(1, groupMates.findIndex((o) => o.id === npc.id));
+            const followAng = leader.angle + Math.PI + (mateIdx % 2 === 1 ? -0.65 : 0.65);
+            const slotPos = {
+              x: Math.max(50, Math.min(worldW - 50, leader.pos.x + Math.cos(followAng) * 46)),
+              y: Math.max(50, Math.min(worldH - 50, leader.pos.y + Math.sin(followAng) * 46)),
+            };
+            const dSlot = dist(npc.pos, slotPos);
+            if (dSlot > 24) {
+              const ang = Math.atan2(slotPos.y - npc.pos.y, slotPos.x - npc.pos.x);
+              npc.angle = ang;
+              npc.vel.x = Math.cos(ang) * npc.speed * 0.72;
+              npc.vel.y = Math.sin(ang) * npc.speed * 0.72;
+            } else {
+              npc.vel.x *= Math.exp(-10 * dt);
+              npc.vel.y *= Math.exp(-10 * dt);
+            }
           }
         } else {
           const anchor = npc.homePos;
@@ -1240,11 +1333,15 @@ export class SurvivorSystem {
     noise.emit(npc.pos, gunNoise, 'gunfire', zombies, segments, nowSeconds);
 
     if (hitType === 'player') {
-      player.hp = Math.max(0, player.hp - npc.damage);
+      const { hpDamage, armorAbsorbed } = applyPlayerDamage(player, npc.damage, particles);
       player.hurtFlashTimer = 0.25;
       camera.addShake(0.26);
       particles.spawnBlood(player.pos, shotAngle, 6, false);
-      particles.addFloatingText(player.pos, `-${npc.damage}`, '#ef4444');
+      particles.addFloatingText(
+        player.pos,
+        armorAbsorbed > 0 ? `-${hpDamage} (ARM -${armorAbsorbed})` : `-${hpDamage}`,
+        '#ef4444',
+      );
       interruptPlayerBandage(player, particles);
       callbacks.onPlayerDamaged();
     } else if (hitType === 'zombie' && hitZombie) {
@@ -1302,11 +1399,24 @@ export class SurvivorSystem {
     return {
       npcs: this.npcs.map((n) => ({
         id: n.id,
+        name: n.name,
+        role: n.role,
         faction: n.faction,
+        originFaction: n.originFaction,
+        campId: n.campId,
         pos: { x: Math.round(n.pos.x * 10) / 10, y: Math.round(n.pos.y * 10) / 10 },
         homePos: { x: Math.round(n.homePos.x), y: Math.round(n.homePos.y) },
         angle: Math.round(n.angle * 1000) / 1000,
         hp: Math.max(0, Math.round(n.hp)),
+        maxHp: n.maxHp,
+        speed: n.speed,
+        damage: n.damage,
+        fireRange: n.fireRange,
+        isRanged: n.isRanged,
+        weaponName: n.weaponName,
+        traits: [...n.traits],
+        stats: cloneStats(n.stats),
+        armor: n.armor ? { ...n.armor } : null,
         recruited: n.recruited,
         followingPlayer: n.followingPlayer,
         alive: n.alive,
@@ -1321,6 +1431,10 @@ export class SurvivorSystem {
         controlledByPlayer: Boolean(n.controlledByPlayer),
         friendlyFireHits: n.friendlyFireHits ?? 0,
         hostileToPlayer: Boolean(n.hostileToPlayer),
+        isRoamer: Boolean(n.isRoamer),
+        roamGroupId: n.roamGroupId,
+        roamTarget: n.roamTarget ? { x: Math.round(n.roamTarget.x), y: Math.round(n.roamTarget.y) } : null,
+        roamWaitTimer: n.roamWaitTimer,
       })),
       quests: this.quests.map((q) => ({
         id: q.id,
@@ -1333,6 +1447,10 @@ export class SurvivorSystem {
   public restoreState(savedNpcs?: SavedNPCState[], savedQuests?: SavedQuestState[]): void {
     if (Array.isArray(savedNpcs)) {
       const map = new Map(savedNpcs.map((s) => [s.id, s]));
+      // Remove initial seeded roamers when restoring a saved roamer roster
+      if (savedNpcs.some((s) => s.isRoamer)) {
+        this.npcs = this.npcs.filter((n) => !n.isRoamer);
+      }
       for (const npc of this.npcs) {
         const s = map.get(npc.id);
         if (!s) continue;
@@ -1350,6 +1468,8 @@ export class SurvivorSystem {
         if (typeof s.fatigueCap === 'number') npc.fatigueCap = Math.max(45, Math.min(npc.maxStamina, s.fatigueCap));
         if (typeof s.stamina === 'number') npc.stamina = Math.max(0, Math.min(npc.fatigueCap, s.stamina));
         if (typeof s.plagueInfection === 'number') npc.plagueInfection = Math.max(0, Math.min(99, s.plagueInfection));
+        if (s.stats) npc.stats = cloneStats(s.stats);
+        if (s.armor !== undefined) npc.armor = s.armor ? { ...s.armor } : null;
         if (s.meleeWeapon) npc.meleeWeapon = { ...s.meleeWeapon };
         if (s.primaryWeapon !== undefined) {
           npc.primaryWeapon = s.primaryWeapon ? { ...s.primaryWeapon } : null;
@@ -1368,6 +1488,39 @@ export class SurvivorSystem {
         npc.recruited = Boolean(s.recruited);
         npc.followingPlayer = Boolean(s.followingPlayer);
         npc.alive = Boolean(s.alive) && npc.hp > 0;
+      }
+      for (const s of savedNpcs) {
+        if (!s.isRoamer || this.npcs.some((n) => n.id === s.id)) continue;
+        const reconstructed = this.makeNpc({
+          id: s.id,
+          name: s.name ?? 'Hostile Drifter',
+          role: s.role ?? 'Hostile Scavenger',
+          faction: s.faction,
+          originFaction: s.originFaction ?? 'militia',
+          campId: s.campId ?? 'roaming',
+          pos: s.pos ?? { x: 1800, y: 1800 },
+          hp: s.maxHp ?? 100,
+          speed: s.speed ?? 136,
+          damage: s.damage ?? 14,
+          fireRange: s.fireRange ?? 370,
+          isRanged: s.isRanged ?? true,
+          weaponName: s.weaponName ?? '9mm Sidearm',
+          traits: s.traits ?? ['Hostile'],
+          stats: s.stats,
+          isRoamer: true,
+          roamGroupId: s.roamGroupId,
+          roamTarget: s.roamTarget,
+        });
+        reconstructed.angle = typeof s.angle === 'number' ? s.angle : 0;
+        reconstructed.armor = s.armor ? { ...s.armor } : null;
+        if (s.meleeWeapon) reconstructed.meleeWeapon = { ...s.meleeWeapon };
+        if (s.primaryWeapon !== undefined) reconstructed.primaryWeapon = s.primaryWeapon ? { ...s.primaryWeapon } : null;
+        if (s.sidearmWeapon) reconstructed.sidearmWeapon = { ...s.sidearmWeapon };
+        if (s.activeFirearmSlot) reconstructed.activeFirearmSlot = s.activeFirearmSlot;
+        reconstructed.hp = Math.max(0, Math.min(reconstructed.maxHp, Number(s.hp) || 0));
+        reconstructed.alive = Boolean(s.alive) && reconstructed.hp > 0;
+        reconstructed.roamWaitTimer = s.roamWaitTimer ?? 0;
+        this.npcs.push(reconstructed);
       }
     }
     if (Array.isArray(savedQuests)) {

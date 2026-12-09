@@ -1,5 +1,6 @@
 import { SoundEngine, type MusicMood } from '../audio/SoundEngine';
-import { cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
+import { cloneArmor, cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
+import { cloneStats, getCharacterById } from '../data/characters';
 import { CombatSystem, interruptPlayerBandage, type CombatCallbacks } from '../systems/CombatSystem';
 import { FogOfWar } from '../systems/FogOfWar';
 import { NoiseSystem } from '../systems/NoiseSystem';
@@ -102,6 +103,7 @@ export class Game {
   private autoSaveTimer = 0;
   private readonly autoSaveInterval = 4.0;
   private settings: UserSettings;
+  private startingCharId = 'char_marcus';
 
   constructor(canvas: HTMLCanvasElement, hudRoot: HTMLElement) {
     this.canvas = canvas;
@@ -127,9 +129,9 @@ export class Game {
     void this.assets.loadAll();
 
     this.hud = new HUD(hudRoot, {
-      onNewGame: () => this.startNewGame(),
+      onNewGame: (characterId) => this.startNewGame(characterId),
       onLoadGame: () => this.loadSavedGame(),
-      onRestartGame: () => this.startNewGame(),
+      onRestartGame: () => this.openCharacterSelectForNewRun(),
       onContinueAfterVictory: () => {
         this.victoryDismissed = true;
         this.hud.showVictory(false);
@@ -167,7 +169,7 @@ export class Game {
       onChangeControlMode: (mode) => this.setControlModeSetting(mode),
       onManualSave: () => this.saveProgress(false),
       onReturnToMainMenu: () => this.returnToMainMenu(),
-      onNewRun: () => this.startNewGame(),
+      onNewRun: () => this.openCharacterSelectForNewRun(),
       onClose: () => this.togglePauseMenu(false),
     });
 
@@ -245,7 +247,9 @@ export class Game {
     ).length;
   }
 
-  private initNewRun(): void {
+  private initNewRun(characterId?: string): void {
+    const charDef = getCharacterById(characterId ?? this.startingCharId);
+    this.startingCharId = charDef.id;
     this.world = generateNeighborhood();
     this.fog = new FogOfWar(this.world.width, this.world.height);
     this.fog.reset(this.world.startSpawn);
@@ -268,24 +272,28 @@ export class Game {
     this.combat = new CombatSystem();
     this.zombieAI = new ZombieAI();
     this.zombieAI.spawnInitialPopulation(this.world.startSpawn);
-    this.survivors.spawnInitialPopulation(this.world.startSpawn);
+    this.survivors.spawnInitialPopulation(this.world.startSpawn, this.startingCharId);
     this.extractionWaveIndex = 0;
     this.extractionFlareTimer = 0;
 
+    const primaryWeapon = charDef.primaryId ? cloneRanged(charDef.primaryId) : null;
+    const sidearmWeapon = cloneRanged(charDef.sidearmId);
+
     this.player = {
-      id: 'surv_marcus',
-      name: 'Marcus Vance',
-      role: 'Lead Scavenger',
-      traits: ['Resourceful', 'Night Watch'],
+      id: charDef.id,
+      name: charDef.name,
+      role: charDef.role,
+      traits: [...charDef.traits],
+      stats: cloneStats(charDef.stats),
       pos: { x: this.world.startSpawn.x, y: this.world.startSpawn.y },
       vel: { x: 0, y: 0 },
       angle: Math.PI * 0.25,
       radius: 13,
-      hp: 100,
-      maxHp: 100,
-      stamina: 100,
-      maxStamina: 100,
-      fatigueCap: 100,
+      hp: charDef.maxHp,
+      maxHp: charDef.maxHp,
+      stamina: charDef.maxStamina,
+      maxStamina: charDef.maxStamina,
+      fatigueCap: charDef.maxStamina,
       plagueInfection: 0,
       isCrouching: false,
       isSprinting: false,
@@ -295,25 +303,25 @@ export class Game {
       dodgeTimer: 0,
       dodgeCooldown: 0,
       dodgeDir: { x: 0, y: 0 },
-      meleeWeapon: cloneMelee('lead_pipe'),
-      primaryWeapon: null,
-      sidearmWeapon: cloneRanged('pistol_9mm'),
-      activeFirearmSlot: 'sidearm',
-      ammoReserve: 8,
-      consumables: {
-        bandage: 1,
-        snacks: 1,
-        plague_cure: 0,
-      },
-      equippedThrowable: 'firecracker',
+      meleeWeapon: cloneMelee(charDef.meleeId),
+      primaryWeapon,
+      sidearmWeapon,
+      activeFirearmSlot: primaryWeapon ? 'primary' : 'sidearm',
+      armor: charDef.armorId ? cloneArmor(charDef.armorId) : null,
+      ammoReserve: charDef.ammoReserve,
+      consumables: { ...charDef.consumables },
+      equippedThrowable: charDef.throwable,
       bandageTimer: 0,
       bandageDuration: 2.4,
+      pendingHealAmount: 38,
+      pendingHealCuresPlague: 0,
       attackCooldown: 0,
       comboStep: 0,
       comboResetTimer: 0,
       swingAnimTimer: 0,
       swingAnimDuration: 0.25,
       reloadTimer: 0,
+      reloadDuration: 1.35,
       actionLockTimer: 0,
       stunTimer: 0,
       hurtFlashTimer: 0,
@@ -420,10 +428,21 @@ export class Game {
     this.saveProgress(true, true);
   }
 
-  public startNewGame(): void {
+  public openCharacterSelectForNewRun(): void {
+    this.started = false;
+    this.paused = false;
+    SaveSystem.setSessionActive(false);
+    this.pauseModal.setOpen(false);
+    this.mapModal.setOpen(false);
+    this.touchControls.reset();
+    this.refreshMainMenu();
+    this.hud.openCharacterSelect();
+  }
+
+  public startNewGame(characterId?: string): void {
     this.sound.unlock();
     SaveSystem.clear();
-    this.initNewRun();
+    this.initNewRun(characterId);
     this.sound.setSfxMuted(this.settings.muted);
     this.sound.setMusicMuted(this.settings.musicMuted);
     this.started = true;
@@ -552,6 +571,7 @@ export class Game {
     this.player.name = target.name;
     this.player.role = target.role;
     this.player.traits = [...target.traits];
+    this.player.stats = cloneStats(target.stats);
     this.player.pos = { x: target.pos.x, y: target.pos.y };
     this.player.vel = { x: 0, y: 0 };
     this.player.angle = target.angle;
@@ -561,6 +581,7 @@ export class Game {
     this.player.fatigueCap = Math.max(45, Math.min(target.maxStamina, target.fatigueCap));
     this.player.stamina = Math.max(0, Math.min(this.player.fatigueCap, target.stamina));
     this.player.plagueInfection = target.plagueInfection;
+    this.player.armor = target.armor ? { ...target.armor } : null;
     this.player.meleeWeapon = { ...target.meleeWeapon };
     this.player.primaryWeapon = target.primaryWeapon ? { ...target.primaryWeapon } : null;
     this.player.sidearmWeapon = { ...target.sidearmWeapon };
@@ -575,7 +596,10 @@ export class Game {
     this.player.meleeBuffered = false;
     this.player.swingAnimTimer = 0;
     this.player.reloadTimer = 0;
+    this.player.reloadDuration = 1.35;
     this.player.bandageTimer = 0;
+    this.player.pendingHealAmount = 38;
+    this.player.pendingHealCuresPlague = 0;
     this.player.actionLockTimer = 0;
     this.player.stunTimer = 0;
     this.player.parryTimer = 0;
@@ -710,11 +734,13 @@ export class Game {
       victoryDismissed: this.victoryDismissed,
       elapsedSeconds: this.elapsedSeconds,
       muted: this.sound.muted,
+      startingCharId: this.startingCharId,
       player: {
         id: p.id,
         name: p.name,
         role: p.role,
         traits: [...p.traits],
+        stats: cloneStats(p.stats),
         pos: { x: Math.round(p.pos.x * 10) / 10, y: Math.round(p.pos.y * 10) / 10 },
         angle: Math.round(p.angle * 1000) / 1000,
         hp: Math.round(p.hp * 10) / 10,
@@ -728,6 +754,7 @@ export class Game {
         ammoReserve: p.ammoReserve,
         equippedThrowable: p.equippedThrowable,
         alive: p.alive,
+        armor: p.armor ? { ...p.armor } : null,
         meleeWeapon: { ...p.meleeWeapon },
         primaryWeapon: p.primaryWeapon ? { ...p.primaryWeapon } : null,
         sidearmWeapon: { ...p.sidearmWeapon },
@@ -765,7 +792,7 @@ export class Game {
 
   private restoreFromSave(save: SaveData): boolean {
     try {
-      this.initNewRun();
+      this.initNewRun(save.startingCharId);
 
       const sp = save.player;
       const p = this.player;
@@ -773,6 +800,8 @@ export class Game {
       if (sp.name) p.name = sp.name;
       if (sp.role) p.role = sp.role;
       if (Array.isArray(sp.traits)) p.traits = [...sp.traits];
+      if (sp.stats) p.stats = cloneStats(sp.stats);
+      p.armor = sp.armor ? { ...sp.armor } : null;
       p.pos.x = Math.max(p.radius, Math.min(this.world.width - p.radius, Number(sp.pos.x) || p.pos.x));
       p.pos.y = Math.max(p.radius, Math.min(this.world.height - p.radius, Number(sp.pos.y) || p.pos.y));
       p.angle = typeof sp.angle === 'number' ? sp.angle : p.angle;
@@ -792,6 +821,9 @@ export class Game {
       if (sp.sidearmWeapon) p.sidearmWeapon = { ...sp.sidearmWeapon };
       p.activeFirearmSlot = sp.activeFirearmSlot === 'primary' && p.primaryWeapon ? 'primary' : 'sidearm';
       p.bandageTimer = 0;
+      p.pendingHealAmount = 38;
+      p.pendingHealCuresPlague = 0;
+      p.reloadDuration = 1.35;
       if (sp.consumables) p.consumables = { ...p.consumables, ...sp.consumables };
 
       const sc = save.community;
@@ -1020,8 +1052,16 @@ export class Game {
       items.push({ kind: 'consumable', consumable: 'snacks', count: 1, label: 'Stamina Snack' });
     }
 
+    if (npc.armor && npc.armor.armor > 10) {
+      items.push({ kind: 'armor', armorId: npc.armor.id, label: npc.armor.name });
+    } else if (npc.originFaction === 'militia' && Math.random() < 0.22) {
+      items.push({ kind: 'armor', armorId: 'leather_jacket', label: 'Padded Jacket' });
+    }
+
     if (npc.role.includes('Nurse') || npc.role.includes('Medic')) {
-      items.push({ kind: 'consumable', consumable: 'bandage', count: 2, label: '2x Field Bandages' });
+      items.push({ kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' });
+    } else if (Math.random() < 0.16) {
+      items.push({ kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' });
     } else if (Math.random() < 0.45) {
       items.push({ kind: 'consumable', consumable: 'bandage', count: 1, label: 'Field Bandage' });
     }
@@ -1228,8 +1268,11 @@ export class Game {
       if (this.pauseModal.isOpen) this.togglePauseMenu(false);
       else if (this.mapModal.isOpen) this.toggleMap(false);
       else if (!this.started) {
+        const charView = document.getElementById('menu-charselect-view');
         const settingsView = document.getElementById('menu-settings-view');
-        if (settingsView && !settingsView.classList.contains('hidden')) {
+        if (charView && !charView.classList.contains('hidden')) {
+          (document.getElementById('btn-charselect-back') as HTMLButtonElement | null)?.click();
+        } else if (settingsView && !settingsView.classList.contains('hidden')) {
           (document.getElementById('btn-settings-back') as HTMLButtonElement | null)?.click();
         }
       } else if (this.input.wasPressed('Escape') && this.started && this.player.alive) {
@@ -1293,7 +1336,7 @@ export class Game {
 
     const callbacks = this.getCombatCallbacks();
     const hostileNpcs = this.survivors.getHostileNPCs();
-    const damageMult = 1;
+    const damageMult = this.player.stats.meleeDamageMult;
 
     const prevFinisherPos = { x: this.player.pos.x, y: this.player.pos.y };
     this.combat.update(
@@ -1351,6 +1394,17 @@ export class Game {
       dt,
       this.player,
       this.getActiveCompanionCount(),
+      this.world.buildings,
+      this.world.walls,
+      this.world.fences,
+      this.world.startSpawn,
+      this.world.width,
+      this.world.height,
+    );
+
+    this.survivors.maintainRoamingHostiles(
+      dt,
+      this.player,
       this.world.buildings,
       this.world.walls,
       this.world.fences,
@@ -1576,13 +1630,24 @@ export class Game {
       return;
     }
 
-    // Bandaging progress
+    // Bandaging / Medkit progress
     if (p.bandageTimer > 0) {
       p.bandageTimer -= dt;
       if (p.bandageTimer <= 0) {
         p.bandageTimer = 0;
-        p.hp = Math.min(p.maxHp, p.hp + 38);
-        this.particles.addFloatingText({ x: p.pos.x, y: p.pos.y - 24 }, '+38 HP', '#4ade80');
+        const healAmt = p.pendingHealAmount || 38;
+        p.hp = Math.min(p.maxHp, p.hp + healAmt);
+        this.particles.addFloatingText({ x: p.pos.x, y: p.pos.y - 24 }, `+${healAmt} HP`, '#4ade80');
+        if (p.pendingHealCuresPlague > 0 && p.plagueInfection > 0) {
+          p.plagueInfection = Math.max(0, p.plagueInfection - p.pendingHealCuresPlague);
+          this.particles.addFloatingText(
+            { x: p.pos.x, y: p.pos.y - 38 },
+            `-${p.pendingHealCuresPlague}% PLAGUE`,
+            '#6ee7b7',
+          );
+        }
+        p.pendingHealAmount = 38;
+        p.pendingHealCuresPlague = 0;
         this.particles.spawnImpactRing(p.pos, 18, '#4ade80', 1.6);
         this.sound.playDeposit();
         this.saveProgress(true);
@@ -1640,7 +1705,8 @@ export class Game {
     // Quick item & firearm slot hotkeys
     if (this.input.wasPressed('Digit1') || (gpActive && gp.wasPressed(GP.UP))) this.handleQuickSlot('bandage');
     if (this.input.wasPressed('Digit2') || (gpActive && gp.wasPressed(GP.RIGHT))) this.handleQuickSlot('snacks');
-    if (this.input.wasPressed('Digit3')) this.handleQuickSlot('plague_cure');
+    if (this.input.wasPressed('Digit3')) this.handleQuickSlot('medkit');
+    if (this.input.wasPressed('Digit4')) this.handleQuickSlot('plague_cure');
     if (!isBandaging && (this.input.wasPressed('KeyX') || (gpActive && gp.wasPressed(GP.LEFT)))) {
       this.toggleFirearmSlot();
     }
@@ -1719,7 +1785,7 @@ export class Game {
     }
 
     // Dodge roll (Space / DODGE touch / B button) — can reactively cancel melee windup/recovery or bandaging
-    const dodgeCost = 16;
+    const dodgeCost = Math.max(8, Math.round(16 * p.stats.staminaCostMult));
     if (
       (this.input.wasPressed('Space') || (touchActive && tc.dodgePressed) || (gpActive && gp.wasPressed(GP.B))) &&
       p.dodgeCooldown <= 0 &&
@@ -1795,15 +1861,15 @@ export class Game {
       p.vel.x *= Math.exp(-10 * dt);
       p.vel.y *= Math.exp(-10 * dt);
     } else {
-      let speed = 175;
-      if (p.bandageTimer > 0) speed = 65;
-      else if (p.isCrouching) speed = 102;
-      else if (p.isAiming) speed = 112;
-      else if (p.isSprinting) speed = 262;
+      let speed = 175 * p.stats.moveSpeedMult;
+      if (p.bandageTimer > 0) speed = Math.round(65 * Math.min(1.1, p.stats.moveSpeedMult));
+      else if (p.isCrouching) speed = 102 * p.stats.moveSpeedMult;
+      else if (p.isAiming) speed = 112 * p.stats.moveSpeedMult;
+      else if (p.isSprinting) speed = 262 * p.stats.moveSpeedMult;
       if (p.pendingMelee !== null || p.swingAnimTimer > 0) speed *= 0.38;
 
       if (p.isSprinting) {
-        p.stamina = Math.max(0, p.stamina - 22 * dt);
+        p.stamina = Math.max(0, p.stamina - 22 * p.stats.staminaCostMult * dt);
         p.staminaRegenDelay = Math.max(p.staminaRegenDelay, 0.35);
         p.fatigueCap = Math.max(45, p.fatigueCap - 0.85 * dt);
       } else if (p.staminaRegenDelay <= 0) {
@@ -1844,9 +1910,23 @@ export class Game {
         this.sound.playFootstep(p.isCrouching);
         if (p.isSprinting) {
           this.particles.spawnDust(p.pos, p.moveAngle, 2);
-          this.noise.emit(p.pos, 185, 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+          this.noise.emit(
+            p.pos,
+            Math.round(185 * p.stats.stealthNoiseMult),
+            'player',
+            this.zombieAI.zombies,
+            this.wallSegments,
+            this.elapsedSeconds,
+          );
         } else if (!p.isCrouching) {
-          this.noise.emit(p.pos, 72, 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+          this.noise.emit(
+            p.pos,
+            Math.round(72 * p.stats.stealthNoiseMult),
+            'player',
+            this.zombieAI.zombies,
+            this.wallSegments,
+            this.elapsedSeconds,
+          );
         }
       }
     }
@@ -1894,7 +1974,7 @@ export class Game {
     }
 
     const shootableNpcs = this.survivors.getShootableNPCs();
-    const damageMult = 1;
+    const damageMult = p.stats.firearmDamageMult;
 
     if (p.bandageTimer > 0) {
       p.meleeBuffered = false;
@@ -3322,8 +3402,9 @@ export class Game {
 
     // Reload progress ring around survivor
     const activeGun = getActiveFirearm(p);
-    if (p.reloadTimer > 0 && activeGun.reloadTime > 0) {
-      const prog = 1 - p.reloadTimer / activeGun.reloadTime;
+    const reloadDenom = Math.max(0.1, p.reloadDuration || activeGun.reloadTime);
+    if (p.reloadTimer > 0 && reloadDenom > 0) {
+      const prog = 1 - p.reloadTimer / reloadDenom;
       ctx.save();
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 2.5;

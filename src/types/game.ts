@@ -56,7 +56,27 @@ export interface RangedWeaponDef {
   ammoType: string;
 }
 
-export type ConsumableType = 'bandage' | 'snacks' | 'plague_cure';
+export type ConsumableType = 'bandage' | 'medkit' | 'snacks' | 'plague_cure';
+
+export interface ArmorDef {
+  id: string;
+  name: string;
+  armor: number;
+  maxArmor: number;
+  damageReduction: number; // 0..1 fraction absorbed by armor
+  color: string;
+}
+
+export interface CharacterStats {
+  stealthNoiseMult: number;   // <1 quieter footsteps/search
+  stealthDetectMult: number;  // <1 harder for zeds/hostiles to spot
+  firearmDamageMult: number;  // >1 stronger gunfire
+  meleeDamageMult: number;    // >1 stronger melee
+  staminaCostMult: number;    // <1 lower sprint/dodge/melee stamina drain
+  bandageSpeedMult: number;   // >1 faster bandaging/medkit channel
+  reloadSpeedMult: number;    // >1 faster reload
+  moveSpeedMult: number;      // >1 faster base movement
+}
 
 export interface PendingMeleeSwing {
   timer: number;
@@ -72,6 +92,7 @@ export interface Survivor {
   name: string;
   role: string;
   traits: string[];
+  stats: CharacterStats;
   pos: Vec2;
   vel: Vec2;
   angle: number;
@@ -94,17 +115,21 @@ export interface Survivor {
   primaryWeapon: RangedWeaponDef | null;
   sidearmWeapon: RangedWeaponDef;
   activeFirearmSlot: FirearmSlot;
+  armor: ArmorDef | null;
   ammoReserve: number;
   consumables: Record<ConsumableType, number>;
   equippedThrowable: ThrowableType | null;
   bandageTimer: number;
   bandageDuration: number;
+  pendingHealAmount: number;
+  pendingHealCuresPlague: number;
   attackCooldown: number;
   comboStep: number;
   comboResetTimer: number;
   swingAnimTimer: number;
   swingAnimDuration: number;
   reloadTimer: number;
+  reloadDuration: number;
   actionLockTimer: number;
   stunTimer: number;
   hurtFlashTimer: number;
@@ -218,11 +243,12 @@ export type ContainerLootKind =
   | 'mixed';
 
 export interface ContainerLootItem {
-  kind: 'consumable' | 'throwable' | 'ammo' | 'melee' | 'ranged';
+  kind: 'consumable' | 'throwable' | 'ammo' | 'melee' | 'ranged' | 'armor';
   consumable?: ConsumableType;
   throwable?: ThrowableType;
   count?: number;
   weaponId?: string;
+  armorId?: string;
   label: string;
 }
 
@@ -502,6 +528,8 @@ export interface NPCSurvivor {
   isRanged: boolean;
   weaponName: string;
   traits: string[];
+  stats: CharacterStats;
+  armor: ArmorDef | null;
   stamina: number;
   maxStamina: number;
   fatigueCap: number;
@@ -516,6 +544,10 @@ export interface NPCSurvivor {
   followingPlayer: boolean;
   friendlyFireHits: number;
   hostileToPlayer: boolean;
+  isRoamer?: boolean;
+  roamGroupId?: string;
+  roamTarget?: Vec2 | null;
+  roamWaitTimer?: number;
   alive: boolean;
   visibleAlpha: number;
   hurtFlashTimer: number;

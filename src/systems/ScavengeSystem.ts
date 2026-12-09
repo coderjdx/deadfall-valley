@@ -1,4 +1,4 @@
-import { cloneMelee, cloneRanged, THROWABLE_META } from '../data/catalog';
+import { cloneArmor, cloneMelee, cloneRanged, THROWABLE_META } from '../data/catalog';
 import type { SoundEngine } from '../audio/SoundEngine';
 import { dist, hasLineOfSight } from '../engine/Physics';
 import type { FogOfWar } from './FogOfWar';
@@ -37,7 +37,7 @@ export class ScavengeSystem {
 
   private getSwappableIndex(container: Container): number {
     return container.items.findIndex(
-      (i) => i.kind === 'melee' || i.kind === 'ranged' || i.kind === 'throwable',
+      (i) => i.kind === 'melee' || i.kind === 'ranged' || i.kind === 'throwable' || i.kind === 'armor',
     );
   }
 
@@ -209,11 +209,13 @@ export class ScavengeSystem {
         const sub =
           swappable.kind === 'throwable'
             ? 'Replaces equipped throwable'
-            : swappable.kind === 'melee'
-              ? 'Replaces melee weapon'
-              : swappable.weaponId && cloneRanged(swappable.weaponId).slot === 'primary'
-                ? 'Equips in Main Weapon slot'
-                : 'Equips in Sidearm slot';
+            : swappable.kind === 'armor'
+              ? 'Equips Armor (replaces current vest)'
+              : swappable.kind === 'melee'
+                ? 'Replaces melee weapon'
+                : swappable.weaponId && cloneRanged(swappable.weaponId).slot === 'primary'
+                  ? 'Equips in Main Weapon slot'
+                  : 'Equips in Sidearm slot';
         return {
           kind: 'swap',
           pos: { x: container.pos.x, y: container.pos.y - 24 },
@@ -304,7 +306,7 @@ export class ScavengeSystem {
       if (this.searchAudioTimer <= 0) {
         this.searchAudioTimer = 0.36;
         sound.playSearchTick(false);
-        noise.emit(player.pos, 48, 'player', zombies, segments, nowSeconds);
+        noise.emit(player.pos, Math.round(48 * player.stats.stealthNoiseMult), 'player', zombies, segments, nowSeconds);
       }
       if (vantage.surveyProgress >= 1) {
         this.completeVantageSurvey(
@@ -358,9 +360,10 @@ export class ScavengeSystem {
       if (this.searchAudioTimer <= 0) {
         this.searchAudioTimer = fast ? 0.22 : 0.42;
         sound.playSearchTick(fast);
+        const rawSearchNoise = container.isBodyLoot ? 24 : fast ? 115 : 42;
         noise.emit(
           player.pos,
-          container.isBodyLoot ? 24 : fast ? 115 : 42,
+          Math.round(rawSearchNoise * player.stats.stealthNoiseMult),
           'player',
           zombies,
           segments,
@@ -429,6 +432,14 @@ export class ScavengeSystem {
         container.items.push({ kind: 'throwable', throwable: prev, label: THROWABLE_META[prev].name });
       }
       msg = `EQUIPPED ${THROWABLE_META[picked.throwable].name.toUpperCase()}`;
+    } else if (picked.kind === 'armor' && picked.armorId) {
+      const arm = cloneArmor(picked.armorId);
+      const prev = player.armor;
+      player.armor = arm;
+      if (prev && prev.armor > 0) {
+        container.items.push({ kind: 'armor', armorId: prev.id, label: prev.name });
+      }
+      msg = `EQUIPPED ${arm.name.toUpperCase()}`;
     }
 
     particles.addFloatingText(player.pos, msg, '#fde047');
@@ -538,6 +549,19 @@ export class ScavengeSystem {
         } else {
           remainingItems.push(item);
           lootMessages.push(`${w.name} [E]`);
+        }
+      } else if (item.kind === 'armor' && item.armorId) {
+        const arm = cloneArmor(item.armorId);
+        if (!player.armor || arm.armor > player.armor.armor) {
+          const prev = player.armor;
+          player.armor = arm;
+          if (prev && prev.armor > 0) {
+            remainingItems.push({ kind: 'armor', armorId: prev.id, label: prev.name });
+          }
+          lootMessages.push(`Equipped ${arm.name}!`);
+        } else {
+          remainingItems.push(item);
+          lootMessages.push(`${arm.name} [E]`);
         }
       }
     }

@@ -21,7 +21,7 @@ import type {
   ZombieType,
 } from '../types/game';
 import type { CombatSystem } from './CombatSystem';
-import { interruptPlayerBandage } from './CombatSystem';
+import { applyPlayerDamage, interruptPlayerBandage } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
 
@@ -573,6 +573,7 @@ export class ZombieAI {
       if (player.isCrouching) sightRange *= 0.62;
       if (playerHiddenInBush) sightRange *= 0.45;
       if (player.flashlightOn && !playerHiddenInBush) sightRange *= 1.15;
+      sightRange *= player.stats.stealthDetectMult;
 
       const angleToPlayer = Math.atan2(player.pos.y - z.pos.y, player.pos.x - z.pos.x);
       const fov = z.type === 'feral' ? 2.4 : 1.75;
@@ -806,7 +807,7 @@ export class ZombieAI {
     };
     const dmg = dmgMap[z.type];
     const interrupted = player.pendingMelee !== null || player.isSearching;
-    player.hp = Math.max(0, player.hp - dmg);
+    const { hpDamage, armorAbsorbed } = applyPlayerDamage(player, dmg, particles);
     player.hurtFlashTimer = 0.28;
     player.stunTimer = Math.max(player.stunTimer, 0.28);
     player.pendingMelee = null;
@@ -821,9 +822,13 @@ export class ZombieAI {
     player.vel.x += Math.cos(ang) * 185;
     player.vel.y += Math.sin(ang) * 185;
 
-    particles.spawnImpactRing(player.pos, 34, '#ef4444', 3);
+    particles.spawnImpactRing(player.pos, 34, armorAbsorbed > 0 ? '#38bdf8' : '#ef4444', 3);
     particles.spawnBlood(player.pos, ang, 8, false);
-    particles.addFloatingText(player.pos, `-${dmg}`, '#ef4444');
+    particles.addFloatingText(
+      player.pos,
+      armorAbsorbed > 0 ? `-${hpDamage} (ARM -${armorAbsorbed})` : `-${hpDamage}`,
+      '#ef4444',
+    );
     if (interrupted) {
       particles.addFloatingText({ x: player.pos.x, y: player.pos.y - 16 }, 'STAGGERED!', '#fbbf24');
     }

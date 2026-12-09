@@ -29,10 +29,36 @@ export function interruptPlayerBandage(player: Survivor, particles: ParticleSyst
     player.bandageTimer = 0;
     particles.addFloatingText(
       { x: player.pos.x, y: player.pos.y - 18 },
-      'BANDAGE WASTED!',
+      'HEAL WASTED!',
       '#ef4444',
     );
   }
+}
+
+export function applyPlayerDamage(
+  player: Survivor,
+  rawDamage: number,
+  particles: ParticleSystem,
+  bypassArmor = false,
+): { hpDamage: number; armorAbsorbed: number } {
+  const cleanRaw = Math.max(0, rawDamage);
+  if (!bypassArmor && player.armor && player.armor.armor > 0 && cleanRaw > 0) {
+    const absorbed = Math.min(
+      player.armor.armor,
+      Math.max(1, Math.round(cleanRaw * player.armor.damageReduction)),
+    );
+    player.armor.armor = Math.max(0, player.armor.armor - absorbed);
+    const hpDamage = Math.max(1, Math.round(cleanRaw - absorbed));
+    player.hp = Math.max(0, player.hp - hpDamage);
+    if (player.armor.armor <= 0) {
+      player.armor = null;
+      particles.addFloatingText({ x: player.pos.x, y: player.pos.y - 26 }, 'ARMOR BROKEN!', '#60a5fa');
+    }
+    return { hpDamage, armorAbsorbed: absorbed };
+  }
+  const hpDamage = Math.round(cleanRaw);
+  player.hp = Math.max(0, player.hp - hpDamage);
+  return { hpDamage, armorAbsorbed: 0 };
 }
 
 export interface CombatCallbacks {
@@ -340,7 +366,8 @@ export class CombatSystem {
     const w = player.meleeWeapon;
     const comboIndex = Math.min(2, player.comboStep);
     const isHeavy = comboIndex === 2;
-    const baseCost = isHeavy ? Math.round(w.staminaCost * 1.25) : w.staminaCost;
+    const rawCost = isHeavy ? Math.round(w.staminaCost * 1.25) : w.staminaCost;
+    const baseCost = Math.max(4, Math.round(rawCost * player.stats.staminaCostMult));
     const exhausted = player.stamina < baseCost * 0.4 || player.exhaustedTimer > 0;
 
     if (exhausted) {
@@ -570,7 +597,9 @@ export class CombatSystem {
     if (player.bandageTimer > 0 || player.reloadTimer > 0) return false;
     const rw = getActiveFirearm(player);
     if (rw.ammoInMag >= rw.magSize || player.ammoReserve <= 0) return false;
-    player.reloadTimer = rw.reloadTime;
+    const reloadSec = rw.reloadTime / Math.max(0.5, player.stats.reloadSpeedMult);
+    player.reloadDuration = reloadSec;
+    player.reloadTimer = reloadSec;
     sound.playReload();
     return true;
   }
@@ -807,23 +836,31 @@ export class CombatSystem {
       return false;
     }
 
-    if (type === 'bandage') {
+    if (type === 'bandage' || type === 'medkit') {
       if (player.bandageTimer > 0) return false;
-      if (player.hp >= player.maxHp) {
+      if (player.hp >= player.maxHp && (type === 'bandage' || player.plagueInfection <= 0)) {
         particles.addFloatingText(player.pos, 'HP FULL', '#94a3b8');
         return false;
       }
       if (player.dodgeTimer > 0 || player.stunTimer > 0 || this.activeFinisher !== null) {
         return false;
       }
-      player.consumables.bandage -= 1;
-      player.bandageDuration = 2.4;
-      player.bandageTimer = 2.4;
+      player.consumables[type] -= 1;
+      const baseDur = type === 'medkit' ? 3.0 : 2.4;
+      const dur = baseDur / Math.max(0.5, player.stats.bandageSpeedMult);
+      player.bandageDuration = dur;
+      player.bandageTimer = dur;
+      player.pendingHealAmount = type === 'medkit' ? 85 : 38;
+      player.pendingHealCuresPlague = type === 'medkit' ? 25 : 0;
       player.isAiming = false;
       player.isSprinting = false;
       player.pendingMelee = null;
       player.meleeBuffered = false;
-      particles.addFloatingText(player.pos, 'BANDAGING...', '#38bdf8');
+      particles.addFloatingText(
+        player.pos,
+        type === 'medkit' ? 'APPLYING MEDKIT...' : 'BANDAGING...',
+        type === 'medkit' ? '#34d399' : '#38bdf8',
+      );
       sound.playSearchTick(false);
       return true;
     }

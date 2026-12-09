@@ -149,14 +149,28 @@ export class PauseMenuModal {
     }
   }
 
+  private formatStatPerks(stats: Survivor['stats']): string {
+    const perks: string[] = [];
+    if (stats.stealthNoiseMult < 0.99) perks.push(`-${Math.round((1 - stats.stealthNoiseMult) * 100)}% Noise`);
+    if (stats.stealthDetectMult < 0.99) perks.push(`-${Math.round((1 - stats.stealthDetectMult) * 100)}% Visibility`);
+    if (stats.firearmDamageMult > 1.01) perks.push(`+${Math.round((stats.firearmDamageMult - 1) * 100)}% Gun DMG`);
+    if (stats.meleeDamageMult > 1.01) perks.push(`+${Math.round((stats.meleeDamageMult - 1) * 100)}% Melee DMG`);
+    if (stats.staminaCostMult < 0.99) perks.push(`-${Math.round((1 - stats.staminaCostMult) * 100)}% Stamina Drain`);
+    if (stats.bandageSpeedMult > 1.01) perks.push(`+${Math.round((stats.bandageSpeedMult - 1) * 100)}% Heal Speed`);
+    if (stats.reloadSpeedMult > 1.01) perks.push(`+${Math.round((stats.reloadSpeedMult - 1) * 100)}% Reload Speed`);
+    if (stats.moveSpeedMult > 1.01) perks.push(`+${Math.round((stats.moveSpeedMult - 1) * 100)}% Move Speed`);
+    if (stats.moveSpeedMult < 0.99) perks.push(`-${Math.round((1 - stats.moveSpeedMult) * 100)}% Move Speed`);
+    return perks.length > 0 ? perks.join(' • ') : 'Balanced Survivalist';
+  }
+
   private renderBagTab(state: PauseMenuRenderState): void {
     const { player } = state;
 
-    const consumablesHtml = (['bandage', 'snacks', 'plague_cure'] as ConsumableType[])
+    const consumablesHtml = (['bandage', 'medkit', 'snacks', 'plague_cure'] as ConsumableType[])
       .map((k) => {
         const meta = CONSUMABLE_META[k];
         const count = player.consumables[k];
-        const disabled = count <= 0 || (k === 'bandage' && player.bandageTimer > 0);
+        const disabled = count <= 0 || ((k === 'bandage' || k === 'medkit') && player.bandageTimer > 0);
         return `
           <div class="inv-row">
             <div>
@@ -224,6 +238,27 @@ export class PauseMenuModal {
           </div>
           <span class="tag ${throwMeta ? 'active' : ''}">${throwMeta ? 'READY [Q]' : 'EMPTY'}</span>
         </div>
+        <div class="inv-row">
+          <div>
+            <strong>Armor: ${player.armor ? player.armor.name : 'None'}</strong>
+            <small>${
+              player.armor
+                ? `${Math.round(player.armor.armor)}/${player.armor.maxArmor} Durability • Absorbs ${Math.round(player.armor.damageReduction * 100)}% damage`
+                : 'Loot jackets, kevlar vests, or riot plates for protection'
+            }</small>
+          </div>
+          <span class="tag ${player.armor ? 'active' : ''}">${player.armor ? 'EQUIPPED' : 'NONE'}</span>
+        </div>
+      </div>
+
+      <div class="inv-section">
+        <h3>Character Perks (${player.role})</h3>
+        <div class="inv-row">
+          <div>
+            <strong>${player.name}</strong>
+            <small>${this.formatStatPerks(player.stats)}</small>
+          </div>
+        </div>
       </div>
 
       <div class="inv-section">
@@ -262,7 +297,7 @@ export class PauseMenuModal {
           <div class="inv-row roster-row">
             <div>
               <strong>${n.name} <span class="faction-badge ${n.originFaction}">${n.originFaction.toUpperCase()}</span></strong>
-              <small>${n.role} • ${getActiveFirearm(n).name} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${n.followingPlayer ? 'Following Squad' : 'Holding Position'}</small>
+              <small>${n.role} • ${getActiveFirearm(n).name}${n.armor ? ` • ${n.armor.name}` : ''} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${this.formatStatPerks(n.stats)}</small>
             </div>
             <div class="roster-actions">
               <button class="hud-btn upgrade-ready" data-switch="${n.id}">Switch</button>
@@ -405,7 +440,7 @@ export class PauseMenuModal {
         <div class="controls-grid compact-grid">
           <div><strong>WASD / Shift</strong><span>Move & Sprint / Fast Search</span></div>
           <div><strong>LMB / V / F</strong><span>3-Hit Finisher / Parry / Execution</span></div>
-          <div><strong>RMB + LMB / 3 / R</strong><span>Aim & Shoot / Swap Gun / Reload</span></div>
+          <div><strong>RMB + LMB / X / R</strong><span>Aim & Shoot / Swap Gun / Reload</span></div>
           <div><strong>E / Q / C / T / M</strong><span>Loot & Swap / Throw / Crouch / Light / Map</span></div>
         </div>
       `;
