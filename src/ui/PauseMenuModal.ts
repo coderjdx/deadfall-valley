@@ -1,13 +1,4 @@
-import {
-  BASE_CRAFT_RECIPES,
-  BASE_FACILITIES,
-  canAfford,
-  getBaseDamageMult,
-  getBaseSafeRadius,
-  getBaseSurvivorCap,
-  type ResourceCost,
-} from '../data/baseUpgrades';
-import { CONSUMABLE_META, RESOURCE_META } from '../data/catalog';
+import { CONSUMABLE_META } from '../data/catalog';
 import {
   formatSkillStars,
   getSkillXpRequired,
@@ -17,25 +8,20 @@ import {
 } from '../data/skills';
 import type { ControlMode } from '../systems/SaveSystem';
 import type {
-  BaseFacilityId,
   CommunityState,
   ConsumableType,
   NPCSurvivor,
-  ResourceType,
   Survivor,
   SurvivorQuest,
   SurvivorSkills,
 } from '../types/game';
 
-export type PauseTab = 'bag' | 'base' | 'survivors' | 'settings';
+export type PauseTab = 'bag' | 'squad' | 'settings';
 
 export interface PauseMenuActions {
   onEquipMelee: (index: number) => void;
   onEquipRanged: (index: number) => void;
   onUseItem: (type: ConsumableType) => void;
-  onDropRucksack: () => void;
-  onUpgradeFacility: (facilityId: BaseFacilityId) => void;
-  onCraftRecipe: (recipeId: 'plague_cure' | 'ammo_pack' | 'molotov_pack' | 'bandages') => void;
   onToggleFollower: (npcId: string) => void;
   onSwitchSurvivor: (npcId: string) => void;
   onToggleMute: () => void;
@@ -57,7 +43,7 @@ export interface PauseMenuRenderState {
   isTouchMode: boolean;
   isGamepadMode: boolean;
   gamepadName: string;
-  atHomeBase: boolean;
+  evacDistanceM: number;
   controlMode: ControlMode;
 }
 
@@ -82,15 +68,14 @@ export class PauseMenuModal {
       <div class="inv-card pause-card panel">
         <div class="inv-header">
           <div>
-            <div class="eyebrow">OAKWOOD COMMUNITY • PAUSE MENU</div>
+            <div class="eyebrow">DEADFALL VALLEY • ESCAPE SQUAD</div>
             <h2 id="pause-title">Marcus Vance</h2>
           </div>
           <button id="btn-pause-close" class="hud-btn" type="button">Resume<span class="key-hint"> [Tab]</span></button>
         </div>
         <div class="pause-tabs" role="tablist">
           <button class="ptab active" data-tab="bag" type="button">Bag</button>
-          <button class="ptab" data-tab="base" type="button">Base & Stock</button>
-          <button class="ptab" data-tab="survivors" type="button">Survivors</button>
+          <button class="ptab" data-tab="squad" type="button">Squad</button>
           <button class="ptab" data-tab="settings" type="button">Settings</button>
         </div>
         <div id="pause-body" class="inv-body"></div>
@@ -121,7 +106,7 @@ export class PauseMenuModal {
   }
 
   public cycleTab(delta: -1 | 1): void {
-    const order: PauseTab[] = ['bag', 'base', 'survivors', 'settings'];
+    const order: PauseTab[] = ['bag', 'squad', 'settings'];
     const idx = order.indexOf(this.activeTab);
     const nextIdx = (idx + delta + order.length) % order.length;
     this.activeTab = order[nextIdx];
@@ -160,36 +145,20 @@ export class PauseMenuModal {
 
     const title = this.modal.querySelector('#pause-title');
     if (title) {
-      const dmgPct = Math.round((getBaseDamageMult(community.baseUpgrades) - 1) * 100);
-      title.textContent = `${player.name} • Day ${community.dayNumber}${dmgPct > 0 ? ` (+${dmgPct}% DMG)` : ''}`;
+      title.textContent = `${player.name} • Day ${community.dayNumber}`;
     }
 
     if (this.activeTab === 'bag') {
       this.renderBagTab(state);
-    } else if (this.activeTab === 'base') {
-      this.renderBaseTab(state);
-    } else if (this.activeTab === 'survivors') {
-      this.renderSurvivorsTab(state);
+    } else if (this.activeTab === 'squad') {
+      this.renderSquadTab(state);
     } else {
       this.renderSettingsTab(state);
     }
   }
 
-  private formatCostHtml(cost: ResourceCost, resources: Record<ResourceType, number>): string {
-    const entries = Object.entries(cost) as Array<[ResourceType, number]>;
-    if (entries.length === 0) return '<span class="cost-chip ok">Built</span>';
-    return entries
-      .map(([k, amt]) => {
-        const have = resources[k] ?? 0;
-        const ok = have >= amt;
-        return `<span class="cost-chip ${ok ? 'ok' : 'bad'}">${amt} ${RESOURCE_META[k].short} (${have})</span>`;
-      })
-      .join('');
-  }
-
   private renderBagTab(state: PauseMenuRenderState): void {
-    const { player, community } = state;
-    const dmgPct = Math.round((getBaseDamageMult(community.baseUpgrades) - 1) * 100);
+    const { player } = state;
 
     const consumablesHtml = (['bandage', 'snacks', 'plague_cure', 'firecracker', 'molotov'] as ConsumableType[])
       .map((k) => {
@@ -249,7 +218,7 @@ export class PauseMenuModal {
         <div class="pstat"><span>HP</span><strong>${Math.ceil(player.hp)}/${player.maxHp}</strong></div>
         <div class="pstat"><span>STAMINA</span><strong>${Math.round(player.stamina)}/${Math.round(player.fatigueCap)}</strong></div>
         <div class="pstat"><span>PLAGUE</span><strong class="${player.plagueInfection > 0 ? 'danger-txt' : ''}">${Math.round(player.plagueInfection)}%</strong></div>
-        <div class="pstat"><span>WORKSHOP</span><strong>+${dmgPct}% DMG</strong></div>
+        <div class="pstat"><span>TO EVAC</span><strong>${state.evacDistanceM}m</strong></div>
       </div>
 
       <div class="inv-section">
@@ -292,17 +261,6 @@ export class PauseMenuModal {
           </div>
           <span class="tag active">EQUIPPED</span>
         </div>
-        <div class="inv-row">
-          <div>
-            <strong>Carried Rucksack: ${player.rucksack ? player.rucksack.label : 'None'}</strong>
-            <small>${player.rucksack ? 'Deposit at Oakwood Supply Locker (or deliver to a quest survivor).' : 'Loot buildings for bulk resource rucksacks.'}</small>
-          </div>
-          ${
-            player.rucksack
-              ? '<button id="btn-drop-ruck" class="hud-btn danger">Drop</button>'
-              : '<span class="tag">EMPTY</span>'
-          }
-        </div>
       </div>
 
       <div class="inv-section">
@@ -344,135 +302,6 @@ export class PauseMenuModal {
         if (this.lastState) this.render(this.lastState);
       });
     });
-
-    const dropBtn = this.body.querySelector('#btn-drop-ruck');
-    if (dropBtn) {
-      dropBtn.addEventListener('click', () => {
-        this.actions.onDropRucksack();
-        if (this.lastState) this.render(this.lastState);
-      });
-    }
-  }
-
-  private renderBaseTab(state: PauseMenuRenderState): void {
-    const { community, npcs } = state;
-    const res = community.resources;
-    const upgrades = community.baseUpgrades;
-    const commCount = 1 + npcs.filter((n) => n.alive && n.faction === 'community').length;
-    const commCap = getBaseSurvivorCap(upgrades);
-    const safeR = getBaseSafeRadius(upgrades);
-
-    const stockpileHtml = (['food', 'meds', 'ammo', 'materials', 'fuel'] as ResourceType[])
-      .map((r) => {
-        const meta = RESOURCE_META[r];
-        return `
-          <div class="stock-card">
-            <span class="res-dot" style="background:${meta.color}"></span>
-            <span class="stock-name">${meta.short}</span>
-            <strong>${res[r]}</strong>
-          </div>
-        `;
-      })
-      .join('');
-
-    const facilitiesHtml = BASE_FACILITIES.map((fac) => {
-      const curLvl = upgrades[fac.id] ?? 0;
-      const curDef = fac.levels.find((l) => l.level === curLvl);
-      const nextDef = fac.levels.find((l) => l.level === curLvl + 1);
-      const affordable = nextDef ? canAfford(res, nextDef.cost) : false;
-
-      return `
-        <div class="facility-card">
-          <div class="facility-top">
-            <div>
-              <strong style="color:${fac.accent}">${fac.name}</strong>
-              <small>${fac.description}</small>
-            </div>
-            <span class="tag ${curLvl > 0 ? 'active' : ''}">LV ${curLvl}/3</span>
-          </div>
-          ${curDef ? `<div class="fac-effect cur">Active: ${curDef.effect}</div>` : '<div class="fac-effect none">Not built yet</div>'}
-          ${
-            nextDef
-              ? `
-            <div class="fac-upgrade-row">
-              <div class="fac-next">
-                <span>Lv ${nextDef.level}: ${nextDef.effect}</span>
-                <div class="cost-row">${this.formatCostHtml(nextDef.cost, res)}</div>
-              </div>
-              <button class="hud-btn ${affordable ? 'upgrade-ready' : ''}" data-upgrade="${fac.id}" ${!affordable ? 'disabled' : ''}>Upgrade</button>
-            </div>
-          `
-              : '<div class="fac-maxed">MAX LEVEL REACHED</div>'
-          }
-        </div>
-      `;
-    }).join('');
-
-    const craftHtml = BASE_CRAFT_RECIPES.map((rec) => {
-      const facLvl = upgrades[rec.requiresFacility] ?? 0;
-      const unlocked = facLvl >= rec.requiresLevel;
-      const affordable = unlocked && canAfford(res, rec.cost);
-      const reqFac = BASE_FACILITIES.find((f) => f.id === rec.requiresFacility);
-      return `
-        <div class="inv-row craft-row">
-          <div>
-            <strong>${rec.name} <span class="qty">(${rec.grantText})</span></strong>
-            <div class="cost-row">
-              ${
-                unlocked
-                  ? this.formatCostHtml(rec.cost, res)
-                  : `<span class="cost-chip bad">Requires ${reqFac?.name ?? rec.requiresFacility} Lv ${rec.requiresLevel}</span>`
-              }
-            </div>
-          </div>
-          <button class="hud-btn" data-craft="${rec.id}" ${!affordable ? 'disabled' : ''}>Craft</button>
-        </div>
-      `;
-    }).join('');
-
-    this.body.innerHTML = `
-      <div class="inv-section">
-        <h3>Community Rucksack Stockpile</h3>
-        <div class="stock-grid">${stockpileHtml}</div>
-        <div class="pause-stat-strip compact">
-          <div class="pstat"><span>HEARTS LEFT</span><strong>${community.plagueHeartsRemaining}</strong></div>
-          <div class="pstat"><span>TOWERS</span><strong>${community.vantagePointsSurveyed}/${community.vantagePointsTotal}</strong></div>
-          <div class="pstat"><span>SAFE ZONE</span><strong>${safeR}px</strong></div>
-          <div class="pstat"><span>SURVIVORS</span><strong>${commCount}/${commCap}</strong></div>
-          <div class="pstat"><span>ZEDS KILLED</span><strong>${community.zombiesKilled}</strong></div>
-        </div>
-      </div>
-
-      <div class="inv-section">
-        <h3>Oakwood Base Facilities</h3>
-        ${facilitiesHtml}
-      </div>
-
-      <div class="inv-section">
-        <h3>Field Workshop & Infirmary Crafting</h3>
-        ${craftHtml}
-      </div>
-    `;
-
-    this.body.querySelectorAll('[data-upgrade]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const facId = (btn as HTMLElement).dataset.upgrade as BaseFacilityId;
-        this.actions.onUpgradeFacility(facId);
-        if (this.lastState) this.render(this.lastState);
-      });
-    });
-
-    this.body.querySelectorAll('[data-craft]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const recipeId = (btn as HTMLElement).dataset.craft as
-          | 'plague_cure'
-          | 'ammo_pack'
-          | 'molotov_pack'
-          | 'bandages';
-        this.actions.onCraftRecipe(recipeId);
-        if (this.lastState) this.render(this.lastState);
-      });
-    });
   }
 
   private formatSkillChips(skills: SurvivorSkills): string {
@@ -483,11 +312,10 @@ export class PauseMenuModal {
     }).join('')}</div>`;
   }
 
-  private renderSurvivorsTab(state: PauseMenuRenderState): void {
+  private renderSquadTab(state: PauseMenuRenderState): void {
     const { player, community, npcs, quests } = state;
     const allies = npcs.filter((n) => n.alive && n.faction === 'community' && !n.controlledByPlayer && n.id !== player.id);
     const fallenCount = npcs.filter((n) => !n.alive && n.faction === 'community').length;
-    const cap = getBaseSurvivorCap(community.baseUpgrades);
 
     const alliesHtml = allies.length
       ? allies
@@ -496,22 +324,20 @@ export class PauseMenuModal {
           <div class="inv-row roster-row">
             <div>
               <strong>${n.name} <span class="faction-badge ${n.originFaction}">${n.originFaction.toUpperCase()}</span></strong>
-              <small>${n.role} • ${n.rangedWeapon.name} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${n.followingPlayer ? 'Following' : 'Resting at Base'}</small>
+              <small>${n.role} • ${n.rangedWeapon.name} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${n.followingPlayer ? 'Following Squad' : 'Holding Position'}</small>
               ${this.formatSkillChips(n.skills)}
             </div>
             <div class="roster-actions">
-              <button class="hud-btn ${state.atHomeBase ? 'upgrade-ready' : ''}" data-switch="${n.id}" ${state.atHomeBase ? '' : 'disabled title="Return to Oakwood Base to switch"'}>
-                ${state.atHomeBase ? 'Switch' : 'At Base'}
-              </button>
+              <button class="hud-btn upgrade-ready" data-switch="${n.id}">Switch</button>
               <button class="hud-btn ${n.followingPlayer ? 'upgrade-ready' : ''}" data-follow="${n.id}">
-                ${n.followingPlayer ? 'Following' : 'Follow'}
+                ${n.followingPlayer ? 'Following' : 'Hold Pos'}
               </button>
             </div>
           </div>
         `,
           )
           .join('')
-      : '<div class="empty-note">No other living community survivors yet. Complete Civilian or Military errands to recruit allies!</div>';
+      : '<div class="empty-note">No other squadmates yet. Help Civilian or Military survivors along your route to recruit them!</div>';
 
     const questOrder: Record<SurvivorQuest['state'], number> = {
       ready: 0,
@@ -562,7 +388,7 @@ export class PauseMenuModal {
 
     this.body.innerHTML = `
       <div class="inv-section">
-        <h3>Oakwood Community Roster (${1 + allies.length}/${cap} Beds${fallenCount > 0 ? ` • ${fallenCount} Fallen` : ''})</h3>
+        <h3>Escape Squad (${1 + allies.length} Active${fallenCount > 0 ? ` • ${fallenCount} Fallen` : ''} • ${community.zombiesKilled} Zeds)</h3>
         <div class="inv-row roster-row">
           <div>
             <strong>${player.name} <span class="faction-badge community">ACTIVE</span></strong>

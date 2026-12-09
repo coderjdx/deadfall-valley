@@ -115,7 +115,6 @@ export interface Survivor {
   ammoReserve: number;
   consumables: Record<ConsumableType, number>;
   selectedQuickSlot: ConsumableType;
-  rucksack: Rucksack | null;
   attackCooldown: number;
   comboStep: number;
   comboResetTimer: number;
@@ -146,13 +145,7 @@ export interface Survivor {
   alive: boolean;
 }
 
-export type BaseFacilityId = 'watchtower' | 'infirmary' | 'workshop' | 'garden' | 'quarters';
-
-export type BaseUpgrades = Record<BaseFacilityId, number>;
-
 export interface CommunityState {
-  resources: Record<ResourceType, number>;
-  baseUpgrades: BaseUpgrades;
   survivorsKilled: number;
   zombiesKilled: number;
   plagueHeartsRemaining: number;
@@ -160,6 +153,19 @@ export interface CommunityState {
   vantagePointsTotal: number;
   dayTime: number; // 0..1 (0.72 = moody dusk)
   dayNumber: number;
+}
+
+export interface ExtractionZone {
+  id: string;
+  name: string;
+  pos: Vec2;
+  radius: number;
+  interactRadius: number;
+  state: 'idle' | 'holding' | 'ready' | 'extracted';
+  signalProgress: number; // 0..1
+  holdDuration: number; // 25s
+  holdTimer: number;
+  nextWaveTimer: number;
 }
 
 export type ZombieType = 'walker' | 'plague' | 'screamer' | 'feral' | 'bloater';
@@ -245,9 +251,7 @@ export interface Container {
   searched: boolean;
   searchProgress: number; // 0..1
   crashed: boolean;
-  containsRucksack: Rucksack | null;
   items: ContainerLootItem[];
-  isSupplyLocker?: boolean;
   isBodyLoot?: boolean;
 }
 
@@ -265,7 +269,7 @@ export interface Door {
 }
 
 export type BuildingKind =
-  | 'home'
+  | 'start'
   | 'grocery'
   | 'clinic'
   | 'hardware'
@@ -470,7 +474,6 @@ export interface ImpactRing {
 export type SurvivorFaction = 'civilian' | 'military' | 'militia' | 'community';
 
 export type QuestObjectiveKind =
-  | 'deliver_rucksack'
   | 'deliver_consumable'
   | 'kill_militia'
   | 'survey_vantage'
@@ -484,7 +487,6 @@ export interface SurvivorQuest {
   giverName: string;
   giverFaction: 'civilian' | 'military';
   kind: QuestObjectiveKind;
-  targetResource?: ResourceType;
   targetConsumable?: ConsumableType;
   targetVantageId?: string;
   targetCampId?: string;
@@ -522,7 +524,6 @@ export interface NPCSurvivor {
   plagueInfection: number;
   meleeWeapon: MeleeWeaponDef;
   rangedWeapon: RangedWeaponDef;
-  rucksack: Rucksack | null;
   controlledByPlayer?: boolean;
   questId?: string;
   recruited: boolean;

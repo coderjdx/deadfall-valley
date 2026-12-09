@@ -12,8 +12,7 @@ export interface TouchStateUpdate {
   selectedThrowable: 'firecracker' | 'molotov';
   throwableCount: number;
   finisherKind: 'stealth' | 'ground' | 'stagger' | null;
-  promptKind: 'door' | 'container' | 'rucksack_swap' | 'locker' | 'vantage' | 'npc' | null;
-  promptHasRucksack: boolean;
+  promptKind: 'door' | 'container' | 'vantage' | 'npc' | 'extract' | null;
   promptProgress: number;
   promptNpcAction?: 'talk' | 'recruit' | 'quest' | 'follow';
   enemyWindingUpNearby: boolean;
@@ -47,7 +46,6 @@ export class TouchControls {
   public dodgePressed = false;
   public finisherPressed = false;
   public interactPressed = false;
-  public restPressed = false;
   public crouchPressed = false;
   public flashlightPressed = false;
   public reloadPressed = false;
@@ -71,7 +69,6 @@ export class TouchControls {
   private execBtn!: HTMLButtonElement;
   private useBtn!: HTMLButtonElement;
   private fastBtn!: HTMLButtonElement;
-  private restBtn!: HTMLButtonElement;
   private crouchBtn!: HTMLButtonElement;
   private lightBtn!: HTMLButtonElement;
   private reloadBtn!: HTMLButtonElement;
@@ -102,7 +99,6 @@ export class TouchControls {
             <span class="tc-use-prog"></span>
           </button>
           <button id="tc-fast" class="tc-ctx-btn tc-fast hidden" type="button">FAST</button>
-          <button id="tc-rest" class="tc-ctx-btn tc-rest hidden" type="button">REST</button>
         </div>
 
         <div class="tc-combat-cluster">
@@ -138,7 +134,6 @@ export class TouchControls {
     this.execBtn = this.container.querySelector('#tc-exec')!;
     this.useBtn = this.container.querySelector('#tc-use')!;
     this.fastBtn = this.container.querySelector('#tc-fast')!;
-    this.restBtn = this.container.querySelector('#tc-rest')!;
     this.crouchBtn = this.container.querySelector('#tc-crouch')!;
     this.lightBtn = this.container.querySelector('#tc-light')!;
     this.reloadBtn = this.container.querySelector('#tc-reload')!;
@@ -180,9 +175,6 @@ export class TouchControls {
     });
     this.bindPressButton(this.execBtn, () => {
       this.finisherPressed = true;
-    });
-    this.bindPressButton(this.restBtn, () => {
-      this.restPressed = true;
     });
     this.bindPressButton(this.crouchBtn, () => {
       this.crouchPressed = true;
@@ -462,9 +454,8 @@ export class TouchControls {
       this.execBtn.classList.add('hidden');
     }
 
-    // Contextual Interact / Fast Search / Rest
-    const showUse =
-      state.promptKind !== null && !(state.promptKind === 'locker' && !state.promptHasRucksack);
+    // Contextual Interact / Fast Search / Evac Signal
+    const showUse = state.promptKind !== null;
     this.useBtn.classList.toggle('hidden', !showUse);
     if (showUse) {
       const lbl = this.useBtn.querySelector('.tc-use-lbl');
@@ -481,11 +472,9 @@ export class TouchControls {
               ? 'HOLD CLIMB'
               : state.promptKind === 'container'
                 ? 'HOLD LOOT'
-                : state.promptKind === 'locker'
-                  ? 'DEPOSIT'
-                  : state.promptKind === 'rucksack_swap'
-                    ? 'SWAP'
-                    : 'DOOR';
+                : state.promptKind === 'extract'
+                  ? 'HOLD EVAC'
+                  : 'DOOR';
       }
       if (prog) {
         const pct = Math.max(0, Math.min(100, state.promptProgress * 100));
@@ -501,9 +490,6 @@ export class TouchControls {
       this.fastBtn.classList.remove('pressed');
       this.interactHeld = this.usePointerId !== null;
     }
-
-    const showRest = state.promptKind === 'locker';
-    this.restBtn.classList.toggle('hidden', !showRest);
   }
 
   public clearFrame(): void {
@@ -514,7 +500,6 @@ export class TouchControls {
     this.dodgePressed = false;
     this.finisherPressed = false;
     this.interactPressed = false;
-    this.restPressed = false;
     this.crouchPressed = false;
     this.flashlightPressed = false;
     this.reloadPressed = false;

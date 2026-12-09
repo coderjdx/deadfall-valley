@@ -3,19 +3,19 @@ import type {
   ConsumableType,
   Container,
   ContainerLootItem,
+  ExtractionZone,
   MeleeWeaponDef,
   RangedWeaponDef,
-  Rucksack,
   SurvivorSkills,
   Vec2,
 } from '../types/game';
 import type { SavedNPCState, SavedQuestState } from './SurvivorSystem';
 import type { SavedZombie } from './ZombieAI';
 
-const SAVE_KEY = 'deadfall_valley_save_v1';
+const SAVE_KEY = 'deadfall_valley_save_v2';
 const SETTINGS_KEY = 'deadfall_valley_settings_v1';
 const SESSION_ACTIVE_KEY = 'deadfall_session_active';
-const SAVE_VERSION = 1;
+const SAVE_VERSION = 2;
 
 export type ControlMode = 'auto' | 'touch' | 'desktop';
 
@@ -30,7 +30,7 @@ export interface SaveSummary {
   zombiesKilled: number;
   vantageSurveyed: number;
   vantageTotal: number;
-  plagueHeartsRemaining: number;
+  evacDistanceM: number;
   communityCount: number;
   savedAt: number;
 }
@@ -39,7 +39,6 @@ export interface SavedContainerState {
   searched: boolean;
   searchProgress: number;
   crashed: boolean;
-  containsRucksack: Rucksack | null;
   items: ContainerLootItem[];
 }
 
@@ -91,7 +90,6 @@ export interface SaveData {
     stashedMelee: MeleeWeaponDef[];
     stashedRanged: RangedWeaponDef[];
     consumables: Record<ConsumableType, number>;
-    rucksack: Rucksack | null;
   };
   community: CommunityState;
   world: {
@@ -101,6 +99,12 @@ export interface SaveData {
     doors: Record<string, SavedDoorState>;
     vantagePoints: Record<string, SavedVantageState>;
     plagueHearts: Record<string, SavedPlagueHeartState>;
+    extraction?: {
+      state: ExtractionZone['state'];
+      signalProgress: number;
+      holdTimer: number;
+      nextWaveTimer: number;
+    };
   };
   zombies: SavedZombie[];
   npcs?: SavedNPCState[];
@@ -162,12 +166,13 @@ export const SaveSystem = {
     const communityCount = hasPlayerInNpcs
       ? (save.npcs?.filter((n) => n.alive && n.faction === 'community').length ?? 1)
       : 1 + (save.npcs ? save.npcs.filter((n) => n.alive && n.faction === 'community').length : 0);
+    const evacDistPx = Math.hypot(4480 - (save.player.pos.x ?? 295), 3320 - (save.player.pos.y ?? 245));
     return {
       dayNumber: save.community.dayNumber ?? 1,
       zombiesKilled: save.community.zombiesKilled ?? 0,
       vantageSurveyed: save.community.vantagePointsSurveyed ?? 0,
       vantageTotal: save.community.vantagePointsTotal ?? 6,
-      plagueHeartsRemaining: save.community.plagueHeartsRemaining ?? 2,
+      evacDistanceM: Math.max(0, Math.round(evacDistPx / 10)),
       communityCount,
       savedAt: save.savedAt ?? Date.now(),
     };

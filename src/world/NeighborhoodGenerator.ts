@@ -1,4 +1,3 @@
-import { createRucksack } from '../data/catalog';
 import type {
   Building,
   BuildingKind,
@@ -7,9 +6,9 @@ import type {
   ContainerLootItem,
   ContainerLootKind,
   Door,
+  ExtractionZone,
   PlagueHeart,
   Rect,
-  ResourceType,
   StreetLamp,
   TreeProp,
   VantagePoint,
@@ -117,9 +116,7 @@ function makeContainer(
   w: number,
   h: number,
   lootKind: ContainerLootKind,
-  rucksackResource: ResourceType | null,
   items: ContainerLootItem[],
-  isSupplyLocker = false,
 ): Container {
   return {
     id,
@@ -128,12 +125,10 @@ function makeContainer(
     pos: { x, y },
     size: { x: w, y: h },
     lootKind,
-    searched: isSupplyLocker,
-    searchProgress: isSupplyLocker ? 1 : 0,
+    searched: false,
+    searchProgress: 0,
     crashed: false,
-    containsRucksack: rucksackResource ? createRucksack(rucksackResource, 1) : null,
     items,
-    isSupplyLocker,
   };
 }
 
@@ -161,39 +156,56 @@ export function generateNeighborhood(): WorldData {
   ];
 
   const specs: BuildingSpec[] = [
-    // 1. Oakwood House (Home Base) - West Center
+    // 1. Northgate Safehouse (NW Starting Point)
     {
-      id: 'home_base',
-      name: 'Oakwood House (Home Base)',
-      kind: 'home',
+      id: 'start_safehouse',
+      name: 'Northgate Safehouse',
+      kind: 'start',
+      x: 140,
+      y: 120,
+      w: 320,
+      h: 240,
+      floorColor: '#3a3026',
+      roofColor: '#2d3a34',
+      roofLabel: 'NORTHGATE SAFEHOUSE — START',
+      doors: [
+        { side: 'south', offset: 130, width: 64 },
+        { side: 'east', offset: 90, width: 60 },
+      ],
+    },
+    // 2. Oakwood House (Lootable House) - West Center
+    {
+      id: 'oakwood_house',
+      name: 'Oakwood House',
+      kind: 'house',
       x: 220,
       y: 1330,
       w: 380,
       h: 320,
       floorColor: '#3a3026',
-      roofColor: '#2d3a34',
-      roofLabel: 'HOME BASE — OAKWOOD HOUSE',
-      safeRadius: 290,
+      roofColor: '#3b332d',
+      roofLabel: 'OAKWOOD HOUSE',
       doors: [
         { side: 'north', offset: 155, width: 64 },
         { side: 'east', offset: 130, width: 60 },
       ],
     },
-    // 2. Valley Mart (Grocery) - NW
+    // 3. Valley Mart (Grocery) - NW South of Safehouse
     {
       id: 'valley_mart',
       name: 'Valley Mart Grocery',
       kind: 'grocery',
-      x: 200,
-      y: 340,
-      w: 440,
-      h: 360,
+      x: 220,
+      y: 500,
+      w: 420,
+      h: 340,
       floorColor: '#353b40',
       roofColor: '#2c3d46',
       roofLabel: 'VALLEY MART',
       doors: [
-        { side: 'south', offset: 180, width: 76 },
-        { side: 'east', offset: 140, width: 64 },
+        { side: 'north', offset: 165, width: 68 },
+        { side: 'south', offset: 170, width: 74 },
+        { side: 'east', offset: 135, width: 64 },
       ],
     },
     // 3. Pine Creek Clinic - North Center
@@ -455,7 +467,7 @@ export function generateNeighborhood(): WorldData {
       roofAlpha: 1,
       roofLabel: spec.roofLabel,
       containers: [],
-      cleared: spec.kind === 'home',
+      cleared: false,
       safeRadius: spec.safeRadius,
     });
   }
@@ -463,8 +475,8 @@ export function generateNeighborhood(): WorldData {
   // Interior partition walls
   const interiorWalls: Rect[] = [
     { x: 236, y: 1475, w: 150, h: 14 },
-    { x: 320, y: 440, w: 180, h: 18 },
-    { x: 320, y: 535, w: 180, h: 18 },
+    { x: 320, y: 600, w: 180, h: 18 },
+    { x: 320, y: 695, w: 180, h: 18 },
     { x: 1255, y: 366, w: 14, h: 175 },
     { x: 2620, y: 1296, w: 14, h: 190 },
     // Old Mill pillars
@@ -484,165 +496,189 @@ export function generateNeighborhood(): WorldData {
   ];
   walls.push(...interiorWalls);
 
-  // Containers across all 16 buildings
+  // Containers across all buildings
   const containers: Container[] = [
-    // 1. Home Base
-    makeContainer('c_home_locker', 'home_base', 'Supply Locker', 290, 1400, 64, 34, 'mixed', null, [], true),
-    makeContainer('c_home_pantry', 'home_base', 'Kitchen Pantry', 515, 1385, 52, 34, 'food', null, [
+    // 1. Northgate Safehouse (NW Start)
+    makeContainer('c_start_1', 'start_safehouse', 'Emergency Kit', 200, 175, 50, 32, 'meds', [
+      { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
-      { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
+    ]),
+    makeContainer('c_start_2', 'start_safehouse', 'Wall Rack', 390, 175, 54, 32, 'ammo', [
+      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+      { kind: 'ammo', count: 6, label: '9mm Ammo x6' },
+    ]),
+    makeContainer('c_start_3', 'start_safehouse', 'Entry Bench', 390, 315, 56, 32, 'weapons', [
+      { kind: 'melee', weaponId: 'crowbar', label: 'Heavy Crowbar' },
+      { kind: 'consumable', consumable: 'molotov', count: 1, label: 'Molotov x1' },
     ]),
 
-    // 2. Valley Mart
-    makeContainer('c_mart_1', 'valley_mart', 'Produce Shelf', 275, 405, 58, 32, 'food', 'food', [
+    // 2. Oakwood House
+    makeContainer('c_oak_1', 'oakwood_house', 'Hallway Closet', 290, 1400, 56, 34, 'weapons', [
+      { kind: 'melee', weaponId: 'machete', label: 'Sawback Machete' },
+      { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
+    ]),
+    makeContainer('c_oak_2', 'oakwood_house', 'Kitchen Pantry', 515, 1385, 52, 34, 'food', [
+      { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
+      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+    ]),
+
+    // 3. Valley Mart
+    makeContainer('c_mart_1', 'valley_mart', 'Produce Shelf', 285, 560, 58, 32, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
     ]),
-    makeContainer('c_mart_2', 'valley_mart', 'Canned Goods', 540, 415, 58, 32, 'food', 'food', [
+    makeContainer('c_mart_2', 'valley_mart', 'Canned Goods', 555, 570, 58, 32, 'food', [
       { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
       { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks x1' },
     ]),
-    makeContainer('c_mart_3', 'valley_mart', 'Back Counter', 555, 610, 52, 36, 'mixed', null, [
+    makeContainer('c_mart_3', 'valley_mart', 'Back Counter', 565, 760, 52, 36, 'mixed', [
       { kind: 'ammo', count: 10, label: '9mm Ammo x10' },
       { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
 
-    // 3. Pine Clinic
-    makeContainer('c_clinic_1', 'pine_clinic', 'Med Cabinet', 1140, 410, 54, 32, 'meds', 'meds', [
+    // 4. Pine Clinic
+    makeContainer('c_clinic_1', 'pine_clinic', 'Med Cabinet', 1140, 410, 54, 32, 'meds', [
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
     ]),
-    makeContainer('c_clinic_2', 'pine_clinic', 'Trauma Locker', 1365, 415, 54, 34, 'meds', 'meds', [
+    makeContainer('c_clinic_2', 'pine_clinic', 'Trauma Locker', 1365, 415, 54, 34, 'meds', [
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
       { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
     ]),
-    makeContainer('c_clinic_3', 'pine_clinic', 'Reception Desk', 1150, 595, 58, 32, 'mixed', null, [
+    makeContainer('c_clinic_3', 'pine_clinic', 'Reception Desk', 1150, 595, 58, 32, 'mixed', [
       { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks x1' },
       { kind: 'ammo', count: 8, label: 'Rounds x8' },
     ]),
 
-    // 4. Miller's Hardware
-    makeContainer('c_hw_1', 'millers_hardware', 'Lumber Rack', 1790, 585, 56, 38, 'materials', 'materials', [
+    // 5. Miller's Hardware
+    makeContainer('c_hw_1', 'millers_hardware', 'Lumber Rack', 1790, 585, 56, 38, 'materials', [
       { kind: 'melee', weaponId: 'machete', label: 'Sawback Machete' },
+      { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks x1' },
     ]),
-    makeContainer('c_hw_2', 'millers_hardware', 'Tool Chest', 1625, 610, 54, 34, 'materials', 'materials', [
+    makeContainer('c_hw_2', 'millers_hardware', 'Tool Chest', 1625, 610, 54, 34, 'materials', [
       { kind: 'melee', weaponId: 'fire_axe', label: 'Firefighter Axe' },
       { kind: 'consumable', consumable: 'molotov', count: 1, label: 'Molotov x1' },
     ]),
-    makeContainer('c_hw_3', 'millers_hardware', 'Work Bench', 1780, 775, 58, 34, 'ammo', null, [
+    makeContainer('c_hw_3', 'millers_hardware', 'Work Bench', 1780, 775, 58, 34, 'ammo', [
       { kind: 'ammo', count: 12, label: 'Rounds x12' },
       { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
     ]),
 
-    // 5. Maple Residence
-    makeContainer('c_maple_1', 'house_maple', 'Kitchen Fridge', 1350, 1320, 44, 42, 'food', 'food', [
+    // 6. Maple Residence
+    makeContainer('c_maple_1', 'house_maple', 'Kitchen Fridge', 1350, 1320, 44, 42, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
+      { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
     ]),
-    makeContainer('c_maple_2', 'house_maple', 'Bedroom Dresser', 1175, 1455, 56, 32, 'weapons', null, [
+    makeContainer('c_maple_2', 'house_maple', 'Bedroom Dresser', 1175, 1455, 56, 32, 'weapons', [
       { kind: 'melee', weaponId: 'crowbar', label: 'Heavy Crowbar' },
       { kind: 'ammo', count: 10, label: 'Rounds x10' },
     ]),
 
-    // 6. Red Star Fuel
-    makeContainer('c_gas_1', 'red_star_fuel', 'Fuel Drum Rack', 1775, 1395, 52, 38, 'fuel', 'fuel', [
+    // 7. Red Star Fuel
+    makeContainer('c_gas_1', 'red_star_fuel', 'Fuel Drum Rack', 1775, 1395, 52, 38, 'fuel', [
       { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
     ]),
-    makeContainer('c_gas_2', 'red_star_fuel', 'Checkout Counter', 1610, 1525, 64, 34, 'mixed', 'fuel', [
+    makeContainer('c_gas_2', 'red_star_fuel', 'Checkout Counter', 1610, 1525, 64, 34, 'mixed', [
       { kind: 'consumable', consumable: 'firecracker', count: 3, label: 'Firecrackers x3' },
       { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks x1' },
     ]),
 
-    // 7. Old Mill
-    makeContainer('c_mill_1', 'old_mill', 'Military Crate', 2825, 340, 62, 36, 'ammo', 'ammo', [
-      { kind: 'ammo', count: 24, label: 'Rounds x24' },
+    // 8. Old Mill
+    makeContainer('c_mill_1', 'old_mill', 'Military Crate', 2825, 340, 62, 36, 'ammo', [
+      { kind: 'ranged', weaponId: 'service_rifle', label: '5.56 Service Carbine' },
+      { kind: 'ammo', count: 20, label: '5.56 Rounds x20' },
       { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
     ]),
-    makeContainer('c_mill_2', 'old_mill', 'Medical Drop', 2495, 640, 58, 34, 'meds', 'meds', [
+    makeContainer('c_mill_2', 'old_mill', 'Medical Drop', 2495, 640, 58, 34, 'meds', [
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
     ]),
 
-    // 8. Sheriff Substation
-    makeContainer('c_pol_1', 'sheriff_substation', 'Gun Locker', 2720, 1345, 64, 36, 'ammo', 'ammo', [
+    // 9. Sheriff Substation
+    makeContainer('c_pol_1', 'sheriff_substation', 'Gun Locker', 2720, 1345, 64, 36, 'ammo', [
       { kind: 'ranged', weaponId: 'pump_shotgun', label: '12G Pump Shotgun' },
-      { kind: 'ammo', count: 18, label: 'Shells/Rounds x18' },
+      { kind: 'ammo', count: 14, label: '12g Shells x14' },
     ]),
-    makeContainer('c_pol_2', 'sheriff_substation', 'Evidence Cage', 2725, 1525, 60, 36, 'ammo', 'ammo', [
+    makeContainer('c_pol_2', 'sheriff_substation', 'Evidence Cage', 2725, 1525, 60, 36, 'ammo', [
       { kind: 'ranged', weaponId: 'carbine_22', label: '.22 Prepper Carbine' },
-      { kind: 'ammo', count: 20, label: 'Rounds x20' },
+      { kind: 'ammo', count: 18, label: '.22 Rounds x18' },
     ]),
-    makeContainer('c_pol_3', 'sheriff_substation', 'Duty Desk', 2485, 1345, 56, 34, 'meds', null, [
+    makeContainer('c_pol_3', 'sheriff_substation', 'Duty Desk', 2485, 1345, 56, 34, 'meds', [
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
       { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
 
-    // 9. Cedar Auto Shop
-    makeContainer('c_auto_1', 'cedar_auto', 'Oil Drum Bay', 4135, 445, 56, 36, 'fuel', 'fuel', [
+    // 10. Cedar Auto Shop
+    makeContainer('c_auto_1', 'cedar_auto', 'Oil Drum Bay', 4135, 445, 56, 36, 'fuel', [
       { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
       { kind: 'melee', weaponId: 'crowbar', label: 'Heavy Crowbar' },
     ]),
-    makeContainer('c_auto_2', 'cedar_auto', 'Parts Rack', 3890, 620, 58, 34, 'materials', 'materials', [
+    makeContainer('c_auto_2', 'cedar_auto', 'Parts Rack', 3890, 620, 58, 34, 'materials', [
       { kind: 'ammo', count: 12, label: 'Rounds x12' },
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
     ]),
 
-    // 10. Riverside Pharmacy
-    makeContainer('c_pharm_1', 'riverside_pharmacy', 'Dispensary Safe', 4145, 1390, 56, 36, 'meds', 'meds', [
+    // 11. Riverside Pharmacy
+    makeContainer('c_pharm_1', 'riverside_pharmacy', 'Dispensary Safe', 4145, 1390, 56, 36, 'meds', [
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
     ]),
-    makeContainer('c_pharm_2', 'riverside_pharmacy', 'Front Shelf', 3930, 1555, 58, 32, 'food', null, [
+    makeContainer('c_pharm_2', 'riverside_pharmacy', 'Front Shelf', 3930, 1555, 58, 32, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
       { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
 
-    // 11. Ranger Cabin
-    makeContainer('c_ranger_1', 'ranger_cabin', 'Gear Locker', 530, 1945, 56, 34, 'materials', 'materials', [
+    // 12. Ranger Cabin
+    makeContainer('c_ranger_1', 'ranger_cabin', 'Gear Locker', 530, 1945, 56, 34, 'materials', [
       { kind: 'melee', weaponId: 'fire_axe', label: 'Firefighter Axe' },
       { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
-    makeContainer('c_ranger_2', 'ranger_cabin', 'Supply Trunk', 345, 2090, 54, 34, 'mixed', 'food', [
+    makeContainer('c_ranger_2', 'ranger_cabin', 'Supply Trunk', 345, 2090, 54, 34, 'mixed', [
       { kind: 'ammo', count: 12, label: 'Rounds x12' },
+      { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks x1' },
     ]),
 
-    // 12. Elmwood Cottage
-    makeContainer('c_elm_1', 'elmwood_cottage', 'Pantry Cabinet', 515, 2725, 52, 34, 'food', 'food', [
+    // 13. Elmwood Cottage
+    makeContainer('c_elm_1', 'elmwood_cottage', 'Pantry Cabinet', 515, 2725, 52, 34, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
       { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
     ]),
 
-    // 13. St. Jude Urgent Care
-    makeContainer('c_jude_1', 'st_jude_clinic', 'ER Supply Cart', 1225, 2735, 54, 34, 'meds', 'meds', [
+    // 14. St. Jude Urgent Care
+    makeContainer('c_jude_1', 'st_jude_clinic', 'ER Supply Cart', 1225, 2735, 54, 34, 'meds', [
       { kind: 'consumable', consumable: 'bandage', count: 3, label: 'Bandage x3' },
     ]),
-    makeContainer('c_jude_2', 'st_jude_clinic', 'Quarantine Fridge', 1485, 2890, 54, 36, 'meds', 'meds', [
+    makeContainer('c_jude_2', 'st_jude_clinic', 'Quarantine Fridge', 1485, 2890, 54, 36, 'meds', [
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
-      { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks x1' },
+      { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
     ]),
 
-    // 14. Valley Gun & Pawn
-    makeContainer('c_pawn_1', 'valley_gun_pawn', 'Display Case', 2710, 2710, 62, 34, 'ammo', 'ammo', [
+    // 15. Valley Gun & Pawn
+    makeContainer('c_pawn_1', 'valley_gun_pawn', 'Display Case', 2710, 2710, 62, 34, 'ammo', [
       { kind: 'ranged', weaponId: 'pump_shotgun', label: '12G Pump Shotgun' },
-      { kind: 'ammo', count: 16, label: 'Rounds x16' },
+      { kind: 'ammo', count: 14, label: '12g Shells x14' },
     ]),
-    makeContainer('c_pawn_2', 'valley_gun_pawn', 'Back Safe', 2520, 2875, 56, 36, 'weapons', 'materials', [
+    makeContainer('c_pawn_2', 'valley_gun_pawn', 'Back Safe', 2520, 2875, 56, 36, 'weapons', [
       { kind: 'melee', weaponId: 'machete', label: 'Sawback Machete' },
-      { kind: 'ranged', weaponId: 'carbine_22', label: '.22 Prepper Carbine' },
+      { kind: 'ranged', weaponId: 'smg_9mm', label: '9mm Tactical SMG' },
+      { kind: 'ammo', count: 16, label: '9mm Ammo x16' },
     ]),
 
-    // 15. Southside Diner
-    makeContainer('c_diner_1', 'southside_diner', 'Walk-In Cooler', 3240, 2730, 56, 36, 'food', 'food', [
+    // 16. Southside Diner
+    makeContainer('c_diner_1', 'southside_diner', 'Walk-In Cooler', 3240, 2730, 56, 36, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 3, label: 'Trail Snacks x3' },
       { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
-    makeContainer('c_diner_2', 'southside_diner', 'Kitchen Counter', 3055, 2890, 58, 32, 'fuel', 'fuel', [
-      { kind: 'consumable', consumable: 'molotov', count: 1, label: 'Molotov x1' },
+    makeContainer('c_diner_2', 'southside_diner', 'Kitchen Counter', 3055, 2890, 58, 32, 'fuel', [
+      { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
+      { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
     ]),
 
-    // 16. Harbor Freight Depot
-    makeContainer('c_depot_1', 'harbor_depot', 'Spec-Ops Crate', 4240, 2665, 62, 36, 'ammo', 'ammo', [
-      { kind: 'ammo', count: 28, label: 'Rounds x28' },
+    // 17. Harbor Freight Depot
+    makeContainer('c_depot_1', 'harbor_depot', 'Spec-Ops Crate', 4240, 2665, 62, 36, 'ammo', [
+      { kind: 'ranged', weaponId: 'service_rifle', label: '5.56 Service Carbine' },
+      { kind: 'ammo', count: 24, label: '5.56 Rounds x24' },
       { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
     ]),
-    makeContainer('c_depot_2', 'harbor_depot', 'Hazmat Locker', 3890, 2965, 58, 34, 'meds', 'meds', [
+    makeContainer('c_depot_2', 'harbor_depot', 'Hazmat Locker', 3890, 2965, 58, 34, 'meds', [
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
     ]),
@@ -745,7 +781,7 @@ export function generateNeighborhood(): WorldData {
     { x: 1080, y: 1550, w: 360, h: 12 },
     { x: 2360, y: 220, w: 620, h: 12 },
     { x: 3760, y: 2540, w: 620, h: 12 },
-    { x: 3760, y: 3100, w: 620, h: 12 },
+    { x: 3760, y: 3100, w: 460, h: 12 },
   ];
 
   // Parked vehicles across the expanded valley
@@ -770,7 +806,7 @@ export function generateNeighborhood(): WorldData {
   const bushes: BushProp[] = [
     { pos: { x: 520, y: 1255 }, radius: 28 },
     { pos: { x: 660, y: 840 }, radius: 30 },
-    { pos: { x: 350, y: 780 }, radius: 28 },
+    { pos: { x: 350, y: 890 }, radius: 28 },
     { pos: { x: 985, y: 830 }, radius: 32 },
     { pos: { x: 1030, y: 1245 }, radius: 28 },
     { pos: { x: 1410, y: 840 }, radius: 30 },
@@ -795,7 +831,7 @@ export function generateNeighborhood(): WorldData {
 
   // Trees
   const trees: TreeProp[] = [
-    { pos: { x: 100, y: 220 }, trunkRadius: 14, canopyRadius: 46 },
+    { pos: { x: 80, y: 440 }, trunkRadius: 14, canopyRadius: 46 },
     { pos: { x: 120, y: 680 }, trunkRadius: 15, canopyRadius: 50 },
     { pos: { x: 110, y: 1200 }, trunkRadius: 14, canopyRadius: 48 },
     { pos: { x: 105, y: 1830 }, trunkRadius: 16, canopyRadius: 54 },
@@ -836,9 +872,25 @@ export function generateNeighborhood(): WorldData {
     { pos: { x: 725, y: 2280 }, radius: 175, color: 'rgba(255, 196, 120, 0.36)', flickerOffset: 1.4 },
     { pos: { x: 2010, y: 2280 }, radius: 185, color: 'rgba(255, 196, 120, 0.4)', flickerOffset: 3.9 },
     { pos: { x: 3440, y: 2280 }, radius: 185, color: 'rgba(255, 196, 120, 0.38)', flickerOffset: 0.6 },
-    // Home Base safe lantern
-    { pos: { x: 390, y: 1470 }, radius: 220, color: 'rgba(130, 225, 165, 0.42)', flickerOffset: 0 },
+    // Northgate Safehouse porch lantern (NW Start)
+    { pos: { x: 300, y: 385 }, radius: 185, color: 'rgba(255, 205, 130, 0.42)', flickerOffset: 0 },
+    // Southport Evac Helipad floodlights (SE Extraction)
+    { pos: { x: 4370, y: 3230 }, radius: 210, color: 'rgba(52, 211, 153, 0.42)', flickerOffset: 0 },
+    { pos: { x: 4590, y: 3410 }, radius: 210, color: 'rgba(52, 211, 153, 0.42)', flickerOffset: 0.7 },
   ];
+
+  const extractionZone: ExtractionZone = {
+    id: 'evac_southport',
+    name: 'Southport Evac Helipad',
+    pos: { x: 4480, y: 3320 },
+    radius: 105,
+    interactRadius: 95,
+    state: 'idle',
+    signalProgress: 0,
+    holdDuration: 25,
+    holdTimer: 25,
+    nextWaveTimer: 0,
+  };
 
   // 2 Plague Hearts across North-East and South-East
   const plagueHearts: PlagueHeart[] = [
@@ -884,6 +936,7 @@ export function generateNeighborhood(): WorldData {
     streetLamps,
     plagueHearts,
     vantagePoints,
-    homeSpawn: { x: 420, y: 1495 },
+    startSpawn: { x: 295, y: 245 },
+    extractionZone,
   };
 }

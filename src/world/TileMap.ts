@@ -4,6 +4,7 @@ import type {
   BushProp,
   Container,
   Door,
+  ExtractionZone,
   PlagueHeart,
   Rect,
   StreetLamp,
@@ -32,7 +33,8 @@ export interface WorldData {
   streetLamps: StreetLamp[];
   plagueHearts: PlagueHeart[];
   vantagePoints: VantagePoint[];
-  homeSpawn: { x: number; y: number };
+  startSpawn: { x: number; y: number };
+  extractionZone: ExtractionZone;
 }
 
 export function renderTerrainLayer(
@@ -122,25 +124,6 @@ export function renderTerrainLayer(
   const clinicPat = assets.getPattern(ctx, 'clinic_floor');
 
   for (const b of world.buildings) {
-    if (b.safeRadius && b.kind === 'home') {
-      ctx.save();
-      ctx.beginPath();
-      ctx.arc(
-        b.bounds.x + b.bounds.w * 0.5,
-        b.bounds.y + b.bounds.h * 0.5,
-        b.safeRadius,
-        0,
-        Math.PI * 2,
-      );
-      ctx.fillStyle = 'rgba(72, 169, 107, 0.06)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(98, 209, 134, 0.36)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([10, 8]);
-      ctx.stroke();
-      ctx.restore();
-    }
-
     const useClinic =
       b.kind === 'clinic' || b.kind === 'grocery' || b.kind === 'police' || b.kind === 'gas';
     const floorPat = useClinic ? clinicPat : woodPat;

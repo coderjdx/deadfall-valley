@@ -29,13 +29,13 @@ export class MapModal {
           <canvas id="tactical-map-canvas" width="840" height="630"></canvas>
         </div>
         <div class="map-legend">
-          <span><i style="background:#34d399"></i>Home Base / Civilians</span>
-          <span><i style="background:#38bdf8"></i>Military FOB</span>
+          <span><i style="background:#10b981"></i>Evac / Start</span>
+          <span><i style="background:#38bdf8"></i>Military</span>
           <span><i style="background:#f59e0b"></i>Unsurveyed Tower</span>
           <span><i style="background:#2dd4bf"></i>Surveyed Tower</span>
           <span><i style="background:#facc15"></i>Loot</span>
           <span><i style="background:#e11d48"></i>Plague Heart</span>
-          <span><i style="background:#ef4444"></i>Hostile Militia</span>
+          <span><i style="background:#ef4444"></i>Hostile</span>
           <span><i style="background:#e2e8f0"></i>You</span>
         </div>
       </div>
@@ -75,10 +75,23 @@ export class MapModal {
     timeSeconds = 0,
   ): void {
     const explored = fog.getExploredPercent();
+    const ez = world.extractionZone;
+    const evacDx = ez.pos.x - player.pos.x;
+    const evacDy = ez.pos.y - player.pos.y;
+    const evacM = Math.max(0, Math.round(Math.hypot(evacDx, evacDy) / 10));
+    const ns = evacDy > 140 ? 'S' : evacDy < -140 ? 'N' : '';
+    const ew = evacDx > 140 ? 'E' : evacDx < -140 ? 'W' : '';
+    const evacLabel =
+      ez.state === 'ready' || ez.state === 'extracted'
+        ? 'EVAC READY!'
+        : ez.state === 'holding'
+          ? `HOLDING (${Math.ceil(ez.holdTimer)}s)`
+          : `${evacM}m ${ns}${ew}`.trim();
+
     this.statsEl.innerHTML = `
       <span class="map-stat-pill">Explored: <strong>${explored}%</strong></span>
-      <span class="map-stat-pill teal">Vantage Points: <strong>${community.vantagePointsSurveyed} / ${community.vantagePointsTotal}</strong></span>
-      <span class="map-stat-pill danger">Plague Hearts: <strong>${community.plagueHeartsRemaining}</strong></span>
+      <span class="map-stat-pill teal">Evac: <strong>${evacLabel}</strong></span>
+      <span class="map-stat-pill">Towers: <strong>${community.vantagePointsSurveyed} / ${community.vantagePointsTotal}</strong></span>
     `;
 
     const ctx = this.ctx;
@@ -134,7 +147,7 @@ export class MapModal {
       if (!revealed) continue;
 
       ctx.fillStyle =
-        b.kind === 'home'
+        b.kind === 'start'
           ? '#2c6b4d'
           : b.kind === 'warehouse'
             ? '#70242c'
@@ -142,7 +155,7 @@ export class MapModal {
               ? '#334155'
               : '#4b5563';
       ctx.fillRect(b.bounds.x * sx, b.bounds.y * sy, b.bounds.w * sx, b.bounds.h * sy);
-      ctx.strokeStyle = b.kind === 'home' ? '#6ee7b7' : '#94a3b8';
+      ctx.strokeStyle = b.kind === 'start' ? '#6ee7b7' : '#94a3b8';
       ctx.lineWidth = 1;
       ctx.strokeRect(b.bounds.x * sx, b.bounds.y * sy, b.bounds.w * sx, b.bounds.h * sy);
 
@@ -156,7 +169,7 @@ export class MapModal {
     // Unsearched containers in revealed areas
     ctx.fillStyle = '#facc15';
     for (const c of world.containers) {
-      if (c.searched || c.isSupplyLocker) continue;
+      if (c.searched) continue;
       if (!fog.isRevealed(c.pos.x, c.pos.y)) continue;
       ctx.beginPath();
       ctx.arc(c.pos.x * sx, c.pos.y * sy, 2.5, 0, Math.PI * 2);
@@ -262,16 +275,38 @@ export class MapModal {
       ctx.stroke();
     }
 
-    // Home Base beacon
-    const home = world.buildings.find((b) => b.kind === 'home');
-    if (home) {
-      const hx = (home.bounds.x + home.bounds.w * 0.5) * sx;
-      const hy = (home.bounds.y + home.bounds.h * 0.5) * sy;
-      ctx.fillStyle = '#34d399';
-      ctx.beginPath();
-      ctx.arc(hx, hy, 5, 0, Math.PI * 2);
-      ctx.fill();
-    }
+    // NW Start beacon
+    const startX = world.startSpawn.x * sx;
+    const startY = world.startSpawn.y * sy;
+    ctx.save();
+    ctx.fillStyle = '#34d399';
+    ctx.beginPath();
+    ctx.arc(startX, startY, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.font = '700 8px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#a7f3d0';
+    ctx.fillText('START', startX, startY - 8);
+
+    // SE Extraction Helipad beacon ABOVE Fog of War
+    const ex = ez.pos.x * sx;
+    const ey = ez.pos.y * sy;
+    ctx.strokeStyle = `rgba(16, 185, 129, ${(0.45 + pulse * 0.5).toFixed(2)})`;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(ex, ey, 8 + pulse * 6, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = '#10b981';
+    ctx.fillRect(ex - 6, ey - 6, 12, 12);
+    ctx.strokeStyle = '#ecfdf5';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(ex - 6, ey - 6, 12, 12);
+
+    ctx.font = '800 9px Inter, sans-serif';
+    ctx.fillStyle = '#6ee7b7';
+    ctx.fillText('EVAC', ex, ey - 10);
+    ctx.restore();
 
     // Player directional arrow
     ctx.save();

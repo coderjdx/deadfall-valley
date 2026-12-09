@@ -817,8 +817,9 @@ export class CombatSystem {
 
     if (type === 'snacks') {
       player.consumables.snacks -= 1;
+      player.fatigueCap = Math.min(player.maxStamina, player.fatigueCap + 22);
       player.stamina = Math.min(player.fatigueCap, player.stamina + 58);
-      particles.addFloatingText(player.pos, '+58 STAMINA', '#90be6d');
+      particles.addFloatingText(player.pos, '+58 STAMINA • -FATIGUE', '#90be6d');
       sound.playDeposit();
       return true;
     }

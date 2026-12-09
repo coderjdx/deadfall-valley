@@ -1,5 +1,4 @@
-import { getBaseRestPlagueCure } from '../data/baseUpgrades';
-import { cloneMelee, cloneRanged, RESOURCE_META } from '../data/catalog';
+import { cloneMelee, cloneRanged } from '../data/catalog';
 import type { SoundEngine } from '../audio/SoundEngine';
 import { dist, hasLineOfSight } from '../engine/Physics';
 import type { FogOfWar } from './FogOfWar';
@@ -12,9 +11,9 @@ import {
 } from '../data/skills';
 import type {
   Building,
-  CommunityState,
   Container,
   Door,
+  ExtractionZone,
   PlagueHeart,
   Segment,
   SkillId,
@@ -24,7 +23,7 @@ import type {
 } from '../types/game';
 
 export interface InteractionPrompt {
-  kind: 'door' | 'container' | 'rucksack_swap' | 'locker' | 'vantage' | 'npc';
+  kind: 'door' | 'container' | 'vantage' | 'npc' | 'extract';
   pos: { x: number; y: number };
   label: string;
   subLabel?: string;
@@ -108,6 +107,7 @@ export class ScavengeSystem {
     containers: Container[],
     doors: Door[],
     vantagePoints: VantagePoint[],
+    extractionZone: ExtractionZone,
     isFastHeld: boolean,
     inputMode: 'desktop' | 'touch' | 'gamepad' = 'desktop',
     solidSegments: Segment[] = [],
@@ -115,6 +115,32 @@ export class ScavengeSystem {
   ): InteractionPrompt | null {
     const touchMode = inputMode === 'touch';
     const gpMode = inputMode === 'gamepad';
+
+    if (dist(player.pos, extractionZone.pos) <= extractionZone.interactRadius) {
+      if (extractionZone.state === 'idle') {
+        return {
+          kind: 'extract',
+          pos: { x: extractionZone.pos.x, y: extractionZone.pos.y - 38 },
+          label: touchMode
+            ? 'Hold EVAC to Signal Extraction'
+            : gpMode
+              ? 'Hold [A] Signal Extraction'
+              : 'Hold [E] Signal Extraction',
+          subLabel: 'Fires signal flare — hold 25s until evac arrives!',
+          progress: extractionZone.signalProgress,
+        };
+      }
+      if (extractionZone.state === 'holding') {
+        return {
+          kind: 'extract',
+          pos: { x: extractionZone.pos.x, y: extractionZone.pos.y - 38 },
+          label: `EVAC INBOUND — HOLD OUT (${Math.ceil(extractionZone.holdTimer)}s)`,
+          subLabel: 'Defend the Southport Helipad!',
+          progress: 1 - extractionZone.holdTimer / Math.max(1, extractionZone.holdDuration),
+        };
+      }
+    }
+
     const vantage = this.getNearestVantage(player, vantagePoints, solidSegments);
     if (vantage) {
       return {
@@ -136,30 +162,6 @@ export class ScavengeSystem {
 
     const container = this.getNearestContainer(player, containers, solidSegments);
     if (container) {
-      if (container.isSupplyLocker) {
-        return {
-          kind: 'locker',
-          pos: { x: container.pos.x, y: container.pos.y - 26 },
-          label: player.rucksack
-            ? touchMode
-              ? `Tap DEPOSIT (${player.rucksack.label})`
-              : gpMode
-                ? `[A] Deposit ${player.rucksack.label}`
-                : `[E] Deposit ${player.rucksack.label}`
-            : touchMode
-              ? 'Tap REST & Resupply'
-              : gpMode
-                ? '[Y] Rest & Resupply'
-                : '[H] Rest & Resupply',
-          subLabel: player.rucksack
-            ? touchMode
-              ? 'Tap REST to Heal & Resupply'
-              : gpMode
-                ? '[Y] Rest & Resupply'
-                : '[H] Rest & Resupply'
-            : 'Safe Zone Supply Locker',
-        };
-      }
       if (!container.searched) {
         if (container.isBodyLoot) {
           const preview = container.items.map((i) => i.label).slice(0, 2).join(' • ');
@@ -200,23 +202,6 @@ export class ScavengeSystem {
           fastSearch: isFastHeld,
         };
       }
-      if (container.containsRucksack) {
-        return {
-          kind: 'rucksack_swap',
-          pos: { x: container.pos.x, y: container.pos.y - 24 },
-          label: player.rucksack
-            ? touchMode
-              ? `Tap SWAP for ${container.containsRucksack.label}`
-              : gpMode
-                ? `[A] Swap for ${container.containsRucksack.label}`
-                : `[E] Swap for ${container.containsRucksack.label}`
-            : touchMode
-              ? `Tap SWAP to Take ${container.containsRucksack.label}`
-              : gpMode
-                ? `[A] Take ${container.containsRucksack.label}`
-                : `[E] Take ${container.containsRucksack.label}`,
-        };
-      }
     }
 
     const door = this.getNearestDoor(player, doors, doorLosSegments);
@@ -246,11 +231,11 @@ export class ScavengeSystem {
   public update(
     dt: number,
     player: Survivor,
-    community: CommunityState,
     buildings: Building[],
     containers: Container[],
     doors: Door[],
     vantagePoints: VantagePoint[],
+    extractionZone: ExtractionZone,
     plagueHearts: PlagueHeart[],
     fog: FogOfWar,
     zombies: Zombie[],
@@ -261,15 +246,33 @@ export class ScavengeSystem {
     ePressed: boolean,
     eHeld: boolean,
     shiftHeld: boolean,
-    hPressed: boolean,
     nowSeconds: number,
     onVantageSurveyed: (vp: VantagePoint, stats: SurveyDiscoveryStats) => void,
+    onExtractionSignaled?: () => void,
     onProgressChanged?: () => void,
     onSkillXp?: (skill: SkillId, xp: number) => void,
     doorLosSegments: Segment[] = [],
   ): void {
     player.isSearching = false;
     player.isFastSearching = false;
+
+    if (
+      extractionZone.state === 'idle' &&
+      dist(player.pos, extractionZone.pos) <= extractionZone.interactRadius &&
+      eHeld
+    ) {
+      player.isSearching = true;
+      extractionZone.signalProgress = Math.min(1, extractionZone.signalProgress + dt / 1.6);
+      this.searchAudioTimer -= dt;
+      if (this.searchAudioTimer <= 0) {
+        this.searchAudioTimer = 0.34;
+        sound.playSearchTick(false);
+      }
+      if (extractionZone.signalProgress >= 1) {
+        onExtractionSignaled?.();
+      }
+      return;
+    }
 
     const vantage = this.getNearestVantage(player, vantagePoints, segments);
     if (vantage && eHeld) {
@@ -298,61 +301,8 @@ export class ScavengeSystem {
 
     const container = this.getNearestContainer(player, containers, segments);
 
-    if (container && container.isSupplyLocker) {
-      if (ePressed && player.rucksack) {
-        const res = player.rucksack.resource;
-        community.resources[res] += player.rucksack.amount;
-        const meta = RESOURCE_META[res];
-        particles.addFloatingText(
-          player.pos,
-          `+${player.rucksack.amount} ${meta.short} DEPOSITED`,
-          meta.color,
-        );
-        player.rucksack = null;
-        sound.playDeposit();
-        onProgressChanged?.();
-        return;
-      }
-      if (hPressed) {
-        player.fatigueCap = player.maxStamina;
-        player.hp = player.maxHp;
-        player.stamina = player.maxStamina;
-        const plagueCure = getBaseRestPlagueCure(community.baseUpgrades);
-        player.plagueInfection = Math.max(0, player.plagueInfection - plagueCure);
-        let msg = 'RESTED & HEALED';
-        if ((community.baseUpgrades.workshop ?? 0) >= 1) {
-          player.meleeWeapon.durability = player.meleeWeapon.maxDurability;
-          msg = 'RESTED & REPAIRED';
-        }
-        if (player.ammoReserve < 18 && community.resources.ammo > 0) {
-          community.resources.ammo -= 1;
-          player.ammoReserve += 12;
-          msg = 'RESTED +12 AMMO';
-        }
-        particles.addFloatingText(player.pos, msg, '#6ee7b7');
-        sound.playDeposit();
-        onProgressChanged?.();
-        return;
-      }
-    }
-
-    // Rucksack pickup / swap on already searched container
-    if (container && container.searched && container.containsRucksack && ePressed) {
-      const prev = player.rucksack;
-      player.rucksack = container.containsRucksack;
-      container.containsRucksack = prev;
-      particles.addFloatingText(
-        player.pos,
-        `EQUIPPED ${player.rucksack.label.toUpperCase()}`,
-        RESOURCE_META[player.rucksack.resource].color,
-      );
-      sound.playDeposit();
-      onProgressChanged?.();
-      return;
-    }
-
     // Door toggle on single E press when not actively starting/finishing a container
-    if (ePressed && (!container || container.isSupplyLocker || container.searched)) {
+    if (ePressed && (!container || container.searched)) {
       const door = this.getNearestDoor(player, doors, doorLosSegments);
       if (door) {
         door.isOpen = !door.isOpen;
@@ -364,7 +314,7 @@ export class ScavengeSystem {
     }
 
     // Hold E to search container
-    if (container && !container.isSupplyLocker && !container.searched && eHeld) {
+    if (container && !container.searched && eHeld) {
       const fast = !container.isBodyLoot && shiftHeld;
       player.isSearching = true;
       player.isFastSearching = fast;
@@ -434,7 +384,7 @@ export class ScavengeSystem {
 
     let newContainers = 0;
     for (const c of containers) {
-      if (c.searched || c.isSupplyLocker) continue;
+      if (c.searched) continue;
       if (dist(vp.pos, c.pos) <= vp.revealRadius && !fog.isRevealed(c.pos.x, c.pos.y)) {
         newContainers++;
       }
@@ -503,14 +453,6 @@ export class ScavengeSystem {
           lootMessages.push(`Found ${w.name} [Tab]`);
         }
       }
-    }
-
-    if (container.containsRucksack && !player.rucksack) {
-      player.rucksack = container.containsRucksack;
-      container.containsRucksack = null;
-      lootMessages.push(`+ ${player.rucksack.label}`);
-    } else if (container.containsRucksack) {
-      lootMessages.push(`${container.containsRucksack.label} inside`);
     }
 
     if (lootMessages.length === 0) {

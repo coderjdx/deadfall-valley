@@ -1,5 +1,4 @@
 import type { SoundEngine } from '../audio/SoundEngine';
-import { getBaseSurvivorCap } from '../data/baseUpgrades';
 import { cloneMelee, cloneRanged } from '../data/catalog';
 import { cloneSkills, createSkills } from '../data/skills';
 import type { Camera } from '../engine/Camera';
@@ -11,7 +10,6 @@ import {
   resolveCircleRect,
 } from '../engine/Physics';
 import type {
-  Building,
   CommunityState,
   Door,
   MeleeWeaponDef,
@@ -19,7 +17,6 @@ import type {
   PlagueHeart,
   RangedWeaponDef,
   Rect,
-  Rucksack,
   Segment,
   SkillId,
   Survivor,
@@ -58,7 +55,6 @@ export interface SavedNPCState {
   plagueInfection?: number;
   meleeWeapon?: MeleeWeaponDef;
   rangedWeapon?: RangedWeaponDef;
-  rucksack?: Rucksack | null;
   controlledByPlayer?: boolean;
   friendlyFireHits?: number;
   hostileToPlayer?: boolean;
@@ -95,7 +91,7 @@ export class SurvivorSystem {
   public quests: SurvivorQuest[] = [];
   public tracers: NPCTracer[] = [];
 
-  public spawnInitialPopulation(homePos: Vec2 = { x: 420, y: 1495 }): void {
+  public spawnInitialPopulation(startSpawn: Vec2 = { x: 295, y: 245 }): void {
     this.tracers = [];
     this.quests = [
       {
@@ -110,7 +106,7 @@ export class SurvivorSystem {
         targetCount: 2,
         progress: 0,
         state: 'available',
-        rewardText: '+2 Meds & Elena joins Oakwood',
+        rewardText: '+1 Plague Cure, +2 Snacks & Elena joins squad',
       },
       {
         id: 'q_sam_tower',
@@ -124,21 +120,21 @@ export class SurvivorSystem {
         targetCount: 1,
         progress: 0,
         state: 'available',
-        rewardText: '+12 Ammo & Sam joins Oakwood',
+        rewardText: '+10 Ammo, +2 Firecrackers & Sam joins squad',
       },
       {
         id: 'q_nadia_food',
         title: 'Hungry Mouths',
-        description: 'Bring a Food Rucksack to Nadia outside Southside Diner.',
+        description: 'Bring 3 Trail Snacks to Nadia outside Southside Diner.',
         giverId: 'npc_nadia',
         giverName: 'Nadia Patel',
         giverFaction: 'civilian',
-        kind: 'deliver_rucksack',
-        targetResource: 'food',
-        targetCount: 1,
+        kind: 'deliver_consumable',
+        targetConsumable: 'snacks',
+        targetCount: 3,
         progress: 0,
         state: 'available',
-        rewardText: '+2 Food, +2 Mats & Nadia joins Oakwood',
+        rewardText: '+2 Molotovs, +2 Bandages & Nadia joins squad',
       },
       {
         id: 'q_ray_militia',
@@ -152,12 +148,12 @@ export class SurvivorSystem {
         targetCount: 2,
         progress: 0,
         state: 'available',
-        rewardText: '+24 Ammo, +2 Mats & Sgt. Ray joins Oakwood',
+        rewardText: '+18 Ammo, +2 Bandages & Sgt. Ray joins squad',
       },
       {
         id: 'q_andre_heart',
         title: 'Operation Blackout',
-        description: 'Lt. Andre needs 1 Plague Heart purged before his unit redeploys.',
+        description: 'Lt. Andre needs 1 Plague Heart purged before moving out.',
         giverId: 'npc_andre',
         giverName: 'Lt. Andre Vance',
         giverFaction: 'military',
@@ -165,20 +161,20 @@ export class SurvivorSystem {
         targetCount: 1,
         progress: 0,
         state: 'available',
-        rewardText: '+3 Ammo, +2 Fuel & Lt. Andre joins Oakwood',
+        rewardText: '+24 Ammo, +2 Molotovs & Lt. Andre joins squad',
       },
     ];
 
     this.npcs = [
-      // Starting leader (tracked in community roster so player can switch back at base)
+      // Starting survivor (tracked in Escape Squad roster)
       this.makeNpc({
         id: 'surv_marcus',
         name: 'Marcus Vance',
-        role: 'Community Leader',
+        role: 'Lead Scavenger',
         faction: 'community',
         originFaction: 'civilian',
-        campId: 'oakwood_base',
-        pos: { x: homePos.x, y: homePos.y },
+        campId: 'escape_squad',
+        pos: { x: startSpawn.x, y: startSpawn.y },
         hp: 110,
         speed: 136,
         damage: 22,
@@ -508,7 +504,6 @@ export class SurvivorSystem {
       skills,
       meleeWeapon: cloneMelee(cfg.meleeId ?? 'lead_pipe'),
       rangedWeapon: cloneRanged(cfg.rangedId ?? 'pistol_9mm'),
-      rucksack: null,
       controlledByPlayer: Boolean(cfg.controlledByPlayer),
       questId: cfg.questId,
       recruited: Boolean(cfg.recruited),
@@ -576,7 +571,7 @@ export class SurvivorSystem {
     return this.npcs.filter((n) => n.alive && n.faction === 'community').length;
   }
 
-  public syncPlayerToNpc(player: Survivor, homeCenter: Vec2): void {
+  public syncPlayerToNpc(player: Survivor): void {
     for (const n of this.npcs) {
       if (n.id === player.id) {
         n.controlledByPlayer = true;
@@ -584,6 +579,7 @@ export class SurvivorSystem {
         n.recruited = true;
         n.followingPlayer = false;
         n.pos = { x: player.pos.x, y: player.pos.y };
+        n.homePos = { x: player.pos.x, y: player.pos.y };
         n.angle = player.angle;
         n.hp = player.hp;
         n.maxHp = player.maxHp;
@@ -595,11 +591,7 @@ export class SurvivorSystem {
         n.meleeWeapon = { ...player.meleeWeapon };
         n.rangedWeapon = { ...player.rangedWeapon };
         n.weaponName = player.rangedWeapon.name;
-        n.rucksack = player.rucksack ? { ...player.rucksack } : null;
         n.alive = player.alive;
-        if (!n.homePos || Math.hypot(n.homePos.x - homeCenter.x, n.homePos.y - homeCenter.y) > 220) {
-          n.homePos = { x: homeCenter.x, y: homeCenter.y };
-        }
       } else {
         n.controlledByPlayer = false;
       }
@@ -611,14 +603,14 @@ export class SurvivorSystem {
     return this.quests.find((q) => q.id === npc.questId) ?? null;
   }
 
-  public setFollower(npcId: string | null): void {
-    for (const n of this.npcs) {
-      if (n.faction !== 'community' || !n.alive) {
-        n.followingPlayer = false;
-        continue;
-      }
-      n.followingPlayer = npcId !== null && n.id === npcId;
+  public toggleFollower(npcId: string): boolean {
+    const npc = this.npcs.find((n) => n.id === npcId && n.faction === 'community' && n.alive && !n.controlledByPlayer);
+    if (!npc) return false;
+    npc.followingPlayer = !npc.followingPlayer;
+    if (!npc.followingPlayer) {
+      npc.homePos = { x: npc.pos.x, y: npc.pos.y };
     }
+    return npc.followingPlayer;
   }
 
   public getNearestInteractable(
@@ -647,7 +639,7 @@ export class SurvivorSystem {
     const q = this.getQuestForNpc(npc);
     if (npc.faction === 'community') {
       return {
-        label: `${prefix} ${npc.followingPlayer ? 'Guard Base' : 'Follow Me'} (${npc.name})`,
+        label: `${prefix} ${npc.followingPlayer ? 'Hold Position' : 'Follow Squad'} (${npc.name})`,
         subLabel: `${npc.role} • ${npc.weaponName}`,
       };
     }
@@ -673,7 +665,7 @@ export class SurvivorSystem {
       if (q.state === 'completed' && !npc.recruited) {
         return {
           label: `${prefix} Recruit ${npc.name}`,
-          subLabel: 'Requires available bed in Oakwood Quarters',
+          subLabel: 'Join your Escape Squad',
         };
       }
     }
@@ -692,8 +684,6 @@ export class SurvivorSystem {
       if (q.state !== 'active' && q.state !== 'ready') continue;
       if (q.kind === 'deliver_consumable' && q.targetConsumable) {
         q.progress = Math.min(q.targetCount, player.consumables[q.targetConsumable] ?? 0);
-      } else if (q.kind === 'deliver_rucksack' && q.targetResource) {
-        q.progress = player.rucksack?.resource === q.targetResource ? 1 : 0;
       } else if (q.kind === 'survey_vantage' && q.targetVantageId) {
         const vp = vantagePoints.find((v) => v.id === q.targetVantageId);
         q.progress = vp?.surveyed ? 1 : 0;
@@ -716,8 +706,7 @@ export class SurvivorSystem {
   public interactWithNPC(
     npc: NPCSurvivor,
     player: Survivor,
-    community: CommunityState,
-    homeCenter: Vec2,
+    _community: CommunityState,
     vantagePoints: VantagePoint[],
     plagueHearts: PlagueHeart[],
     particles: ParticleSystem,
@@ -730,13 +719,8 @@ export class SurvivorSystem {
     const q = this.getQuestForNpc(npc);
 
     if (npc.faction === 'community') {
-      const nextFollow = !npc.followingPlayer;
-      if (nextFollow) {
-        this.setFollower(npc.id);
-      } else {
-        npc.followingPlayer = false;
-      }
-      const msg = nextFollow ? 'FOLLOWING YOU!' : 'RETURNING TO BASE';
+      const nextFollow = this.toggleFollower(npc.id);
+      const msg = nextFollow ? 'FOLLOWING SQUAD!' : 'HOLDING POSITION';
       npc.calloutText = msg;
       npc.calloutTimer = 2.2;
       sound.playDeposit();
@@ -781,87 +765,62 @@ export class SurvivorSystem {
           return { message: 'Need supplies!', color: '#fca5a5', changed: false };
         }
         player.consumables[q.targetConsumable] -= q.targetCount;
-      } else if (q.kind === 'deliver_rucksack' && q.targetResource) {
-        if (player.rucksack?.resource !== q.targetResource) {
-          return { message: 'Need Food Rucksack!', color: '#fca5a5', changed: false };
-        }
-        player.rucksack = null;
       }
 
-      // Grant rewards
-      if (q.id === 'q_elena_meds') community.resources.meds += 2;
-      else if (q.id === 'q_sam_tower') player.ammoReserve += 12;
-      else if (q.id === 'q_nadia_food') {
-        community.resources.food += 2;
-        community.resources.materials += 2;
+      // Grant field supply rewards
+      if (q.id === 'q_elena_meds') {
+        player.consumables.plague_cure += 1;
+        player.consumables.snacks += 2;
+      } else if (q.id === 'q_sam_tower') {
+        player.ammoReserve += 10;
+        player.consumables.firecracker += 2;
+      } else if (q.id === 'q_nadia_food') {
+        player.consumables.molotov += 2;
+        player.consumables.bandage += 2;
       } else if (q.id === 'q_ray_militia') {
-        player.ammoReserve += 24;
-        community.resources.materials += 2;
+        player.ammoReserve += 18;
+        player.consumables.bandage += 2;
       } else if (q.id === 'q_andre_heart') {
-        community.resources.ammo += 3;
-        community.resources.fuel += 2;
+        player.ammoReserve += 24;
+        player.consumables.molotov += 2;
       }
 
       q.state = 'completed';
       sound.playTowerSurvey();
       particles.spawnImpactRing(npc.pos, 48, '#34d399', 2.8);
 
-      const cap = getBaseSurvivorCap(community.baseUpgrades);
-      if (this.getCommunityCount() < cap) {
-        this.recruitNpc(npc, homeCenter, particles);
-        return {
-          message: `${npc.name} RECRUITED!`,
-          color: '#6ee7b7',
-          bannerTitle: `SURVIVOR RECRUITED: ${npc.name.toUpperCase()}`,
-          bannerSub: `${q.rewardText} • Now stationed at Oakwood House`,
-          changed: true,
-        };
-      }
-
-      npc.calloutText = 'Need Living Quarters Lv+1!';
-      npc.calloutTimer = 3.0;
+      this.recruitNpc(npc, particles);
       return {
-        message: 'ERRAND COMPLETE (BASE FULL)',
-        color: '#fde047',
-        bannerTitle: `ERRAND COMPLETE: ${q.title.toUpperCase()}`,
-        bannerSub: `Reward gained! Upgrade Oakwood Quarters to recruit ${npc.name}.`,
+        message: `${npc.name} JOINED SQUAD!`,
+        color: '#6ee7b7',
+        bannerTitle: `SQUADMATE JOINED: ${npc.name.toUpperCase()}`,
+        bannerSub: `${q.rewardText} • Moving with your Escape Squad`,
         changed: true,
       };
     }
 
     if (q.state === 'completed' && !npc.recruited) {
-      const cap = getBaseSurvivorCap(community.baseUpgrades);
-      if (this.getCommunityCount() < cap) {
-        this.recruitNpc(npc, homeCenter, particles);
-        sound.playTowerSurvey();
-        return {
-          message: `${npc.name} RECRUITED!`,
-          color: '#6ee7b7',
-          bannerTitle: `SURVIVOR RECRUITED: ${npc.name.toUpperCase()}`,
-          bannerSub: `${npc.name} joined Oakwood House!`,
-          changed: true,
-        };
-      }
-      npc.calloutText = `Base full (${cap}/${cap} beds)`;
-      npc.calloutTimer = 2.4;
-      sound.playEmptyClick();
-      return { message: `Base full (${cap}/${cap})`, color: '#fca5a5', changed: false };
+      this.recruitNpc(npc, particles);
+      sound.playTowerSurvey();
+      return {
+        message: `${npc.name} JOINED SQUAD!`,
+        color: '#6ee7b7',
+        bannerTitle: `SQUADMATE JOINED: ${npc.name.toUpperCase()}`,
+        bannerSub: `${npc.name} joined your Escape Squad!`,
+        changed: true,
+      };
     }
 
     return { message: 'All set.', color: '#94a3b8', changed: false };
   }
 
-  private recruitNpc(npc: NPCSurvivor, homeCenter: Vec2, particles: ParticleSystem): void {
+  private recruitNpc(npc: NPCSurvivor, particles: ParticleSystem): void {
     npc.faction = 'community';
     npc.recruited = true;
     npc.followingPlayer = true;
-    this.setFollower(npc.id);
-    npc.homePos = {
-      x: homeCenter.x + (Math.random() - 0.5) * 90,
-      y: homeCenter.y + (Math.random() - 0.5) * 70,
-    };
+    npc.homePos = { x: npc.pos.x, y: npc.pos.y };
     npc.hp = npc.maxHp;
-    npc.calloutText = 'With you!';
+    npc.calloutText = 'Right behind you!';
     npc.calloutTimer = 2.4;
     particles.addFloatingText(npc.pos, `${npc.name} JOINED!`, '#6ee7b7');
   }
@@ -908,9 +867,7 @@ export class SurvivorSystem {
     worldW: number,
     worldH: number,
     nowSeconds: number,
-    homeBuilding: Building | undefined,
     callbacks: SurvivorCallbacks,
-    infirmaryLevel = 0,
   ): void {
     this.syncQuestProgress(player, vantagePoints, plagueHearts);
 
@@ -921,9 +878,11 @@ export class SurvivorSystem {
       if (tr.life <= 0) this.tracers.splice(i, 1);
     }
 
-    const homeCenter = homeBuilding
-      ? { x: homeBuilding.bounds.x + homeBuilding.bounds.w * 0.5, y: homeBuilding.bounds.y + homeBuilding.bounds.h * 0.5 }
-      : { x: 420, y: 1495 };
+    const activeFollowers = this.npcs.filter(
+      (n) => n.alive && !n.controlledByPlayer && n.faction === 'community' && n.followingPlayer,
+    );
+    const followerSlotMap = new Map<string, number>();
+    activeFollowers.forEach((f, idx) => followerSlotMap.set(f.id, idx));
 
     for (const npc of this.npcs) {
       if (!npc.alive || npc.controlledByPlayer) continue;
@@ -937,14 +896,11 @@ export class SurvivorSystem {
         if (npc.calloutTimer <= 0) npc.calloutText = undefined;
       }
 
-      // Non-hostiles slowly mend light scratches; community survivors resting at base recover fully
-      if (npc.faction === 'community' && !npc.followingPlayer && npc.hurtFlashTimer <= 0) {
-        npc.hp = Math.min(npc.maxHp, npc.hp + 2.5 * dt);
-        npc.fatigueCap = Math.min(npc.maxStamina, npc.fatigueCap + 4.0 * dt);
+      // Non-hostiles & squadmates catch their breath between skirmishes
+      if (npc.faction === 'community' && npc.hurtFlashTimer <= 0) {
+        npc.hp = Math.min(npc.maxHp, npc.hp + 2.0 * dt);
+        npc.fatigueCap = Math.min(npc.maxStamina, npc.fatigueCap + 3.5 * dt);
         npc.stamina = Math.min(npc.fatigueCap, npc.stamina + 12.0 * dt);
-        if (npc.plagueInfection > 0) {
-          npc.plagueInfection = Math.max(0, npc.plagueInfection - (0.25 + infirmaryLevel * 0.45) * dt);
-        }
       } else if (!isNpcHostile(npc) && npc.hp < npc.maxHp && npc.hurtFlashTimer <= 0) {
         npc.hp = Math.min(npc.maxHp, npc.hp + 4.5 * dt);
       }
@@ -1143,16 +1099,24 @@ export class SurvivorSystem {
       } else {
         // Movement when no active combat target
         if (npc.faction === 'community' && npc.followingPlayer && player.alive) {
+          const slotIdx = followerSlotMap.get(npc.id) ?? 0;
+          const totalFollowers = Math.max(1, activeFollowers.length);
+          const slotAngle = player.angle + Math.PI + (slotIdx - (totalFollowers - 1) * 0.5) * 0.65;
+          const slotPos = {
+            x: Math.max(40, Math.min(worldW - 40, player.pos.x + Math.cos(slotAngle) * 68)),
+            y: Math.max(40, Math.min(worldH - 40, player.pos.y + Math.sin(slotAngle) * 68)),
+          };
           const followDist = dist(npc.pos, player.pos);
-          if (followDist > 580) {
-            npc.pos.x = player.pos.x - Math.cos(player.angle) * 58;
-            npc.pos.y = player.pos.y - Math.sin(player.angle) * 58;
+          const slotDist = dist(npc.pos, slotPos);
+          if (followDist > 620) {
+            npc.pos.x = slotPos.x;
+            npc.pos.y = slotPos.y;
             npc.vel.x = 0;
             npc.vel.y = 0;
-          } else if (followDist > 74) {
-            const ang = Math.atan2(player.pos.y - npc.pos.y, player.pos.x - npc.pos.x);
+          } else if (slotDist > 26) {
+            const ang = Math.atan2(slotPos.y - npc.pos.y, slotPos.x - npc.pos.x);
             npc.angle = ang;
-            const spd = followDist > 180 ? npc.speed * 1.4 : npc.speed;
+            const spd = followDist > 180 ? npc.speed * 1.45 : npc.speed;
             npc.vel.x = Math.cos(ang) * spd;
             npc.vel.y = Math.sin(ang) * spd;
           } else {
@@ -1160,7 +1124,7 @@ export class SurvivorSystem {
             npc.vel.y *= Math.exp(-10 * dt);
           }
         } else {
-          const anchor = npc.faction === 'community' ? homeCenter : npc.homePos;
+          const anchor = npc.homePos;
           const dHome = dist(npc.pos, anchor);
           if (dHome > 44) {
             const ang = Math.atan2(anchor.y - npc.pos.y, anchor.x - npc.pos.x);
@@ -1350,7 +1314,6 @@ export class SurvivorSystem {
         plagueInfection: Math.round(n.plagueInfection * 10) / 10,
         meleeWeapon: { ...n.meleeWeapon },
         rangedWeapon: { ...n.rangedWeapon },
-        rucksack: n.rucksack ? { ...n.rucksack } : null,
         controlledByPlayer: Boolean(n.controlledByPlayer),
         friendlyFireHits: n.friendlyFireHits ?? 0,
         hostileToPlayer: Boolean(n.hostileToPlayer),
@@ -1389,7 +1352,6 @@ export class SurvivorSystem {
           npc.rangedWeapon = { ...s.rangedWeapon };
           npc.weaponName = s.rangedWeapon.name;
         }
-        npc.rucksack = s.rucksack ? { ...s.rucksack } : null;
         npc.controlledByPlayer = Boolean(s.controlledByPlayer);
         npc.friendlyFireHits = Math.max(0, Number(s.friendlyFireHits) || 0);
         npc.hostileToPlayer = Boolean(s.hostileToPlayer);

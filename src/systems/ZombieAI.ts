@@ -8,7 +8,6 @@ import {
   resolveCircleRect,
 } from '../engine/Physics';
 import type {
-  Building,
   BushProp,
   Door,
   PlagueHeart,
@@ -38,28 +37,25 @@ export class ZombieAI {
   private nextId = 1;
   public zombies: Zombie[] = [];
 
-  public spawnInitialPopulation(buildings: Building[]): void {
+  public spawnInitialPopulation(startSpawn: Vec2): void {
     this.zombies = [];
-    const home = buildings.find((b) => b.kind === 'home');
-    const homeCenter = home
-      ? { x: home.bounds.x + home.bounds.w * 0.5, y: home.bounds.y + home.bounds.h * 0.5 }
-      : { x: 400, y: 1500 };
-    const safeR = home?.safeRadius ?? 290;
 
-    // Curated spawns around key POIs + roads for immediate State of Decay tension
+    // Curated spawns around key POIs + roads for tense stealth-first traversal NW -> SE
     const spawns: Array<{ x: number; y: number; type: ZombieType; guard?: boolean }> = [
-      // Near main avenue & Oakwood approaches
+      // Near main avenue & Oakwood approaches (formerly safe Oakwood is now overgrown)
+      { x: 380, y: 1510, type: 'walker' },
+      { x: 480, y: 1240, type: 'walker' },
       { x: 640, y: 1120, type: 'walker' },
       { x: 790, y: 1030, type: 'walker' },
       { x: 930, y: 1190, type: 'walker' },
       { x: 610, y: 890, type: 'walker' },
       { x: 690, y: 1740, type: 'walker' },
 
-      // Valley Mart (NW)
-      { x: 340, y: 760, type: 'walker' },
-      { x: 480, y: 740, type: 'walker' },
-      { x: 420, y: 500, type: 'walker' },
-      { x: 320, y: 580, type: 'screamer' },
+      // Valley Mart (NW south of Start Safehouse)
+      { x: 340, y: 860, type: 'walker' },
+      { x: 480, y: 850, type: 'walker' },
+      { x: 430, y: 660, type: 'walker' },
+      { x: 320, y: 740, type: 'screamer' },
 
       // Pine Clinic & Northridge Cell Tower (N)
       { x: 1180, y: 730, type: 'walker' },
@@ -148,10 +144,14 @@ export class ZombieAI {
       { x: 2140, y: 2350, type: 'walker' },
       { x: 3550, y: 1920, type: 'walker' },
       { x: 840, y: 1850, type: 'walker' },
+      // Outer approaches to Southport Evac Helipad (SE)
+      { x: 4290, y: 3240, type: 'walker' },
+      { x: 4440, y: 3080, type: 'walker' },
+      { x: 4380, y: 3480, type: 'plague' },
     ];
 
     for (const s of spawns) {
-      if (dist(s, homeCenter) < safeR + 40) continue;
+      if (dist(s, startSpawn) < 350) continue;
       this.zombies.push(this.createZombie(s.x, s.y, s.type, Boolean(s.guard)));
     }
   }
@@ -245,6 +245,37 @@ export class ZombieAI {
     }
   }
 
+  public spawnExtractionWave(
+    center: Vec2,
+    worldW: number,
+    worldH: number,
+    waveIndex: number,
+  ): void {
+    const count = 4 + (waveIndex >= 2 ? 1 : 0);
+    for (let i = 0; i < count; i++) {
+      const t = count > 1 ? i / (count - 1) : 0.5;
+      // Approach cleanly from west/north open approaches toward the SE helipad
+      const a = Math.PI * (0.72 + t * 0.76) + (Math.random() - 0.5) * 0.16;
+      const r = 390 + Math.random() * 120;
+      const sx = Math.max(60, Math.min(worldW - 60, center.x + Math.cos(a) * r));
+      let sy = Math.max(60, Math.min(worldH - 60, center.y + Math.sin(a) * r));
+      if (sx >= 3790 && sx <= 4350 && sy >= 2570 && sy <= 3070) {
+        sy = 3135;
+      }
+      const type: ZombieType =
+        waveIndex === 1 && i === 0
+          ? 'feral'
+          : i % 2 === 1
+            ? 'plague'
+            : 'walker';
+      const z = this.createZombie(sx, sy, type, false);
+      z.state = 'chase';
+      z.alertTarget = { x: center.x, y: center.y };
+      z.alertTimer = 20;
+      this.zombies.push(z);
+    }
+  }
+
   private isPlayerInBush(player: Survivor, bushes: BushProp[]): boolean {
     if (!player.isCrouching) return false;
     for (const b of bushes) {
@@ -270,8 +301,6 @@ export class ZombieAI {
     worldW: number,
     worldH: number,
     nowSeconds: number,
-    safeCenter: Vec2,
-    safeRadius: number,
     solidSegments: Segment[] = segments,
   ): void {
     const playerHiddenInBush = this.isPlayerInBush(player, bushes);
@@ -468,16 +497,8 @@ export class ZombieAI {
           const targetAngle = Math.atan2(dy, dx);
           const diff = angleDiff(z.angle, targetAngle);
           z.angle += diff * Math.min(1, dt * 8);
-
-          // Avoid wandering into Home Base safe zone unless actively chasing
-          const nextX = z.pos.x + (dx / d) * moveSpeed * dt;
-          const nextY = z.pos.y + (dy / d) * moveSpeed * dt;
-          if (z.state !== 'chase' && dist({ x: nextX, y: nextY }, safeCenter) < safeRadius) {
-            z.wanderTarget = { x: z.homePos.x, y: z.homePos.y };
-          } else {
-            z.vel.x = (dx / d) * moveSpeed;
-            z.vel.y = (dy / d) * moveSpeed;
-          }
+          z.vel.x = (dx / d) * moveSpeed;
+          z.vel.y = (dy / d) * moveSpeed;
         }
       } else {
         z.vel.x *= Math.exp(-8 * dt);

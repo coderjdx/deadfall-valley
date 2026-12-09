@@ -1,4 +1,4 @@
-import { CONSUMABLE_META, RESOURCE_META } from '../data/catalog';
+import { CONSUMABLE_META } from '../data/catalog';
 import type { ActiveInputMode } from '../engine/Input';
 import type { FogOfWar } from '../systems/FogOfWar';
 import type { ControlMode, SaveSummary, UserSettings } from '../systems/SaveSystem';
@@ -46,12 +46,12 @@ export class HUD {
 
   // Cached DOM refs for fast updates
   private survivorNameEl!: HTMLElement;
-  private heartsEl!: HTMLElement;
+  private evacEl!: HTMLElement;
   private towersEl!: HTMLElement;
+  private squadEl!: HTMLElement;
   private timeEl!: HTMLElement;
   private killsEl!: HTMLElement;
   private mobilePhaseEl!: HTMLElement;
-  private mobileRuckEl!: HTMLElement;
   private mobileWeaponEl!: HTMLElement;
   private sectorBanner!: HTMLElement;
   private sectorBannerTimer = 0;
@@ -73,7 +73,6 @@ export class HUD {
   private weaponRangedEl!: HTMLElement;
   private reloadBanner!: HTMLElement;
   private comboMeter!: HTMLElement;
-  private rucksackCard!: HTMLElement;
   private controlsMiniEl!: HTMLElement;
   private lastControlsMode: ActiveInputMode = 'desktop';
   private menuHomeView!: HTMLElement;
@@ -112,12 +111,13 @@ export class HUD {
       <div id="hud-layer" class="hud-layer hidden">
         <div class="hud-top-left panel">
           <div class="community-header">
-            <span class="badge-title">OAKWOOD COMMUNITY</span>
+            <span class="badge-title">ESCAPE ROUTE</span>
             <span id="hud-time" class="time-pill">DAY 1 • DAY</span>
           </div>
           <div class="sub-metrics compact-top">
-            <span id="hud-hearts" class="heart-pill">Hearts: 2</span>
+            <span id="hud-evac" class="tower-pill">Evac: 519m SE</span>
             <span id="hud-towers" class="tower-pill">Towers: 0/6</span>
+            <span id="hud-squad" class="kill-pill">Squad: 1</span>
             <span id="hud-kills" class="kill-pill">Zeds: 0</span>
           </div>
         </div>
@@ -132,8 +132,8 @@ export class HUD {
           <div class="minimap-frame panel">
             <canvas id="minimap-canvas" width="160" height="120"></canvas>
             <div class="minimap-legend">
-              <span><i style="background:#34d399"></i>Base/Ally</span>
-              <span><i style="background:#38bdf8"></i>Mil</span>
+              <span><i style="background:#10b981"></i>Evac</span>
+              <span><i style="background:#34d399"></i>Ally</span>
               <span><i style="background:#f59e0b"></i>Tower</span>
               <span><i style="background:#ef4444"></i>Threat</span>
             </div>
@@ -147,7 +147,6 @@ export class HUD {
         <div class="hud-bottom-left panel">
           <div class="mobile-phase-row">
             <span id="mobile-phase-pill" class="time-pill">D1 • DAY</span>
-            <span id="mobile-ruck-pill" class="mobile-ruck-pill hidden">RUCK</span>
           </div>
           <div class="survivor-row">
             <strong id="survivor-name">Marcus Vance</strong>
@@ -206,7 +205,6 @@ export class HUD {
         </div>
 
         <div class="hud-bottom-right">
-          <div id="rucksack-card" class="rucksack-card panel"></div>
           <div class="controls-mini panel">
             <span><b>WASD</b> Move</span>
             <span><b>Shift</b> Sprint / Fast Search</span>
@@ -225,27 +223,27 @@ export class HUD {
       </div>
 
       <div id="victory-banner" class="victory-banner panel hidden">
-        <div class="vic-title">ALL PLAGUE HEARTS DESTROYED</div>
-        <p>Deadfall Valley has been purged of Blood Plague. Keep scavenging or restart for another run.</p>
+        <div class="vic-title">ESCAPED DEADFALL VALLEY!</div>
+        <p id="victory-stats">Your squad reached Southport Evac Helipad and escaped alive.</p>
         <div class="vic-actions">
-          <button id="btn-vic-continue" class="btn-primary" type="button">Continue Scavenging</button>
-          <button id="btn-vic-restart" class="btn-secondary" type="button">Restart Valley</button>
+          <button id="btn-vic-restart" class="btn-primary" type="button">Play Again</button>
+          <button id="btn-vic-continue" class="btn-secondary" type="button">Keep Exploring</button>
         </div>
       </div>
 
       <div id="title-overlay" class="modal-backdrop">
         <div class="title-card panel">
           <div id="menu-home-view">
-            <div class="eyebrow">STATE OF DECAY INSPIRED • OAKWOOD SANDBOX</div>
+            <div class="eyebrow">TACTICAL ZOMBIE EXTRACTION • STEALTH & SURVIVAL</div>
             <h1>DEADFALL <span class="title-accent">VALLEY</span></h1>
             <div class="menu-pill-row">
-              <span>Day/Night</span>
+              <span>NW → SE Escape</span>
+              <span>Stealth & Parry</span>
               <span>Fog of War</span>
-              <span>Base Building</span>
-              <span>3 Factions</span>
+              <span>Squad Permadeath</span>
             </div>
             <p class="subtitle compact">
-              Survey towers, scavenge supplies, upgrade Oakwood Base, recruit allies, and purge every Plague Heart.
+              Start at Northgate Safehouse in the NW, scavenge scarce gear stealthily, rally survivors, and reach the SE Southport Evac Helipad.
             </p>
             <div class="menu-btn-stack">
               <button id="btn-load-game" class="menu-btn secondary" type="button" disabled>
@@ -326,7 +324,7 @@ export class HUD {
               <div><strong>Right AIM Stick</strong><span>Drag to Aim • Release or Tap FIRE</span></div>
               <div><strong>CROUCH / LIGHT / RLD / THROW</strong><span>Stealth, Vision, Reload & Grenades</span></div>
               <div><strong>CLIMB / LOOT / TALK / EXEC</strong><span>Contextual Action Button</span></div>
-              <div><strong>Menu / Radar / Quick Slots</strong><span>Base Upgrades, Bag, Quests & Map</span></div>
+              <div><strong>Menu / Radar / Quick Slots</strong><span>Squad, Bag, Quests & Map</span></div>
             </div>
           </div>
         </div>
@@ -354,12 +352,12 @@ export class HUD {
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
 
     this.survivorNameEl = this.root.querySelector('#survivor-name')!;
-    this.heartsEl = this.root.querySelector('#hud-hearts')!;
+    this.evacEl = this.root.querySelector('#hud-evac')!;
     this.towersEl = this.root.querySelector('#hud-towers')!;
+    this.squadEl = this.root.querySelector('#hud-squad')!;
     this.timeEl = this.root.querySelector('#hud-time')!;
     this.killsEl = this.root.querySelector('#hud-kills')!;
     this.mobilePhaseEl = this.root.querySelector('#mobile-phase-pill')!;
-    this.mobileRuckEl = this.root.querySelector('#mobile-ruck-pill')!;
     this.mobileWeaponEl = this.root.querySelector('#mobile-weapon-pill')!;
     this.sectorBanner = this.root.querySelector('#sector-banner')!;
     this.autosavePill = this.root.querySelector('#autosave-pill')!;
@@ -379,7 +377,6 @@ export class HUD {
     this.weaponRangedEl = this.root.querySelector('#weapon-ranged')!;
     this.reloadBanner = this.root.querySelector('#reload-banner')!;
     this.comboMeter = this.root.querySelector('#combo-meter')!;
-    this.rucksackCard = this.root.querySelector('#rucksack-card')!;
     this.controlsMiniEl = this.root.querySelector('.controls-mini')!;
     this.menuHomeView = this.root.querySelector('#menu-home-view')!;
     this.menuSettingsView = this.root.querySelector('#menu-settings-view')!;
@@ -555,7 +552,7 @@ export class HUD {
         <span><b>RS / LT+RT</b> Aim & Shoot</span>
         <span><b>X / LB</b> Combo / Parry</span>
         <span><b>B / R3</b> Dodge / Crouch</span>
-        <span><b>Y</b> Finish / Reload / Rest</span>
+        <span><b>Y</b> Finish / Reload</span>
         <span><b>A</b> Loot / Climb / Talk</span>
         <span><b>RB / D-Pad</b> Throw / Items</span>
         <span><b>View / Start</b> Map / Menu</span>
@@ -588,7 +585,7 @@ export class HUD {
 
     const loadSub = this.loadGameBtn.querySelector('#load-game-sub');
     if (summary) {
-      const detail = `Day ${summary.dayNumber} • ${summary.zombiesKilled} Zeds • ${summary.vantageSurveyed}/${summary.vantageTotal} Towers • ${summary.communityCount} Allies • ${this.formatRelativeTime(summary.savedAt)}`;
+      const detail = `Day ${summary.dayNumber} • ${summary.evacDistanceM}m to Evac • ${summary.communityCount} Squad • ${summary.zombiesKilled} Zeds • ${this.formatRelativeTime(summary.savedAt)}`;
       if (loadSub) loadSub.textContent = detail;
       this.menuSaveStatusEl.textContent = detail;
       this.menuDelSaveBtn.disabled = false;
@@ -624,8 +621,12 @@ export class HUD {
     }
   }
 
-  public showVictory(show: boolean): void {
+  public showVictory(show: boolean, summary?: string): void {
     this.victoryBanner.classList.toggle('hidden', !show);
+    if (summary) {
+      const p = this.root.querySelector('#victory-stats');
+      if (p) p.textContent = summary;
+    }
   }
 
   public showSectorBanner(title: string, subtitle: string): void {
@@ -667,13 +668,31 @@ export class HUD {
     currentBuilding: Building | null,
     timeSeconds = 0,
   ): void {
-    this.heartsEl.textContent = `Hearts: ${community.plagueHeartsRemaining}`;
-    this.heartsEl.classList.toggle('cleared', community.plagueHeartsRemaining === 0);
+    const ez = world.extractionZone;
+    const evacDx = ez.pos.x - player.pos.x;
+    const evacDy = ez.pos.y - player.pos.y;
+    const evacDistM = Math.max(0, Math.round(Math.hypot(evacDx, evacDy) / 10));
+    const squadCount = npcs.filter((n) => n.alive && n.faction === 'community').length || 1;
+
+    if (ez.state === 'ready' || ez.state === 'extracted') {
+      this.evacEl.textContent = 'EVAC READY!';
+      this.evacEl.classList.add('cleared');
+    } else if (ez.state === 'holding') {
+      this.evacEl.textContent = `HOLD: ${Math.ceil(ez.holdTimer)}s`;
+      this.evacEl.classList.remove('cleared');
+    } else {
+      const ns = evacDy > 140 ? 'S' : evacDy < -140 ? 'N' : '';
+      const ew = evacDx > 140 ? 'E' : evacDx < -140 ? 'W' : '';
+      this.evacEl.textContent = `Evac: ${evacDistM}m ${ns}${ew}`.trim();
+      this.evacEl.classList.remove('cleared');
+    }
+
     this.towersEl.textContent = `Towers: ${community.vantagePointsSurveyed}/${community.vantagePointsTotal}`;
     this.towersEl.classList.toggle(
       'cleared',
       community.vantagePointsSurveyed >= community.vantagePointsTotal,
     );
+    this.squadEl.textContent = `Squad: ${squadCount}`;
     this.killsEl.textContent = `Zeds: ${community.zombiesKilled}`;
 
     const phase =
@@ -701,16 +720,6 @@ export class HUD {
     this.mobilePhaseEl.textContent = `D${community.dayNumber} • ${phase}`;
     this.mobilePhaseEl.classList.remove('phase-day', 'phase-dawn', 'phase-dusk', 'phase-night');
     this.mobilePhaseEl.classList.add(phaseCls);
-
-    if (player.rucksack) {
-      const meta = RESOURCE_META[player.rucksack.resource];
-      this.mobileRuckEl.textContent = meta.short;
-      this.mobileRuckEl.style.borderColor = meta.color;
-      this.mobileRuckEl.style.color = meta.color;
-      this.mobileRuckEl.classList.remove('hidden');
-    } else {
-      this.mobileRuckEl.classList.add('hidden');
-    }
 
     this.mobileWeaponEl.textContent = `${player.meleeWeapon.name} • ${player.rangedWeapon.ammoInMag}/${player.rangedWeapon.magSize} (+${player.ammoReserve})`;
 
@@ -771,26 +780,6 @@ export class HUD {
       slot.el.classList.toggle('empty', player.consumables[k] <= 0);
     }
 
-    if (player.rucksack) {
-      const meta = RESOURCE_META[player.rucksack.resource];
-      this.rucksackCard.innerHTML = `
-        <span class="r-dot" style="background:${meta.color}"></span>
-        <div>
-          <strong>${player.rucksack.label}</strong>
-          <small>Deliver to Home Base Locker</small>
-        </div>
-      `;
-      this.rucksackCard.classList.add('carrying');
-    } else {
-      this.rucksackCard.innerHTML = `
-        <div>
-          <strong>No Rucksack</strong>
-          <small>Search buildings for bulk supplies</small>
-        </div>
-      `;
-      this.rucksackCard.classList.remove('carrying');
-    }
-
     this.renderMinimap(world, fog, player, zombies, npcs, plagueHearts, timeSeconds);
   }
 
@@ -830,7 +819,7 @@ export class HUD {
       const cy = b.bounds.y + b.bounds.h * 0.5;
       if (!fog.isRevealed(cx, cy)) continue;
       ctx.fillStyle =
-        b.kind === 'home'
+        b.kind === 'start'
           ? '#2f6f4e'
           : b.kind === 'warehouse'
             ? '#6c262d'
@@ -848,7 +837,7 @@ export class HUD {
     // Revealed Unsearched Containers
     ctx.fillStyle = '#facc15';
     for (const c of world.containers) {
-      if (c.searched || c.isSupplyLocker) continue;
+      if (c.searched) continue;
       if (!fog.isRevealed(c.pos.x, c.pos.y)) continue;
       ctx.fillRect((c.pos.x - viewX) * sx - 1.5, (c.pos.y - viewY) * sy - 1.5, 3, 3);
     }
@@ -939,6 +928,35 @@ export class HUD {
         ctx.fill();
         ctx.restore();
       }
+    }
+
+    // Extraction Helipad beacon ABOVE fog
+    const ez = world.extractionZone;
+    const exPad = (ez.pos.x - viewX) * sx;
+    const eyPad = (ez.pos.y - viewY) * sy;
+    if (exPad >= -10 && eyPad >= -10 && exPad <= mw + 10 && eyPad <= mh + 10) {
+      ctx.fillStyle = ez.state === 'holding' ? '#38bdf8' : '#10b981';
+      ctx.fillRect(exPad - 4, eyPad - 4, 8, 8);
+      ctx.strokeStyle = '#a7f3d0';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(exPad, eyPad, 5.5 + pulse * 2.5, 0, Math.PI * 2);
+      ctx.stroke();
+    } else {
+      const ang = Math.atan2(ez.pos.y - player.pos.y, ez.pos.x - player.pos.x);
+      const ex = mw * 0.5 + Math.cos(ang) * (mw * 0.44);
+      const ey = mh * 0.5 + Math.sin(ang) * (mh * 0.44);
+      ctx.save();
+      ctx.translate(ex, ey);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#10b981';
+      ctx.beginPath();
+      ctx.moveTo(6, 0);
+      ctx.lineTo(-4, -3.5);
+      ctx.lineTo(-4, 3.5);
+      ctx.closePath();
+      ctx.fill();
+      ctx.restore();
     }
 
     // Player arrow

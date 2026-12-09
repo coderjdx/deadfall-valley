@@ -1,16 +1,5 @@
 import { SoundEngine, type MusicMood } from '../audio/SoundEngine';
-import {
-  BASE_CRAFT_RECIPES,
-  BASE_FACILITIES,
-  createInitialBaseUpgrades,
-  getBaseDailyIncome,
-  getBaseDamageMult,
-  getBaseMaxHp,
-  getBaseMaxStamina,
-  getBaseSafeRadius,
-  spendResources,
-} from '../data/baseUpgrades';
-import { cloneMelee, cloneRanged, RESOURCE_META } from '../data/catalog';
+import { cloneMelee, cloneRanged } from '../data/catalog';
 import {
   cloneSkills,
   createSkills,
@@ -40,7 +29,6 @@ import { ScavengeSystem, type InteractionPrompt } from '../systems/ScavengeSyste
 import { isNpcHostile, SurvivorSystem } from '../systems/SurvivorSystem';
 import { ZombieAI } from '../systems/ZombieAI';
 import type {
-  BaseFacilityId,
   Building,
   CommunityState,
   ConsumableType,
@@ -120,7 +108,8 @@ export class Game {
   private combatMusicTimer = 0;
   private stealthTarget: Zombie | null = null;
   private ghostSpawnTimer = 0;
-  private watchtowerCooldown = 0;
+  private extractionWaveIndex = 0;
+  private extractionFlareTimer = 0;
   private autoSaveTimer = 0;
   private readonly autoSaveInterval = 4.0;
   private settings: UserSettings;
@@ -178,21 +167,9 @@ export class Game {
         this.combat.useConsumable(this.player, type, this.particles, this.sound);
         this.saveProgress(true);
       },
-      onDropRucksack: () => {
-        if (this.player.rucksack) {
-          this.particles.addFloatingText(this.player.pos, `DROPPED ${this.player.rucksack.label}`, '#94a3b8');
-          this.player.rucksack = null;
-          this.saveProgress(true);
-        }
-      },
-      onUpgradeFacility: (facId) => this.upgradeBaseFacility(facId),
-      onCraftRecipe: (recId) => this.craftAtBase(recId),
       onToggleFollower: (npcId) => {
-        const npc = this.survivors.npcs.find((n) => n.id === npcId);
-        if (npc) {
-          this.survivors.setFollower(npc.followingPlayer ? null : npc.id);
-          this.saveProgress(true);
-        }
+        this.survivors.toggleFollower(npcId);
+        this.saveProgress(true);
       },
       onSwitchSurvivor: (npcId) => this.switchToSurvivor(npcId, false),
       onToggleMute: () => this.toggleMuteSetting(),
@@ -271,27 +248,25 @@ export class Game {
   private initNewRun(): void {
     this.world = generateNeighborhood();
     this.fog = new FogOfWar(this.world.width, this.world.height);
-    const home = this.world.buildings.find((b) => b.kind === 'home');
-    const homeCenter = home
-      ? { x: home.bounds.x + home.bounds.w * 0.5, y: home.bounds.y + home.bounds.h * 0.5 }
-      : this.world.homeSpawn;
-    this.fog.reset(homeCenter);
+    this.fog.reset(this.world.startSpawn);
     this.noise = new NoiseSystem();
     this.particles = new ParticleSystem();
     this.combat = new CombatSystem();
     this.zombieAI = new ZombieAI();
-    this.zombieAI.spawnInitialPopulation(this.world.buildings);
-    this.survivors.spawnInitialPopulation(homeCenter);
+    this.zombieAI.spawnInitialPopulation(this.world.startSpawn);
+    this.survivors.spawnInitialPopulation(this.world.startSpawn);
+    this.extractionWaveIndex = 0;
+    this.extractionFlareTimer = 0;
 
     this.player = {
       id: 'surv_marcus',
       name: 'Marcus Vance',
-      role: 'Community Leader',
+      role: 'Lead Scavenger',
       traits: ['Resourceful', 'Night Watch'],
       skills: createSkills({ cardio: 2, wits: 2, fighting: 2, shooting: 1 }),
-      pos: { x: this.world.homeSpawn.x, y: this.world.homeSpawn.y },
+      pos: { x: this.world.startSpawn.x, y: this.world.startSpawn.y },
       vel: { x: 0, y: 0 },
-      angle: -Math.PI * 0.5,
+      angle: Math.PI * 0.25,
       radius: 13,
       hp: 100,
       maxHp: 100,
@@ -311,16 +286,15 @@ export class Game {
       rangedWeapon: cloneRanged('pistol_9mm'),
       stashedMelee: [],
       stashedRanged: [],
-      ammoReserve: 24,
+      ammoReserve: 8,
       consumables: {
-        bandage: 2,
-        snacks: 2,
+        bandage: 1,
+        snacks: 1,
         firecracker: 2,
-        molotov: 1,
+        molotov: 0,
         plague_cure: 0,
       },
       selectedQuickSlot: 'firecracker',
-      rucksack: null,
       attackCooldown: 0,
       comboStep: 0,
       comboResetTimer: 0,
@@ -352,14 +326,6 @@ export class Game {
     };
 
     this.community = {
-      resources: {
-        food: 4,
-        meds: 3,
-        ammo: 3,
-        materials: 4,
-        fuel: 2,
-      },
-      baseUpgrades: createInitialBaseUpgrades(),
       survivorsKilled: 0,
       zombiesKilled: 0,
       plagueHeartsRemaining: this.world.plagueHearts.length,
@@ -369,8 +335,8 @@ export class Game {
       dayNumber: 1,
     };
 
-    this.syncPlayerCapsFromUpgrades(true);
-    this.survivors.syncPlayerToNpc(this.player, homeCenter);
+    this.syncPlayerSkillCaps(true);
+    this.survivors.syncPlayerToNpc(this.player);
 
     this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
     this.rebuildCollisionSegments();
@@ -452,6 +418,10 @@ export class Game {
     this.paused = false;
     SaveSystem.setSessionActive(true);
     this.hud.showTitle(false);
+    this.hud.showSectorBanner(
+      'ESCAPE DEADFALL VALLEY',
+      'Reach the Southport Evac Helipad in the SE corner — stay quiet & scavenge',
+    );
     (document.activeElement as HTMLElement | null)?.blur();
     this.saveProgress(true, true);
   }
@@ -491,7 +461,7 @@ export class Game {
       isTouchMode: this.input.isTouchMode,
       isGamepadMode: this.input.isGamepadMode,
       gamepadName: this.gamepad.padName,
-      atHomeBase: this.isPlayerAtHomeBase(),
+      evacDistanceM: Math.max(0, Math.round(dist(this.player.pos, this.world.extractionZone.pos) / 10)),
       controlMode: this.settings.controlMode,
     };
   }
@@ -536,67 +506,17 @@ export class Game {
     }
   }
 
-  private upgradeBaseFacility(facId: BaseFacilityId): void {
-    const fac = BASE_FACILITIES.find((f) => f.id === facId);
-    if (!fac) return;
-    const curLvl = this.community.baseUpgrades[facId] ?? 0;
-    const nextDef = fac.levels.find((l) => l.level === curLvl + 1);
-    if (!nextDef) return;
-    if (!spendResources(this.community.resources, nextDef.cost)) return;
-
-    this.community.baseUpgrades[facId] = nextDef.level;
-    this.syncPlayerCapsFromUpgrades(true);
-    this.sound.playTowerSurvey();
-    this.hud.showSectorBanner(
-      `BASE UPGRADED: ${fac.name.toUpperCase()} LV ${nextDef.level}`,
-      nextDef.effect,
-    );
-    this.saveProgress(false);
-  }
-
-  private craftAtBase(recipeId: 'plague_cure' | 'ammo_pack' | 'molotov_pack' | 'bandages'): void {
-    const rec = BASE_CRAFT_RECIPES.find((r) => r.id === recipeId);
-    if (!rec) return;
-    const lvl = this.community.baseUpgrades[rec.requiresFacility] ?? 0;
-    if (lvl < rec.requiresLevel) return;
-    if (!spendResources(this.community.resources, rec.cost)) return;
-
-    if (recipeId === 'bandages') this.player.consumables.bandage += 3;
-    else if (recipeId === 'plague_cure') this.player.consumables.plague_cure += 1;
-    else if (recipeId === 'ammo_pack') this.player.ammoReserve += 18;
-    else if (recipeId === 'molotov_pack') this.player.consumables.molotov += 2;
-
-    this.sound.playDeposit();
-    this.particles.addFloatingText(this.player.pos, `CRAFTED: ${rec.grantText.toUpperCase()}`, '#6ee7b7');
-    this.saveProgress(false);
-  }
-
   private rebuildCollisionSegments(): void {
     this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
     this.solidSegments = buildWallSegments(this.world.walls, this.world.doors, this.world.fences);
     this.wallFenceSegments = buildWallSegments(this.world.walls, [], this.world.fences);
   }
 
-  private getHomeCenter(): { x: number; y: number } {
-    const home = this.world.buildings.find((b) => b.kind === 'home');
-    return home
-      ? { x: home.bounds.x + home.bounds.w * 0.5, y: home.bounds.y + home.bounds.h * 0.5 }
-      : this.world.homeSpawn;
-  }
-
-  private isPlayerAtHomeBase(): boolean {
-    const home = this.world.buildings.find((b) => b.kind === 'home');
-    if (home && pointInRect(this.player.pos, home.bounds)) return true;
-    const center = this.getHomeCenter();
-    const safeRadius = getBaseSafeRadius(this.community.baseUpgrades);
-    return dist(this.player.pos, center) <= safeRadius + 30;
-  }
-
   private awardSkillXp(skill: SkillId, amount: number): void {
     if (!this.player.alive || amount <= 0) return;
     const { leveledUp, newLevel } = grantSkillXp(this.player.skills, skill, amount);
     if (leveledUp) {
-      this.syncPlayerCapsFromUpgrades(true);
+      this.syncPlayerSkillCaps(true);
       const meta = SKILL_META[skill];
       this.particles.addFloatingText(
         { x: this.player.pos.x, y: this.player.pos.y - 26 },
@@ -616,16 +536,20 @@ export class Game {
       (n) => n.id === targetNpcId && n.alive && n.faction === 'community' && !n.controlledByPlayer,
     );
     if (!target) return false;
-    if (!forcedAfterDeath && !this.isPlayerAtHomeBase()) {
-      this.particles.addFloatingText(this.player.pos, 'RETURN TO BASE TO SWITCH', '#fbbf24');
+    if (!forcedAfterDeath && this.combat.activeFinisher !== null) {
       return false;
     }
 
-    const homeCenter = this.getHomeCenter();
-    this.survivors.syncPlayerToNpc(this.player, homeCenter);
+    const prevId = this.player.id;
+    const prevPos = { x: this.player.pos.x, y: this.player.pos.y };
+    this.survivors.syncPlayerToNpc(this.player);
 
     for (const n of this.survivors.npcs) {
-      if (n.id === this.player.id || n.id === target.id) {
+      if (!forcedAfterDeath && n.id === prevId && n.alive) {
+        n.controlledByPlayer = false;
+        n.followingPlayer = true;
+        n.homePos = prevPos;
+      } else if (n.id === target.id) {
         n.followingPlayer = false;
       }
       n.controlledByPlayer = n.id === target.id;
@@ -647,7 +571,6 @@ export class Game {
     this.player.plagueInfection = target.plagueInfection;
     this.player.meleeWeapon = { ...target.meleeWeapon };
     this.player.rangedWeapon = { ...target.rangedWeapon };
-    this.player.rucksack = target.rucksack ? { ...target.rucksack } : null;
     this.player.alive = true;
 
     this.player.isCrouching = false;
@@ -664,7 +587,7 @@ export class Game {
     this.player.comboStep = 0;
     this.player.comboTargetId = null;
 
-    this.syncPlayerCapsFromUpgrades(false);
+    this.syncPlayerSkillCaps(false);
     this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
 
     if (!forcedAfterDeath) {
@@ -678,10 +601,9 @@ export class Game {
     return true;
   }
 
-  private syncPlayerCapsFromUpgrades(boostCurrent = false): void {
-    const u = this.community.baseUpgrades;
-    const baseHp = getBaseMaxHp(u);
-    const baseStam = getBaseMaxStamina(u);
+  private syncPlayerSkillCaps(boostCurrent = false): void {
+    const baseHp = 100;
+    const baseStam = 100;
     const targetHp = baseHp + getFightingBonusMaxHp(this.player.skills);
     const targetStam = baseStam + getCardioBonusMaxStamina(this.player.skills);
     if (boostCurrent && targetHp > this.player.maxHp) {
@@ -703,11 +625,6 @@ export class Game {
       n.maxStamina = Math.max(100, baseStam + getCardioBonusMaxStamina(n.skills));
       n.hp = Math.min(n.maxHp, n.hp);
       n.fatigueCap = Math.min(n.maxStamina, n.fatigueCap);
-    }
-
-    const home = this.world.buildings.find((b) => b.kind === 'home');
-    if (home) {
-      home.safeRadius = getBaseSafeRadius(u);
     }
   }
 
@@ -756,14 +673,12 @@ export class Game {
     const containers: Record<string, SavedContainerState> = {};
     const dynamicContainers: Container[] = [];
     for (const c of this.world.containers) {
-      if (c.isSupplyLocker) continue;
       if (c.isBodyLoot) {
-        if (!c.searched || c.containsRucksack !== null) {
+        if (!c.searched) {
           dynamicContainers.push({
             ...c,
             pos: { ...c.pos },
             size: { ...c.size },
-            containsRucksack: c.containsRucksack ? { ...c.containsRucksack } : null,
             items: c.items.map((item) => ({ ...item })),
           });
         }
@@ -774,7 +689,6 @@ export class Game {
           searched: c.searched,
           searchProgress: c.searchProgress,
           crashed: c.crashed,
-          containsRucksack: c.containsRucksack ? { ...c.containsRucksack } : null,
           items: c.items.map((item) => ({ ...item })),
         };
       }
@@ -810,9 +724,10 @@ export class Game {
       };
     }
 
-    this.survivors.syncPlayerToNpc(this.player, this.getHomeCenter());
+    this.survivors.syncPlayerToNpc(this.player);
     const exportedSurvivors = this.survivors.exportState();
     const p = this.player;
+    const ez = this.world.extractionZone;
     const data: SaveData = {
       version: SaveSystem.version,
       savedAt: Date.now(),
@@ -844,12 +759,9 @@ export class Game {
         stashedMelee: p.stashedMelee.map((w) => ({ ...w })),
         stashedRanged: p.stashedRanged.map((w) => ({ ...w })),
         consumables: { ...p.consumables },
-        rucksack: p.rucksack ? { ...p.rucksack } : null,
       },
       community: {
         ...this.community,
-        resources: { ...this.community.resources },
-        baseUpgrades: { ...this.community.baseUpgrades },
       },
       world: {
         buildingsCleared: this.world.buildings.filter((b) => b.cleared).map((b) => b.id),
@@ -858,6 +770,12 @@ export class Game {
         doors,
         vantagePoints,
         plagueHearts,
+        extraction: {
+          state: ez.state,
+          signalProgress: ez.signalProgress,
+          holdTimer: ez.holdTimer,
+          nextWaveTimer: ez.nextWaveTimer,
+        },
       },
       zombies: this.zombieAI.exportZombies(),
       npcs: exportedSurvivors.npcs,
@@ -901,14 +819,11 @@ export class Game {
       if (Array.isArray(sp.stashedMelee)) p.stashedMelee = sp.stashedMelee.map((w) => ({ ...w }));
       if (Array.isArray(sp.stashedRanged)) p.stashedRanged = sp.stashedRanged.map((w) => ({ ...w }));
       if (sp.consumables) p.consumables = { ...p.consumables, ...sp.consumables };
-      p.rucksack = sp.rucksack ? { ...sp.rucksack } : null;
 
       const sc = save.community;
       this.community = {
         ...this.community,
         ...sc,
-        resources: { ...this.community.resources, ...(sc.resources || {}) },
-        baseUpgrades: { ...createInitialBaseUpgrades(), ...(sc.baseUpgrades || {}) },
       };
 
       this.elapsedSeconds = Math.max(0, Number(save.elapsedSeconds) || 0);
@@ -924,11 +839,10 @@ export class Game {
       const savedContainers = save.world.containers || {};
       for (const c of this.world.containers) {
         const scState = savedContainers[c.id];
-        if (!scState || c.isSupplyLocker) continue;
+        if (!scState) continue;
         c.searched = Boolean(scState.searched);
         c.searchProgress = Math.max(0, Math.min(1, Number(scState.searchProgress) || 0));
         c.crashed = Boolean(scState.crashed);
-        c.containsRucksack = scState.containsRucksack ? { ...scState.containsRucksack } : null;
         if (Array.isArray(scState.items)) {
           c.items = scState.items.map((item) => ({ ...item }));
         }
@@ -941,11 +855,23 @@ export class Game {
             ...dc,
             pos: { ...dc.pos },
             size: { ...dc.size },
-            containsRucksack: dc.containsRucksack ? { ...dc.containsRucksack } : null,
             items: Array.isArray(dc.items) ? dc.items.map((item) => ({ ...item })) : [],
             isBodyLoot: true,
           });
         }
+      }
+
+      if (save.world.extraction) {
+        const se = save.world.extraction;
+        const ez = this.world.extractionZone;
+        ez.state = se.state;
+        ez.signalProgress = Math.max(0, Math.min(1, Number(se.signalProgress) || 0));
+        ez.holdTimer = Math.max(0, Math.min(ez.holdDuration, Number(se.holdTimer) ?? ez.holdDuration));
+        ez.nextWaveTimer = Math.max(0, Number(se.nextWaveTimer) || 0);
+        this.extractionWaveIndex =
+          ez.state === 'holding'
+            ? Math.min(3, Math.floor((ez.holdDuration - ez.holdTimer) / 8.5) + 1)
+            : 0;
       }
 
       const savedDoors = save.world.doors || {};
@@ -983,15 +909,15 @@ export class Game {
       }
 
       this.survivors.restoreState(save.npcs, save.quests);
-      this.syncPlayerCapsFromUpgrades(false);
-      this.survivors.syncPlayerToNpc(this.player, this.getHomeCenter());
+      this.syncPlayerSkillCaps(false);
+      this.survivors.syncPlayerToNpc(this.player);
 
       if (!this.fog.deserializeGrid(save.fogGrid)) {
         this.fog.revealCircle(p.pos.x, p.pos.y, 440);
       }
 
       this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
-      if (this.community.plagueHeartsRemaining === 0 && !this.victoryDismissed) {
+      if (this.world.extractionZone.state === 'extracted' && !this.victoryDismissed) {
         this.hud.showVictory(true);
       }
       return true;
@@ -1069,8 +995,9 @@ export class Game {
           this.camera.addShake(0.6);
           this.particles.spawnBlood(ph.pos, 0, 26, true);
           this.particles.addDecal(ph.pos, 'plague', 54);
-          this.particles.addFloatingText(ph.pos, 'PLAGUE HEART DESTROYED!', '#6ee7b7');
+          this.particles.addFloatingText(ph.pos, 'PLAGUE HEART PURGED!', '#6ee7b7');
           this.player.consumables.plague_cure += 1;
+          this.player.consumables.molotov += 2;
           this.player.ammoReserve += 16;
           // Stun/kill nearby plague guards
           for (const z of this.zombieAI.zombies) {
@@ -1080,14 +1007,10 @@ export class Game {
               this.particles.spawnBlood(z.pos, 0, 8, true);
             }
           }
-          if (this.community.plagueHeartsRemaining === 0 && !this.victoryDismissed) {
-            this.hud.showVictory(true);
-          } else if (this.community.plagueHeartsRemaining > 0) {
-            this.hud.showSectorBanner(
-              'PLAGUE HEART DESTROYED',
-              `${this.community.plagueHeartsRemaining} Plague Heart remaining in Deadfall Valley`,
-            );
-          }
+          this.hud.showSectorBanner(
+            'PLAGUE HEART PURGED',
+            'High-value supplies recovered (+16 Ammo, +2 Molotovs, +1 Cure)!',
+          );
           this.saveProgress(false);
         } else {
           this.saveProgress(true);
@@ -1139,7 +1062,6 @@ export class Game {
       searched: false,
       searchProgress: 0,
       crashed: false,
-      containsRucksack: npc.rucksack ? { ...npc.rucksack } : null,
       items,
       isBodyLoot: true,
     };
@@ -1162,6 +1084,7 @@ export class Game {
         mood = ambientMood;
       } else {
         let inCombat =
+          this.world.extractionZone.state === 'holding' ||
           this.combat.activeFinisher !== null ||
           this.player.hurtFlashTimer > 0 ||
           this.player.swingAnimTimer > 0;
@@ -1379,24 +1302,10 @@ export class Game {
     if (this.community.dayTime >= 1) {
       this.community.dayTime -= 1;
       this.community.dayNumber += 1;
-      const daily = getBaseDailyIncome(this.community.baseUpgrades);
-      const gainParts: string[] = [];
-      for (const [resKey, amt] of Object.entries(daily) as Array<['food' | 'meds', number]>) {
-        if (amt > 0) {
-          this.community.resources[resKey] += amt;
-          gainParts.push(`+${amt} ${RESOURCE_META[resKey].short}`);
-        }
-      }
-      if (gainParts.length > 0) {
-        this.hud.showSectorBanner(
-          `DAY ${this.community.dayNumber} — GARDEN HARVEST`,
-          `Oakwood Base yielded ${gainParts.join(', ')}`,
-        );
-        this.saveProgress(true);
-      }
+      this.saveProgress(true);
     }
 
-    this.syncPlayerCapsFromUpgrades(false);
+    this.syncPlayerSkillCaps(false);
 
     // Rebuild wall segments if doors opened/closed
     this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
@@ -1410,16 +1319,9 @@ export class Game {
 
     this.updatePlayer(dt);
 
-    const home = this.world.buildings.find((b) => b.kind === 'home');
-    const safeCenter = home
-      ? { x: home.bounds.x + home.bounds.w * 0.5, y: home.bounds.y + home.bounds.h * 0.5 }
-      : this.world.homeSpawn;
-    const safeRadius = getBaseSafeRadius(this.community.baseUpgrades);
-    if (home) home.safeRadius = safeRadius;
-
     const callbacks = this.getCombatCallbacks();
     const hostileNpcs = this.survivors.getHostileNPCs();
-    const damageMult = getBaseDamageMult(this.community.baseUpgrades);
+    const damageMult = 1;
 
     const prevFinisherPos = { x: this.player.pos.x, y: this.player.pos.y };
     this.combat.update(
@@ -1470,8 +1372,6 @@ export class Game {
       this.world.width,
       this.world.height,
       this.elapsedSeconds,
-      safeCenter,
-      safeRadius,
       this.solidSegments,
     );
 
@@ -1492,7 +1392,6 @@ export class Game {
       this.world.width,
       this.world.height,
       this.elapsedSeconds,
-      home,
       {
         onZombieKilled: () => {
           this.community.zombiesKilled += 1;
@@ -1509,55 +1408,9 @@ export class Game {
         },
         onSpawnNpcLoot: (npc) => this.spawnNpcLootDrop(npc),
       },
-      this.community.baseUpgrades.infirmary ?? 0,
     );
 
-    // Watchtower Lv 1+ automated roof sentry defense around Oakwood Base
-    const towerLvl = this.community.baseUpgrades.watchtower ?? 0;
-    if (towerLvl >= 1 && home) {
-      this.watchtowerCooldown -= dt;
-      if (this.watchtowerCooldown <= 0) {
-        const towerPos = { x: home.bounds.x + 28, y: home.bounds.y + 24 };
-        let bestZ: Zombie | null = null;
-        let bestD = safeRadius + 30;
-        for (const z of this.zombieAI.zombies) {
-          if (z.hp <= 0 || z.state === 'executed') continue;
-          const d = dist(safeCenter, z.pos);
-          if (d <= safeRadius + 25 && d < bestD && hasLineOfSight(towerPos, z.pos, this.wallSegments)) {
-            bestD = d;
-            bestZ = z;
-          }
-        }
-        if (bestZ) {
-          this.watchtowerCooldown = towerLvl >= 3 ? 0.85 : towerLvl === 2 ? 1.1 : 1.45;
-          const sentryDmg = towerLvl >= 3 ? 70 : towerLvl === 2 ? 52 : 38;
-          const ang = Math.atan2(bestZ.pos.y - towerPos.y, bestZ.pos.x - towerPos.x);
-          bestZ.hp -= sentryDmg;
-          bestZ.hurtFlashTimer = 0.14;
-          bestZ.vel.x += Math.cos(ang) * 110;
-          bestZ.vel.y += Math.sin(ang) * 110;
-          this.survivors.tracers.push({
-            from: towerPos,
-            to: { x: bestZ.pos.x, y: bestZ.pos.y },
-            life: 0.09,
-            maxLife: 0.09,
-            color: '#f59e0b',
-          });
-          this.particles.spawnSparks(towerPos, ang, 4, '#fde047');
-          this.particles.spawnBlood(bestZ.pos, ang, 6, bestZ.type === 'plague');
-          this.particles.addFloatingText(bestZ.pos, `SENTRY -${sentryDmg}`, '#fbbf24');
-          if (dist(this.player.pos, towerPos) < 620) {
-            this.sound.playGunshot(false);
-          }
-          if (bestZ.hp <= 0) {
-            this.particles.addDyingCorpse(bestZ, ang);
-            this.community.zombiesKilled += 1;
-          }
-        } else {
-          this.watchtowerCooldown = 0.25;
-        }
-      }
-    }
+    this.tickExtractionZone(dt);
 
     // Update Plague Heart pulse & zombie visibility fade behind walls
     for (const ph of this.world.plagueHearts) {
@@ -1611,16 +1464,6 @@ export class Game {
       b.roofAlpha += (targetAlpha - b.roofAlpha) * Math.min(1, dt * 10);
     }
 
-    // Infirmary Lv 2+ passive healing inside Oakwood Home Base
-    if (
-      insideBuilding?.kind === 'home' &&
-      (this.community.baseUpgrades.infirmary ?? 0) >= 2 &&
-      this.player.alive
-    ) {
-      this.player.hp = Math.min(this.player.maxHp, this.player.hp + 4.5 * dt);
-      this.player.fatigueCap = Math.min(this.player.maxStamina, this.player.fatigueCap + 6 * dt);
-    }
-
     for (const d of this.world.doors) {
       if (d.broken) continue;
       const targetOpen = d.isOpen ? 1 : 0;
@@ -1657,7 +1500,7 @@ export class Game {
       const fallenName = this.player.name;
       this.player.alive = false;
       this.player.hp = 0;
-      this.survivors.syncPlayerToNpc(this.player, this.getHomeCenter());
+      this.survivors.syncPlayerToNpc(this.player);
       this.community.survivorsKilled += 1;
       this.particles.spawnBlood(this.player.pos, this.player.angle + Math.PI, 18, false);
       this.sound.playHurt();
@@ -1667,14 +1510,14 @@ export class Game {
         this.switchToSurvivor(nextAlly.id, true);
         this.hud.showSectorBanner(
           `SURVIVOR LOST: ${fallenName.toUpperCase()}`,
-          `Assuming control of ${nextAlly.name} • ${this.survivors.getCommunityCount()} left in Oakwood`,
+          `Assuming control of ${nextAlly.name} • ${this.survivors.getCommunityCount()} left in Escape Squad`,
         );
       } else {
         SaveSystem.clear();
         SaveSystem.setSessionActive(false);
         this.hud.showGameOver(
           true,
-          `${fallenName} fell on Day ${this.community.dayNumber} with no survivors left in Oakwood.`,
+          `${fallenName} fell on Day ${this.community.dayNumber} with no survivors left in the squad.`,
         );
       }
     }
@@ -1790,7 +1633,7 @@ export class Game {
     const gpReload =
       gpActive &&
       ((gp.isDown(GP.LT) && gp.wasPressed(GP.X)) ||
-        (gp.wasPressed(GP.Y) && !this.stealthTarget && this.currentPrompt?.kind !== 'locker'));
+        (gp.wasPressed(GP.Y) && !this.stealthTarget));
     if (this.input.wasPressed('KeyR') || (touchActive && tc.reloadPressed) || gpReload) {
       this.combat.startReload(p, this.sound);
     }
@@ -1956,7 +1799,6 @@ export class Game {
       else if (p.isAiming) speed = 112;
       else if (p.isSprinting) speed = 262;
       if (p.pendingMelee !== null || p.swingAnimTimer > 0) speed *= 0.38;
-      if (p.rucksack) speed *= 0.88;
 
       if (p.isSprinting) {
         const stamMult = getCardioStaminaCostMult(p.skills);
@@ -2047,7 +1889,7 @@ export class Game {
     }
 
     const shootableNpcs = this.survivors.getShootableNPCs();
-    const damageMult = getBaseDamageMult(this.community.baseUpgrades);
+    const damageMult = 1;
 
     if (touchActive) {
       if (tc.shootPressed && p.stunTimer <= 0) {
@@ -2143,19 +1985,15 @@ export class Game {
       this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
     }
 
-    // Scavenging / Doors / Supply Locker / Vantage Points / Friendly NPCs
+    // Scavenging / Doors / Extraction / Vantage Points / Friendly NPCs
     const ePressed = touchActive ? tc.interactPressed : gpActive ? gp.wasPressed(GP.A) : this.input.wasPressed('KeyE');
-    const hPressed = touchActive
-      ? tc.restPressed
-      : gpActive
-        ? gp.wasPressed(GP.Y) && !this.stealthTarget && this.currentPrompt?.kind === 'locker'
-        : this.input.wasPressed('KeyH');
     const inputMode = this.input.activeMode;
     const scavengePrompt = this.scavenge.getPrompt(
       p,
       this.world.containers,
       this.world.doors,
       this.world.vantagePoints,
+      this.world.extractionZone,
       fastHeld,
       inputMode,
       this.solidSegments,
@@ -2172,15 +2010,10 @@ export class Game {
         subLabel: npcInfo.subLabel,
       };
       if (ePressed) {
-        const home = this.world.buildings.find((b) => b.kind === 'home');
-        const homeCenter = home
-          ? { x: home.bounds.x + home.bounds.w * 0.5, y: home.bounds.y + home.bounds.h * 0.5 }
-          : this.world.homeSpawn;
         const res = this.survivors.interactWithNPC(
           this.nearestNpcTarget,
           p,
           this.community,
-          homeCenter,
           this.world.vantagePoints,
           this.world.plagueHearts,
           this.particles,
@@ -2199,11 +2032,11 @@ export class Game {
       this.scavenge.update(
         dt,
         p,
-        this.community,
         this.world.buildings,
         this.world.containers,
         this.world.doors,
         this.world.vantagePoints,
+        this.world.extractionZone,
         this.world.plagueHearts,
         this.fog,
         this.zombieAI.zombies,
@@ -2214,7 +2047,6 @@ export class Game {
         ePressed,
         eHeld,
         fastHeld,
-        hPressed,
         this.elapsedSeconds,
         (vp, stats) => {
           this.community.vantagePointsSurveyed += 1;
@@ -2232,6 +2064,7 @@ export class Game {
           this.hud.showSectorBanner(`VANTAGE SURVEYED: ${vp.sectorName.toUpperCase()}`, detail);
           this.saveProgress(false);
         },
+        () => this.handleExtractionSignaled(),
         () => this.saveProgress(false),
         (skill, xp) => this.awardSkillXp(skill, xp),
         this.wallFenceSegments,
@@ -2325,7 +2158,6 @@ export class Game {
         throwableCount: 0,
         finisherKind: null,
         promptKind: null,
-        promptHasRucksack: false,
         promptProgress: 0,
         enemyWindingUpNearby: false,
       });
@@ -2370,11 +2202,88 @@ export class Game {
       throwableCount: p.consumables[selectedThrowable],
       finisherKind,
       promptKind: this.currentPrompt ? this.currentPrompt.kind : null,
-      promptHasRucksack: p.rucksack !== null,
       promptProgress: this.currentPrompt?.progress ?? 0,
       promptNpcAction,
       enemyWindingUpNearby,
     });
+  }
+
+  private handleExtractionSignaled(): void {
+    const ez = this.world.extractionZone;
+    if (ez.state !== 'idle') return;
+    ez.state = 'holding';
+    ez.signalProgress = 1;
+    ez.holdTimer = ez.holdDuration;
+    ez.nextWaveTimer = 1.4;
+    this.extractionWaveIndex = 0;
+    this.extractionFlareTimer = 0;
+
+    this.sound.playTowerSurvey();
+    this.camera.addShake(0.32);
+    this.particles.spawnImpactRing(ez.pos, 120, '#10b981', 3.5);
+    this.particles.spawnSparks(ez.pos, -Math.PI * 0.5, 16, '#34d399');
+    this.particles.addFloatingText(ez.pos, 'FLARE LAUNCHED!', '#6ee7b7');
+    this.noise.emit(ez.pos, 760, 'player', this.zombieAI.zombies, this.solidSegments, this.elapsedSeconds);
+    this.hud.showSectorBanner(
+      'EVAC FLARE LAUNCHED — HOLD 25s',
+      'Infected converging on Southport Helipad!',
+    );
+    this.saveProgress(false);
+  }
+
+  private tickExtractionZone(dt: number): void {
+    const ez = this.world.extractionZone;
+    if (ez.state === 'holding') {
+      ez.holdTimer = Math.max(0, ez.holdTimer - dt);
+      ez.nextWaveTimer -= dt;
+      this.extractionFlareTimer -= dt;
+      if (this.extractionFlareTimer <= 0) {
+        this.extractionFlareTimer = 0.25;
+        this.particles.spawnSparks(
+          ez.pos,
+          -Math.PI * 0.5 + (Math.random() - 0.5) * 0.65,
+          3,
+          '#34d399',
+        );
+      }
+      if (ez.nextWaveTimer <= 0 && this.extractionWaveIndex < 3) {
+        this.zombieAI.spawnExtractionWave(
+          ez.pos,
+          this.world.width,
+          this.world.height,
+          this.extractionWaveIndex,
+        );
+        this.extractionWaveIndex += 1;
+        ez.nextWaveTimer = 8.4;
+        this.noise.emit(ez.pos, 720, 'player', this.zombieAI.zombies, this.solidSegments, this.elapsedSeconds);
+      }
+      if (ez.holdTimer <= 0) {
+        ez.holdTimer = 0;
+        ez.state = 'ready';
+        this.sound.playTowerSurvey();
+        this.particles.spawnImpactRing(ez.pos, 130, '#10b981', 4);
+        this.hud.showSectorBanner(
+          'EVAC ARRIVED — BOARD HELIPAD!',
+          'Step onto the Southport Helipad to escape Deadfall Valley!',
+        );
+        this.saveProgress(false);
+      }
+    } else if (ez.state === 'ready' && !this.victoryDismissed) {
+      if (dist(this.player.pos, ez.pos) <= ez.radius) {
+        ez.state = 'extracted';
+        this.sound.playTowerSurvey();
+        const totalSec = Math.max(0, Math.floor(this.elapsedSeconds));
+        const mm = String(Math.floor(totalSec / 60)).padStart(2, '0');
+        const ss = String(totalSec % 60).padStart(2, '0');
+        const squadAlive = this.survivors.getCommunityCount();
+        const exploredPct = this.fog.getExploredPercent();
+        this.hud.showVictory(
+          true,
+          `Escaped in ${mm}:${ss} • ${squadAlive} Squad Alive • ${this.community.zombiesKilled} Zeds Killed • ${exploredPct}% Explored`,
+        );
+        this.saveProgress(true);
+      }
+    }
   }
 
   private getVehicleAABB(pos: { x: number; y: number }, size: { x: number; y: number }, angle: number): Rect {
@@ -2398,6 +2307,7 @@ export class Game {
 
     // 1. Terrain & building floors
     renderTerrainLayer(ctx, this.world, this.assets, camX, camY, this.viewW, this.viewH);
+    this.renderExtractionZone(ctx);
 
     // 2. Decals (blood splatters, scorch marks)
     for (const d of this.particles.decals) {
@@ -2411,9 +2321,9 @@ export class Game {
       ctx.restore();
     }
 
-    // 3. Containers, Supply Locker & Fallen Human Gear Drops
+    // 3. Containers & Fallen Human Gear Drops
     for (const c of this.world.containers) {
-      if (c.isBodyLoot && c.searched && !c.containsRucksack) continue;
+      if (c.isBodyLoot && c.searched) continue;
       if (c.isBodyLoot && !this.fog.isRevealed(c.pos.x, c.pos.y)) continue;
 
       const halfW = c.size.x * 0.5;
@@ -2428,11 +2338,7 @@ export class Game {
 
         // Tactical duffle / dropped weapon pack
         ctx.fillStyle = c.searched ? '#334155' : '#3f2e21';
-        ctx.strokeStyle = !c.searched
-          ? '#facc15'
-          : c.containsRucksack
-            ? RESOURCE_META[c.containsRucksack.resource].color
-            : '#64748b';
+        ctx.strokeStyle = !c.searched ? '#facc15' : '#64748b';
         ctx.lineWidth = 1.8;
         ctx.fillRect(c.pos.x - halfW, c.pos.y - halfH, c.size.x, c.size.y);
         ctx.strokeRect(c.pos.x - halfW, c.pos.y - halfH, c.size.x, c.size.y);
@@ -2446,8 +2352,7 @@ export class Game {
         continue;
       }
 
-      const spriteKey = c.isSupplyLocker ? 'supply_locker' : 'crate_loot';
-      const spr = this.assets.getSprite(spriteKey);
+      const spr = this.assets.getSprite('crate_loot');
 
       ctx.save();
       // Ground drop shadow
@@ -2455,19 +2360,15 @@ export class Game {
       ctx.fillRect(c.pos.x - halfW + 3, c.pos.y - halfH + 4, c.size.x, c.size.y);
 
       if (spr) {
-        ctx.globalAlpha = c.searched && !c.isSupplyLocker ? 0.62 : 1;
+        ctx.globalAlpha = c.searched ? 0.62 : 1;
         ctx.drawImage(spr, c.pos.x - halfW - 2, c.pos.y - halfH - 2, c.size.x + 4, c.size.y + 4);
       } else {
-        ctx.fillStyle = c.isSupplyLocker ? '#285943' : c.searched ? '#2c3036' : '#5a4a35';
+        ctx.fillStyle = c.searched ? '#2c3036' : '#5a4a35';
         ctx.fillRect(c.pos.x - halfW, c.pos.y - halfH, c.size.x, c.size.y);
       }
 
-      if (c.isSupplyLocker || !c.searched || c.containsRucksack) {
-        ctx.strokeStyle = c.isSupplyLocker
-          ? 'rgba(110, 231, 183, 0.75)'
-          : !c.searched
-            ? 'rgba(250, 204, 21, 0.85)'
-            : RESOURCE_META[c.containsRucksack!.resource].color;
+      if (!c.searched) {
+        ctx.strokeStyle = 'rgba(250, 204, 21, 0.85)';
         ctx.lineWidth = 1.8;
         ctx.strokeRect(c.pos.x - halfW - 2, c.pos.y - halfH - 2, c.size.x + 4, c.size.y + 4);
       }
@@ -2958,6 +2859,8 @@ export class Game {
       ctx.restore();
     }
 
+    this.renderExtractionOverlay(ctx);
+
     // Stealth/Finisher prompt
     if (this.stealthTarget && this.player.alive) {
       const fKind = this.combat.getFinisherKind(this.player, this.stealthTarget, this.solidSegments);
@@ -3338,15 +3241,6 @@ export class Game {
     ctx.translate(localOffsetX, 0);
     ctx.scale(scaleX, scaleY);
 
-    // Visible Rucksack carried behind shoulders
-    if (p.rucksack) {
-      ctx.fillStyle = RESOURCE_META[p.rucksack.resource].color;
-      ctx.fillRect(-p.radius - 7, -10, 10, 20);
-      ctx.strokeStyle = '#0f172a';
-      ctx.lineWidth = 1.6;
-      ctx.strokeRect(-p.radius - 7, -10, 10, 20);
-    }
-
     const sprKey = p.isAiming ? 'survivor_gun' : 'survivor_melee';
     const spr = this.assets.getSprite(sprKey);
     if (spr) {
@@ -3673,73 +3567,86 @@ export class Game {
     ctx.restore();
   }
 
+  private renderExtractionZone(ctx: CanvasRenderingContext2D): void {
+    const ez = this.world.extractionZone;
+    const x = ez.pos.x;
+    const y = ez.pos.y;
+    const r = ez.radius;
+
+    ctx.save();
+    // Concrete helipad apron
+    ctx.fillStyle = '#333942';
+    ctx.fillRect(x - r - 18, y - r - 18, (r + 18) * 2, (r + 18) * 2);
+    ctx.strokeStyle = '#fbbf24';
+    ctx.lineWidth = 3;
+    ctx.setLineDash([12, 10]);
+    ctx.strokeRect(x - r - 14, y - r - 14, (r + 14) * 2, (r + 14) * 2);
+    ctx.setLineDash([]);
+
+    // Inner landing circle & 'H' markings
+    ctx.strokeStyle = ez.state === 'ready' || ez.state === 'extracted' ? '#34d399' : '#facc15';
+    ctx.lineWidth = 4;
+    ctx.beginPath();
+    ctx.arc(x, y, r * 0.78, 0, Math.PI * 2);
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(250, 204, 21, 0.78)';
+    ctx.fillRect(x - 28, y - 34, 11, 68);
+    ctx.fillRect(x + 17, y - 34, 11, 68);
+    ctx.fillRect(x - 28, y - 6, 56, 12);
+
+    // Center signal radio / flare crate
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#10b981';
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - 14, y - 14, 28, 28);
+    ctx.strokeRect(x - 14, y - 14, 28, 28);
+    ctx.fillStyle = ez.state === 'idle' ? '#10b981' : '#34d399';
+    ctx.beginPath();
+    ctx.arc(x, y, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  private renderExtractionOverlay(ctx: CanvasRenderingContext2D): void {
+    const ez = this.world.extractionZone;
+    const pulse = 0.5 + 0.5 * Math.sin(this.elapsedSeconds * 5);
+
+    ctx.save();
+    // Glowing perimeter ring visible in daylight & night
+    ctx.strokeStyle =
+      ez.state === 'holding'
+        ? `rgba(56, 189, 248, ${(0.5 + pulse * 0.45).toFixed(2)})`
+        : `rgba(16, 185, 129, ${(0.45 + pulse * 0.5).toFixed(2)})`;
+    ctx.lineWidth = ez.state === 'ready' ? 3.5 : 2.2;
+    ctx.beginPath();
+    ctx.arc(ez.pos.x, ez.pos.y, ez.radius + (ez.state === 'ready' ? pulse * 8 : 0), 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Above-darkness status pill above helipad
+    const label =
+      ez.state === 'holding'
+        ? `EVAC INBOUND: ${Math.ceil(ez.holdTimer)}s`
+        : ez.state === 'ready'
+          ? 'EVAC READY — STEP ON PAD!'
+          : ez.state === 'extracted'
+            ? 'EXTRACTED'
+            : 'SOUTHPORT EVAC HELIPAD';
+
+    ctx.font = '800 11px Inter, sans-serif';
+    ctx.textAlign = 'center';
+    const bw = Math.max(150, ctx.measureText(label).width + 18);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.fillRect(ez.pos.x - bw * 0.5, ez.pos.y - ez.radius - 26, bw, 20);
+    ctx.strokeStyle = ez.state === 'holding' ? '#38bdf8' : '#10b981';
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(ez.pos.x - bw * 0.5, ez.pos.y - ez.radius - 26, bw, 20);
+    ctx.fillStyle = ez.state === 'holding' ? '#7dd3fc' : '#6ee7b7';
+    ctx.fillText(label, ez.pos.x, ez.pos.y - ez.radius - 12);
+    ctx.restore();
+  }
+
   private renderBaseStructures(ctx: CanvasRenderingContext2D): void {
-    const home = this.world.buildings.find((b) => b.kind === 'home');
-    const u = this.community.baseUpgrades;
-    if (home) {
-      const bx = home.bounds.x;
-      const by = home.bounds.y;
-      const bw = home.bounds.w;
-      const bh = home.bounds.h;
-
-      if ((u.garden ?? 0) >= 1) {
-        ctx.save();
-        const cols = u.garden >= 3 ? 3 : u.garden;
-        for (let i = 0; i < cols; i++) {
-          const gx = bx + 34 + i * 44;
-          const gy = by - 28;
-          ctx.fillStyle = '#3f2e21';
-          ctx.fillRect(gx, gy, 36, 18);
-          ctx.strokeStyle = '#65a30d';
-          ctx.lineWidth = 1.5;
-          ctx.strokeRect(gx, gy, 36, 18);
-          ctx.fillStyle = '#4ade80';
-          ctx.beginPath();
-          ctx.arc(gx + 10, gy + 9, 4, 0, Math.PI * 2);
-          ctx.arc(gx + 26, gy + 9, 4, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-
-      if ((u.workshop ?? 0) >= 1) {
-        ctx.save();
-        ctx.fillStyle = '#334155';
-        ctx.fillRect(bx + 26, by + bh - 48, 52, 22);
-        ctx.strokeStyle = '#38bdf8';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(bx + 26, by + bh - 48, 52, 22);
-        ctx.restore();
-      }
-
-      if ((u.infirmary ?? 0) >= 1) {
-        ctx.save();
-        ctx.fillStyle = '#1e293b';
-        ctx.fillRect(bx + bw - 82, by + bh - 48, 54, 24);
-        ctx.strokeStyle = '#fb7185';
-        ctx.lineWidth = 1.6;
-        ctx.strokeRect(bx + bw - 82, by + bh - 48, 54, 24);
-        ctx.fillStyle = '#f43f5e';
-        ctx.fillRect(bx + bw - 58, by + bh - 42, 6, 12);
-        ctx.fillRect(bx + bw - 61, by + bh - 39, 12, 6);
-        ctx.restore();
-      }
-
-      if ((u.watchtower ?? 0) >= 1) {
-        ctx.save();
-        ctx.fillStyle = '#475569';
-        ctx.fillRect(bx + 14, by + 12, 28, 28);
-        ctx.strokeStyle = '#f59e0b';
-        ctx.lineWidth = 2;
-        ctx.strokeRect(bx + 14, by + 12, 28, 28);
-        ctx.fillStyle = '#facc15';
-        ctx.beginPath();
-        ctx.arc(bx + 28, by + 26, 4.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.restore();
-      }
-    }
-
     const fobs = [
       { x: 2535, y: 1200, w: 125 },
       { x: 1320, y: 2580, w: 85 },
