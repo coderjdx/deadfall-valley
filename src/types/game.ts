@@ -237,6 +237,11 @@ export interface Zombie {
   parryStunned: boolean;
   chargeTimer?: number;
   chargeCooldown?: number;
+  isChargingWindup?: boolean;
+  feralBurstTimer?: number;
+  feralBurstCooldown?: number;
+  ghostTrailTimer?: number;
+  attackAnimMaxTimer?: number;
   spitCooldown?: number;
   cinderExploded?: boolean;
   hordeId?: string;

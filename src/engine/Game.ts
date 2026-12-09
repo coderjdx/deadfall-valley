@@ -2641,7 +2641,7 @@ export class Game {
       ctx.translate(g.pos.x, g.pos.y);
       ctx.rotate(g.angle);
       ctx.scale(g.scaleX, g.scaleY);
-      const targetH = 44;
+      const targetH = g.spriteKey === 'zombie_juggernaut' ? 64 : 44;
       const drawW = targetH * (spr.width / Math.max(1, spr.height));
       ctx.drawImage(spr, -drawW * 0.42, -targetH * 0.5, drawW, targetH);
       ctx.restore();
@@ -2928,16 +2928,65 @@ export class Game {
       this.renderNPCOverlay(ctx, npc);
     }
 
-    // Enemy attack telegraphs ABOVE darkness (readable charge cones, ! badges & parry glint)
+    // Enemy attack telegraphs ABOVE darkness (readable charge lanes, spit cones, sonic rings & parry glint)
     for (const z of this.zombieAI.zombies) {
       if (z.visibleAlpha <= 0.25 || z.state !== 'windup') continue;
       const wt = Math.min(1, Math.max(0, 1 - z.stateTimer / Math.max(0.1, z.windupMaxTimer)));
-      const inParryWindow = wt >= 0.56 && z.type !== 'screamer';
+      const isCharge = z.type === 'juggernaut' && Boolean(z.isChargingWindup);
+      const isSpit = z.type === 'spitter';
+      const isScream = z.type === 'screamer';
+      const inParryWindow = wt >= 0.56 && !isScream && !isSpit && !isCharge;
 
       ctx.save();
       ctx.globalAlpha = z.visibleAlpha;
 
-      if (z.type !== 'screamer') {
+      if (isCharge) {
+        // Juggernaut bull-charge corridor (dodge sideways!)
+        ctx.save();
+        ctx.translate(z.pos.x, z.pos.y);
+        ctx.rotate(z.angle);
+        const laneLen = 185 * (0.45 + 0.55 * wt);
+        ctx.fillStyle = `rgba(239, 68, 68, ${(0.14 + wt * 0.16).toFixed(2)})`;
+        ctx.fillRect(0, -z.radius, laneLen, z.radius * 2);
+        ctx.strokeStyle = 'rgba(248, 113, 113, 0.85)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([8, 6]);
+        ctx.strokeRect(0, -z.radius, 185, z.radius * 2);
+        ctx.setLineDash([]);
+        ctx.restore();
+      } else if (isSpit) {
+        // Spitter acid spit trajectory cone & glowing mouth orb
+        ctx.save();
+        ctx.translate(z.pos.x, z.pos.y);
+        ctx.rotate(z.angle);
+        const reach = 140 * (0.4 + 0.6 * wt);
+        ctx.fillStyle = `rgba(163, 230, 53, ${(0.14 + wt * 0.18).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.arc(0, 0, reach, -0.24, 0.24);
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = '#a3e635';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 140, -0.24, 0.24);
+        ctx.stroke();
+        ctx.fillStyle = '#bef264';
+        ctx.beginPath();
+        ctx.arc(z.radius + 3, 0, 3.5 + wt * 3.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      } else if (isScream) {
+        // Screamer concentric sonic warning rings
+        for (let r = 0; r < 2; r++) {
+          const p = (wt + r * 0.5) % 1;
+          ctx.strokeStyle = `rgba(250, 204, 21, ${(1 - p) * 0.72})`;
+          ctx.lineWidth = 2.2;
+          ctx.beginPath();
+          ctx.arc(z.pos.x, z.pos.y, 18 + p * 46, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      } else {
         // Charging ground strike arc
         ctx.save();
         ctx.translate(z.pos.x, z.pos.y);
@@ -2981,7 +3030,7 @@ export class Game {
 
       // Bold '!' telegraph alert above zombie head
       const bobY = z.pos.y - z.radius - 20;
-      ctx.fillStyle = inParryWindow ? '#ef4444' : '#f59e0b';
+      ctx.fillStyle = inParryWindow || isCharge ? '#ef4444' : isSpit ? '#84cc16' : '#f59e0b';
       ctx.beginPath();
       ctx.arc(z.pos.x, bobY, 8.5, 0, Math.PI * 2);
       ctx.fill();
@@ -3501,7 +3550,7 @@ export class Game {
         ctx.save();
         ctx.scale(1.08, 0.72);
         ctx.globalAlpha = z.visibleAlpha * 0.85;
-        const targetH = z.type === 'bloater' ? 48 : 40;
+        const targetH = z.type === 'juggernaut' ? 60 : z.type === 'bloater' ? 48 : z.type === 'cinder' ? 46 : 40;
         const drawW = targetH * (spr.width / Math.max(1, spr.height));
         ctx.drawImage(spr, -drawW * 0.5, -targetH * 0.5, drawW, targetH);
         ctx.restore();
@@ -3546,8 +3595,28 @@ export class Game {
     if (isMoving) {
       ctx.save();
       ctx.rotate(z.angle);
-      const stride = z.type === 'feral' ? 8.5 : z.type === 'bloater' ? 4 : 6;
-      const stance = z.type === 'bloater' ? 8 : 5.5;
+      const stride =
+        z.type === 'feral'
+          ? (z.feralBurstTimer ?? 0) > 0
+            ? 11
+            : 8.5
+          : z.type === 'stalker'
+            ? 8
+            : z.type === 'juggernaut'
+              ? 7
+              : z.type === 'spitter'
+                ? 5.5
+                : z.type === 'bloater'
+                  ? 4
+                  : 6;
+      const stance =
+        z.type === 'juggernaut'
+          ? 10
+          : z.type === 'bloater'
+            ? 8.5
+            : z.type === 'stalker'
+              ? 4.5
+              : 5.5;
       this.renderSteppingFeet(ctx, z.walkCycle, stride, stance, '#1b1f1c');
       ctx.restore();
     }
@@ -3557,13 +3626,39 @@ export class Game {
     let localOffsetX = 0;
     let scaleX = 1;
     let scaleY = 1;
+    const isFeralBurst = z.type === 'feral' && (z.feralBurstTimer ?? 0) > 0;
+    const isJuggCharge = z.type === 'juggernaut' && (z.chargeTimer ?? 0) > 0;
 
     if (z.state === 'windup') {
       const wt = 1 - z.stateTimer / Math.max(0.1, z.windupMaxTimer);
-      localOffsetX = -5 * wt;
-      angleOffset = Math.sin(this.elapsedSeconds * 48) * 0.08;
-      scaleX = 0.92;
-      scaleY = 1.08;
+      if (z.type === 'screamer') {
+        angleOffset = Math.sin(this.elapsedSeconds * 62) * 0.18;
+        scaleX = 0.94 + wt * 0.14;
+        scaleY = 1.06 + wt * 0.16;
+      } else if (z.type === 'spitter') {
+        localOffsetX = -7 * wt;
+        scaleX = 0.86;
+        scaleY = 1.08 + wt * 0.22;
+      } else if (z.type === 'juggernaut') {
+        localOffsetX = z.isChargingWindup ? -10 * wt : -6 * wt;
+        angleOffset = Math.sin(this.elapsedSeconds * 42) * (z.isChargingWindup ? 0.06 : 0.1);
+        scaleX = 0.86;
+        scaleY = 1.18;
+      } else if (z.type === 'feral' || z.type === 'stalker') {
+        localOffsetX = -8 * wt;
+        angleOffset = Math.sin(this.elapsedSeconds * 54) * 0.1;
+        scaleX = 0.82;
+        scaleY = 1.2;
+      } else if (z.type === 'cinder') {
+        localOffsetX = -6 * wt;
+        scaleX = 0.9;
+        scaleY = 1.14;
+      } else {
+        localOffsetX = -5 * wt;
+        angleOffset = Math.sin(this.elapsedSeconds * 48) * 0.08;
+        scaleX = 0.92;
+        scaleY = 1.08;
+      }
     } else if (z.state === 'executed') {
       // Struggling / pinned violently during execution or stealth kill
       angleOffset = Math.sin(this.elapsedSeconds * 55) * 0.22;
@@ -3571,10 +3666,35 @@ export class Game {
       scaleX = 0.9;
       scaleY = 1.1;
     } else if (z.attackAnimTimer > 0) {
-      const at = z.attackAnimTimer / 0.24;
-      localOffsetX = Math.sin(at * Math.PI) * 11;
-      scaleX = 1 + at * 0.16;
-      scaleY = 1 - at * 0.08;
+      const at = z.attackAnimTimer / Math.max(0.1, z.attackAnimMaxTimer ?? 0.24);
+      if (z.type === 'feral' || z.type === 'stalker') {
+        localOffsetX = Math.sin(at * Math.PI) * 16;
+        angleOffset = Math.sin(at * Math.PI * 2) * 0.28;
+        scaleX = 1 + at * 0.24;
+        scaleY = 1 - at * 0.12;
+      } else if (z.type === 'spitter') {
+        localOffsetX = Math.sin(at * Math.PI) * 11;
+        scaleX = 1 + at * 0.26;
+        scaleY = 1 - at * 0.18;
+      } else if (z.type === 'screamer') {
+        const roar = Math.sin(at * Math.PI);
+        scaleX = 1 + roar * 0.22;
+        scaleY = 1 + roar * 0.18;
+        angleOffset = Math.sin(this.elapsedSeconds * 70) * 0.12;
+      } else if (z.type === 'juggernaut') {
+        localOffsetX = Math.sin(at * Math.PI) * 14;
+        scaleX = 1 + at * 0.18;
+        scaleY = 1 + Math.sin(at * Math.PI) * 0.12;
+      } else if (z.type === 'cinder') {
+        localOffsetX = Math.sin(at * Math.PI) * 12;
+        angleOffset = Math.sin(at * Math.PI) * 0.26;
+        scaleX = 1 + at * 0.18;
+        scaleY = 1 - at * 0.08;
+      } else {
+        localOffsetX = Math.sin(at * Math.PI) * 11;
+        scaleX = 1 + at * 0.16;
+        scaleY = 1 - at * 0.08;
+      }
     } else if (z.state === 'staggered') {
       // Dramatic hit-stagger recoil backward along staggerDir + off-balance twist
       const st = Math.min(1, z.stateTimer / Math.max(0.1, z.staggerMaxTimer));
@@ -3585,16 +3705,40 @@ export class Game {
       scaleX = 0.88 + (1 - st) * 0.12;
       scaleY = 1.14 - (1 - st) * 0.14;
     } else if (isMoving) {
-      if (z.type === 'feral') {
+      if (isFeralBurst) {
         const bound = Math.sin(z.walkCycle);
-        scaleX = 1 + bound * 0.12;
-        scaleY = 1 - bound * 0.08;
-        angleOffset = Math.cos(z.walkCycle) * 0.07;
+        scaleX = 1.18 + bound * 0.14;
+        scaleY = 0.84 - bound * 0.06;
+        angleOffset = Math.cos(z.walkCycle) * 0.11;
+      } else if (z.type === 'feral') {
+        const bound = Math.sin(z.walkCycle);
+        scaleX = 1 + bound * 0.1;
+        scaleY = 1 - bound * 0.07;
+        angleOffset = Math.cos(z.walkCycle) * 0.08;
+      } else if (isJuggCharge) {
+        localOffsetX = 6;
+        scaleX = 1.14;
+        scaleY = 0.92;
+        angleOffset = Math.sin(this.elapsedSeconds * 44) * 0.05;
+      } else if (z.type === 'juggernaut') {
+        angleOffset = Math.sin(z.walkCycle) * 0.14;
+        scaleY = 1 + Math.abs(Math.sin(z.walkCycle)) * 0.07;
+      } else if (z.type === 'stalker') {
+        angleOffset = Math.sin(z.walkCycle) * 0.11;
+        scaleX = 1.08;
+        scaleY = 0.92;
+      } else if (z.type === 'spitter') {
+        angleOffset = Math.sin(z.walkCycle * 1.35) * 0.16;
+        scaleY = 1 + Math.sin(this.elapsedSeconds * 6.5 + z.pos.x) * 0.07;
+      } else if (z.type === 'cinder') {
+        angleOffset = Math.sin(z.walkCycle) * 0.1;
+        scaleX = 1 + Math.abs(Math.sin(z.walkCycle)) * 0.05;
       } else if (z.type === 'bloater') {
-        angleOffset = Math.sin(z.walkCycle) * 0.12;
-        const bloatPulse = Math.sin(this.elapsedSeconds * 4 + z.pos.x) * 0.04;
+        angleOffset = Math.sin(z.walkCycle) * 0.18;
+        const closeSwell = dist(z.pos, this.player.pos) < 95 ? 0.07 : 0;
+        const bloatPulse = Math.sin(this.elapsedSeconds * 4 + z.pos.x) * 0.05 + closeSwell;
         scaleX = 1 + bloatPulse;
-        scaleY = 1 - bloatPulse;
+        scaleY = 1 - bloatPulse * 0.7;
       } else {
         // Shambling asymmetric limp
         angleOffset = Math.sin(z.walkCycle) * 0.13 + Math.sin(z.walkCycle * 2) * 0.04;
@@ -3605,8 +3749,10 @@ export class Game {
       angleOffset =
         z.type === 'screamer'
           ? Math.sin(this.elapsedSeconds * 8 + z.pos.x) * 0.09
-          : Math.sin(this.elapsedSeconds * 2 + z.pos.x * 0.1) * 0.04;
-      const idleBreath = Math.sin(this.elapsedSeconds * 2.5 + z.pos.y) * 0.03;
+          : z.type === 'spitter'
+            ? Math.sin(this.elapsedSeconds * 6 + z.pos.y) * 0.07
+            : Math.sin(this.elapsedSeconds * 2 + z.pos.x * 0.1) * 0.04;
+      const idleBreath = Math.sin(this.elapsedSeconds * 2.5 + z.pos.y) * 0.035;
       scaleX = 1 + idleBreath;
       scaleY = 1 - idleBreath * 0.5;
     }
@@ -3614,6 +3760,24 @@ export class Game {
     ctx.rotate(z.angle + angleOffset);
     ctx.translate(localOffsetX, 0);
     ctx.scale(scaleX, scaleY);
+
+    // Speed streaks behind Feral burst & bow shockwave ahead of charging Juggernaut
+    if (isFeralBurst) {
+      ctx.strokeStyle = 'rgba(248, 113, 113, 0.72)';
+      ctx.lineWidth = 2;
+      for (const sy of [-9, 0, 9]) {
+        ctx.beginPath();
+        ctx.moveTo(-z.radius - 2, sy);
+        ctx.lineTo(-z.radius - 16 - (sy === 0 ? 6 : 0), sy);
+        ctx.stroke();
+      }
+    } else if (isJuggCharge) {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.78)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(4, 0, z.radius + 8, -0.85, 0.85);
+      ctx.stroke();
+    }
 
     // Ground shadow
     ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
@@ -3633,12 +3797,19 @@ export class Game {
                 ? 44
                 : 42;
       if (z.type === 'cinder') {
-        const pulse = 0.35 + 0.25 * Math.sin(this.elapsedSeconds * 7 + z.pos.x);
+        const lowHpBonus = z.hp < z.maxHp * 0.5 ? 0.16 : 0;
+        const pulse = 0.35 + lowHpBonus + 0.25 * Math.sin(this.elapsedSeconds * 7 + z.pos.x);
         ctx.fillStyle = `rgba(249, 115, 22, ${pulse.toFixed(2)})`;
         ctx.beginPath();
         ctx.arc(0, 0, z.radius + 7, 0, Math.PI * 2);
         ctx.fill();
-      } else if (z.type === 'juggernaut' && (z.chargeTimer ?? 0) > 0) {
+      } else if (z.type === 'spitter') {
+        const pulse = 0.18 + 0.14 * Math.sin(this.elapsedSeconds * 6 + z.pos.y);
+        ctx.fillStyle = `rgba(163, 230, 53, ${pulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(2, 0, z.radius + 4, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (isJuggCharge) {
         ctx.fillStyle = 'rgba(239, 68, 68, 0.26)';
         ctx.beginPath();
         ctx.arc(0, 0, z.radius + 9, 0, Math.PI * 2);
@@ -3646,6 +3817,14 @@ export class Game {
       }
       const drawW = targetH * (spr.width / Math.max(1, spr.height));
       ctx.drawImage(spr, -drawW * 0.44, -targetH * 0.5, drawW, targetH);
+      if (z.type === 'stalker') {
+        const eyePulse = 0.55 + 0.4 * Math.sin(this.elapsedSeconds * 8 + z.pos.x);
+        ctx.fillStyle = `rgba(103, 232, 249, ${eyePulse.toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(z.radius - 2, -2.5, 1.5, 0, Math.PI * 2);
+        ctx.arc(z.radius - 2, 2.5, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
       if (z.hurtFlashTimer > 0) {
         ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
         ctx.beginPath();

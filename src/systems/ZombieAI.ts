@@ -230,7 +230,7 @@ export class ZombieAI {
       plague: { hp: 115, speed: 114 + Math.random() * 14, radius: 13 },
       screamer: { hp: 68, speed: 78, radius: 13 },
       bloater: { hp: 85, speed: 72, radius: 16 },
-      feral: { hp: 155, speed: 215, radius: 14 },
+      feral: { hp: 155, speed: 162, radius: 14 },
       juggernaut: { hp: 360, speed: 82, radius: 22 },
       spitter: { hp: 75, speed: 96, radius: 12 },
       stalker: { hp: 82, speed: 175, radius: 11 },
@@ -268,6 +268,11 @@ export class ZombieAI {
       parryStunned: false,
       chargeTimer: 0,
       chargeCooldown: 3.5,
+      isChargingWindup: false,
+      feralBurstTimer: 0,
+      feralBurstCooldown: 1.8,
+      ghostTrailTimer: 0,
+      attackAnimMaxTimer: 0.24,
       spitCooldown: 2.2,
       cinderExploded: false,
     };
@@ -621,6 +626,9 @@ export class ZombieAI {
       if (z.attackAnimTimer > 0) z.attackAnimTimer = Math.max(0, z.attackAnimTimer - dt);
       if ((z.chargeCooldown ?? 0) > 0) z.chargeCooldown = Math.max(0, (z.chargeCooldown ?? 0) - dt);
       if ((z.spitCooldown ?? 0) > 0) z.spitCooldown = Math.max(0, (z.spitCooldown ?? 0) - dt);
+      if ((z.feralBurstTimer ?? 0) > 0) z.feralBurstTimer = Math.max(0, (z.feralBurstTimer ?? 0) - dt);
+      if ((z.feralBurstCooldown ?? 0) > 0) z.feralBurstCooldown = Math.max(0, (z.feralBurstCooldown ?? 0) - dt);
+      if ((z.ghostTrailTimer ?? 0) > 0) z.ghostTrailTimer = Math.max(0, (z.ghostTrailTimer ?? 0) - dt);
 
       if (z.type === 'cinder' && z.hp > 0 && Math.random() < 0.14) {
         particles.spawnEmber(z.pos, 10, 'fire');
@@ -628,6 +636,8 @@ export class ZombieAI {
 
       // Update executed, downed, or staggered states
       if (z.state === 'executed') {
+        z.feralBurstTimer = 0;
+        z.isChargingWindup = false;
         z.vel.x *= Math.exp(-12 * dt);
         z.vel.y *= Math.exp(-12 * dt);
         if (!combat.activeFinisher || combat.activeFinisher.target !== z) {
@@ -640,6 +650,8 @@ export class ZombieAI {
       }
 
       if (z.state === 'downed' || z.state === 'staggered') {
+        z.feralBurstTimer = 0;
+        z.isChargingWindup = false;
         z.stateTimer -= dt;
         z.vel.x *= Math.exp(-8 * dt);
         z.vel.y *= Math.exp(-8 * dt);
@@ -660,6 +672,18 @@ export class ZombieAI {
         this.moveAndCollide(z, dt, walls, fences, doors, worldW, worldH);
         z.walkCycle += 245 * dt * 0.085;
         if (Math.random() < 0.5) particles.spawnDust(z.pos, z.angle + Math.PI, 1);
+        if ((z.ghostTrailTimer ?? 0) <= 0 && z.visibleAlpha > 0.2) {
+          z.ghostTrailTimer = 0.08;
+          particles.addGhost({
+            pos: { x: z.pos.x, y: z.pos.y },
+            angle: z.angle,
+            spriteKey: 'zombie_juggernaut',
+            scaleX: 1.14,
+            scaleY: 0.92,
+            life: 0.2,
+            maxLife: 0.2,
+          });
+        }
 
         for (const door of doors) {
           if (door.isOpen || door.broken) continue;
@@ -739,7 +763,11 @@ export class ZombieAI {
             sound.playScreamerShriek();
             noise.emit(z.pos, 660, 'zombie', this.zombies, segments, nowSeconds);
             particles.addFloatingText(z.pos, 'SHRIEK!!', '#ef4444');
+            particles.spawnImpactRing(z.pos, 95, '#facc15', 3.2);
+            particles.spawnImpactRing(z.pos, 165, '#ef4444', 2.4);
             camera.addShake(0.26);
+            z.attackAnimTimer = 0.36;
+            z.attackAnimMaxTimer = 0.36;
             if (dToPlayer < 175 && player.dodgeTimer <= 0) {
               player.stunTimer = Math.max(player.stunTimer, 0.55);
               particles.addFloatingText(player.pos, 'STUNNED!', '#fbbf24');
@@ -748,6 +776,10 @@ export class ZombieAI {
             z.state = 'chase';
             z.attackCooldown = 4.5;
           } else if (z.type === 'spitter') {
+            z.attackAnimTimer = 0.28;
+            z.attackAnimMaxTimer = 0.28;
+            particles.spawnSparks(z.pos, z.angle, 9, '#a3e635');
+            particles.spawnImpactRing(z.pos, 26, '#a3e635', 2.2);
             if (player.alive) {
               combat.spawnAcidSpit(z.pos, { x: player.pos.x, y: player.pos.y });
               sound.playBloaterPop();
@@ -755,22 +787,48 @@ export class ZombieAI {
             z.spitCooldown = 3.8;
             z.state = 'chase';
             z.attackCooldown = 1.1;
-          } else if (z.type === 'juggernaut' && dToPlayer > z.radius + player.radius + 26) {
-            z.chargeTimer = 0.65;
+          } else if (z.type === 'juggernaut' && z.isChargingWindup) {
+            z.isChargingWindup = false;
+            z.chargeTimer = 0.68;
             z.chargeCooldown = 6.5;
             z.state = 'chase';
+            particles.spawnImpactRing(z.pos, 48, '#ef4444', 3.2);
           } else if (
             player.parryTimer > 0 &&
             dToPlayer <= z.radius + player.radius + 34 &&
             player.alive &&
             hasLineOfSight(z.pos, player.pos, solidSegments)
           ) {
+            z.isChargingWindup = false;
             combat.triggerParrySuccess(z, player, particles, sound, camera);
           } else {
-            // Melee lunge / bite completion
-            z.attackAnimTimer = 0.24;
-            z.vel.x = Math.cos(z.angle) * 165;
-            z.vel.y = Math.sin(z.angle) * 165;
+            // Melee lunge / slam / claw completion
+            z.isChargingWindup = false;
+            const animDur = z.type === 'juggernaut' ? 0.32 : 0.24;
+            z.attackAnimTimer = animDur;
+            z.attackAnimMaxTimer = animDur;
+            const lungeVel = z.type === 'juggernaut' ? 130 : z.type === 'feral' || z.type === 'stalker' ? 210 : 165;
+            z.vel.x = Math.cos(z.angle) * lungeVel;
+            z.vel.y = Math.sin(z.angle) * lungeVel;
+
+            // Archetype attack arcs & FX
+            if (z.type === 'feral') {
+              particles.addMeleeArc(z.pos, z.angle, 1.5, z.radius + 26, '#ef4444', 1, false);
+              particles.addMeleeArc(z.pos, z.angle, 1.5, z.radius + 24, '#fca5a5', -1, false);
+            } else if (z.type === 'stalker') {
+              particles.addMeleeArc(z.pos, z.angle, 1.55, z.radius + 28, '#67e8f9', 1, false);
+              particles.addMeleeArc(z.pos, z.angle, 1.55, z.radius + 26, '#38bdf8', -1, false);
+            } else if (z.type === 'cinder') {
+              particles.addMeleeArc(z.pos, z.angle, 1.5, z.radius + 26, '#f97316', 1, false);
+              particles.spawnSparks(z.pos, z.angle, 8, '#fb923c');
+            } else if (z.type === 'juggernaut') {
+              particles.addMeleeArc(z.pos, z.angle, 2.1, z.radius + 32, '#dc2626', 1, false);
+              particles.spawnImpactRing(z.pos, 56, '#ef4444', 3.5);
+              camera.addShake(0.22);
+            } else {
+              particles.addMeleeArc(z.pos, z.angle, 1.25, z.radius + 20, 'rgba(248, 113, 113, 0.55)', 1, false);
+            }
+
             if (
               dToPlayer <= z.radius + player.radius + 20 &&
               player.dodgeTimer <= 0 &&
@@ -826,6 +884,7 @@ export class ZombieAI {
           (z.chargeCooldown ?? 0) <= 0
         ) {
           z.state = 'windup';
+          z.isChargingWindup = true;
           z.stateTimer = 0.65;
           z.windupMaxTimer = 0.65;
           sound.playAttackTelegraph();
@@ -843,11 +902,46 @@ export class ZombieAI {
           (z.spitCooldown ?? 0) <= 0
         ) {
           z.state = 'windup';
+          z.isChargingWindup = false;
           z.stateTimer = 0.72;
           z.windupMaxTimer = 0.72;
           sound.playAttackTelegraph();
           particles.addFloatingText(z.pos, 'ACID SPIT!', '#a3e635');
           continue;
+        }
+
+        // Feral short-burst sprinting (triggers periodic 0.85s predatory sprints)
+        if (
+          z.type === 'feral' &&
+          player.alive &&
+          canSeePlayer &&
+          dToPlayer >= 95 &&
+          dToPlayer <= 340 &&
+          (z.feralBurstCooldown ?? 0) <= 0 &&
+          (z.feralBurstTimer ?? 0) <= 0
+        ) {
+          z.feralBurstTimer = 0.85;
+          z.feralBurstCooldown = 3.2 + Math.random() * 1.1;
+          sound.playZombieGroan();
+          particles.spawnImpactRing(z.pos, 32, '#f87171', 2.4);
+          particles.spawnDust(z.pos, z.angle + Math.PI, 4);
+        }
+
+        if (z.type === 'feral' && (z.feralBurstTimer ?? 0) > 0) {
+          moveSpeed = 295;
+          if ((z.ghostTrailTimer ?? 0) <= 0 && z.visibleAlpha > 0.2) {
+            z.ghostTrailTimer = 0.065;
+            particles.addGhost({
+              pos: { x: z.pos.x, y: z.pos.y },
+              angle: z.angle,
+              spriteKey: 'zombie_feral',
+              scaleX: 1.24,
+              scaleY: 0.82,
+              life: 0.18,
+              maxLife: 0.18,
+            });
+            particles.spawnDust(z.pos, z.angle + Math.PI, 2);
+          }
         }
 
         if (z.type === 'spitter' && moveTarget) {
@@ -875,6 +969,8 @@ export class ZombieAI {
           hasLineOfSight(z.pos, player.pos, solidSegments)
         ) {
           z.state = 'windup';
+          z.isChargingWindup = false;
+          z.feralBurstTimer = 0;
           z.stateTimer = z.type === 'feral' || z.type === 'stalker' ? 0.36 : z.type === 'juggernaut' ? 0.62 : 0.56;
           z.windupMaxTimer = z.stateTimer;
           sound.playAttackTelegraph();
@@ -933,9 +1029,42 @@ export class ZombieAI {
 
       const zSpeed = Math.hypot(z.vel.x, z.vel.y);
       if (zSpeed > 15) {
-        z.walkCycle += zSpeed * dt * (z.type === 'feral' ? 0.11 : 0.078);
-        if (z.type === 'feral' && Math.random() < 0.25) {
-          particles.spawnDust(z.pos, z.angle, 1);
+        const cycleRate =
+          z.type === 'feral'
+            ? (z.feralBurstTimer ?? 0) > 0
+              ? 0.145
+              : 0.11
+            : z.type === 'stalker'
+              ? 0.105
+              : z.type === 'juggernaut'
+                ? 0.068
+                : 0.078;
+        z.walkCycle += zSpeed * dt * cycleRate;
+        if (z.type === 'feral' && ((z.feralBurstTimer ?? 0) > 0 || Math.random() < 0.25)) {
+          particles.spawnDust(z.pos, z.angle + Math.PI, 1);
+        } else if (
+          z.type === 'stalker' &&
+          z.state === 'chase' &&
+          zSpeed > 120 &&
+          (z.ghostTrailTimer ?? 0) <= 0 &&
+          z.visibleAlpha > 0.15
+        ) {
+          z.ghostTrailTimer = 0.11;
+          particles.addGhost({
+            pos: { x: z.pos.x, y: z.pos.y },
+            angle: z.angle,
+            spriteKey: 'zombie_stalker',
+            scaleX: 1.08,
+            scaleY: 0.92,
+            life: 0.14,
+            maxLife: 0.14,
+          });
+        } else if (z.type === 'spitter' && zSpeed > 25 && Math.random() < 0.08) {
+          particles.spawnEmber(z.pos, 8, 'acid');
+        } else if (z.type === 'bloater' && Math.random() < 0.1) {
+          particles.spawnEmber(z.pos, 12, 'toxic');
+        } else if (z.type === 'juggernaut' && zSpeed > 35 && Math.abs(Math.sin(z.walkCycle)) > 0.96) {
+          particles.spawnDust(z.pos, z.angle + Math.PI, 1);
         }
       }
 
