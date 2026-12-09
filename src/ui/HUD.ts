@@ -7,6 +7,7 @@ import {
   THROWABLE_META,
 } from '../data/catalog';
 import { CHARACTER_ROSTER, getCharacterById } from '../data/characters';
+import { getCharacterSpriteKey, getSpriteUrl, getWeaponSpriteKey } from '../engine/AssetLoader';
 import type { ActiveInputMode } from '../engine/Input';
 import type { FogOfWar } from '../systems/FogOfWar';
 import type { ControlMode, SaveSummary, UserSettings } from '../systems/SaveSystem';
@@ -720,10 +721,12 @@ export class HUD {
         armorName ? armorName : null,
       ].filter(Boolean);
       const chips = c.bonusSummary.map((b) => `<span class="char-chip">${b}</span>`).join('');
+      const charImgUrl = getSpriteUrl(getCharacterSpriteKey(c.id));
       return `
         <button class="char-card ${isSelected ? 'selected' : ''}" data-char-id="${c.id}" type="button">
           <div class="char-card-top">
-            <div>
+            <img class="char-sprite-thumb" src="${charImgUrl}" alt="${c.name}" />
+            <div class="char-card-title">
               <strong>${c.name}</strong>
               <small>${c.role} • ${c.archetype}</small>
             </div>
@@ -923,13 +926,22 @@ export class HUD {
     }
 
     const primaryActive = player.activeFirearmSlot === 'primary' && player.primaryWeapon !== null;
+    const primaryKey = player.primaryWeapon ? getWeaponSpriteKey(player.primaryWeapon.id) : null;
+    const sidearmKey = getWeaponSpriteKey(player.sidearmWeapon.id);
+    const meleeKey = getWeaponSpriteKey(player.meleeWeapon.id);
+
     this.weaponPrimaryEl.classList.toggle('active', primaryActive);
     this.weaponPrimaryEl.classList.toggle('empty-slot', player.primaryWeapon === null);
     this.weaponPrimaryEl.innerHTML = player.primaryWeapon
       ? `
       <span class="wlabel">MAIN [X]</span>
-      <strong>${player.primaryWeapon.name}</strong>
-      <small class="ammo-readout">${player.primaryWeapon.ammoInMag} / ${player.primaryWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
+      <div class="weapon-box-row">
+        ${primaryKey ? `<img class="weapon-thumb" src="${getSpriteUrl(primaryKey)}" alt="" />` : ''}
+        <div class="weapon-box-info">
+          <strong>${player.primaryWeapon.name}</strong>
+          <small class="ammo-readout">${player.primaryWeapon.ammoInMag} / ${player.primaryWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
+        </div>
+      </div>
     `
       : `
       <span class="wlabel">MAIN [X]</span>
@@ -940,14 +952,24 @@ export class HUD {
     this.weaponSidearmEl.classList.toggle('active', !primaryActive);
     this.weaponSidearmEl.innerHTML = `
       <span class="wlabel">SIDEARM [X]</span>
-      <strong>${player.sidearmWeapon.name}</strong>
-      <small class="ammo-readout">${player.sidearmWeapon.ammoInMag} / ${player.sidearmWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
+      <div class="weapon-box-row">
+        ${sidearmKey ? `<img class="weapon-thumb" src="${getSpriteUrl(sidearmKey)}" alt="" />` : ''}
+        <div class="weapon-box-info">
+          <strong>${player.sidearmWeapon.name}</strong>
+          <small class="ammo-readout">${player.sidearmWeapon.ammoInMag} / ${player.sidearmWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
+        </div>
+      </div>
     `;
 
     this.weaponMeleeEl.innerHTML = `
       <span class="wlabel">MELEE</span>
-      <strong>${player.meleeWeapon.name}</strong>
-      <small>DMG ${player.meleeWeapon.damage} • DUR ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
+      <div class="weapon-box-row">
+        ${meleeKey ? `<img class="weapon-thumb" src="${getSpriteUrl(meleeKey)}" alt="" />` : ''}
+        <div class="weapon-box-info">
+          <strong>${player.meleeWeapon.name}</strong>
+          <small>DMG ${player.meleeWeapon.damage} • DUR ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
+        </div>
+      </div>
     `;
 
     for (const k of ['bandage', 'snacks', 'medkit'] as Array<'bandage' | 'snacks' | 'medkit'>) {

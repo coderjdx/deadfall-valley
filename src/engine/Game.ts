@@ -40,7 +40,7 @@ import { Lighting } from '../world/Lighting';
 import { generateNeighborhood } from '../world/NeighborhoodGenerator';
 import { renderTerrainLayer, type WorldData } from '../world/TileMap';
 import { Camera } from './Camera';
-import { AssetLoader } from './AssetLoader';
+import { AssetLoader, getCharacterSpriteKey, getWeaponSpriteKey } from './AssetLoader';
 import { GamepadManager, GP } from './GamepadManager';
 import { Input } from './Input';
 import {
@@ -1850,7 +1850,7 @@ export class Game {
         this.particles.addGhost({
           pos: { x: p.pos.x, y: p.pos.y },
           angle: Math.atan2(p.dodgeDir.y, p.dodgeDir.x) + rollPhase * Math.PI * 2,
-          spriteKey: p.isAiming ? 'survivor_gun' : 'survivor_melee',
+          spriteKey: getCharacterSpriteKey(p.id, false),
           scaleX: 0.88,
           scaleY: 0.84,
           life: 0.16,
@@ -3332,8 +3332,9 @@ export class Game {
     ctx.translate(localOffsetX, 0);
     ctx.scale(scaleX, scaleY);
 
-    const sprKey = p.isAiming ? 'survivor_gun' : 'survivor_melee';
-    const spr = this.assets.getSprite(sprKey);
+    const activeGun = getActiveFirearm(p);
+    const charSprKey = getCharacterSpriteKey(p.id, false);
+    const spr = this.assets.getSprite(charSprKey) ?? this.assets.getSprite('survivor_melee');
     if (spr) {
       const targetH = 44;
       const aspect = spr.width / Math.max(1, spr.height);
@@ -3360,6 +3361,20 @@ export class Game {
       ctx.fill();
     }
 
+    const showGun = p.isAiming || p.recoilTimer > 0;
+    const barrelTip = this.renderHeldWeapon(ctx, {
+      isRanged: showGun,
+      gunId: activeGun.id,
+      meleeId: p.meleeWeapon.id,
+      recoilTimer: p.recoilTimer,
+      parryTimer: p.parryTimer,
+      parryDuration: p.parryDuration,
+      pendingMelee: p.pendingMelee,
+      swingAnimTimer: p.swingAnimTimer,
+      swingAnimDuration: p.swingAnimDuration,
+      lastSwingDir: p.lastSwingDir,
+    });
+
     // Muzzle flash cone when firing
     if (p.muzzleFlashTimer > 0) {
       const mt = p.muzzleFlashTimer / 0.055;
@@ -3367,15 +3382,15 @@ export class Game {
       ctx.globalAlpha = mt;
       ctx.fillStyle = '#fef08a';
       ctx.beginPath();
-      ctx.moveTo(22, 1);
-      ctx.lineTo(42, -7);
-      ctx.lineTo(34, 1);
-      ctx.lineTo(42, 9);
+      ctx.moveTo(barrelTip.x, barrelTip.y);
+      ctx.lineTo(barrelTip.x + 20, barrelTip.y - 8);
+      ctx.lineTo(barrelTip.x + 12, barrelTip.y);
+      ctx.lineTo(barrelTip.x + 20, barrelTip.y + 8);
       ctx.closePath();
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(24, 1, 4.5 * mt, 0, Math.PI * 2);
+      ctx.arc(barrelTip.x + 2, barrelTip.y, 4.5 * mt, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
@@ -3401,7 +3416,6 @@ export class Game {
     ctx.restore();
 
     // Reload progress ring around survivor
-    const activeGun = getActiveFirearm(p);
     const reloadDenom = Math.max(0.1, p.reloadDuration || activeGun.reloadTime);
     if (p.reloadTimer > 0 && reloadDenom > 0) {
       const prog = 1 - p.reloadTimer / reloadDenom;
@@ -3796,7 +3810,8 @@ export class Game {
     ctx.arc(0, 0, npc.radius + 3, 0, Math.PI * 2);
     ctx.stroke();
 
-    const spr = this.assets.getSprite(npc.isRanged ? 'survivor_gun' : 'survivor_melee');
+    const npcSprKey = getCharacterSpriteKey(npc.id, isNpcHostile(npc));
+    const spr = this.assets.getSprite(npcSprKey) ?? this.assets.getSprite('survivor_melee');
     if (spr) {
       const targetH = 42;
       const drawW = targetH * (spr.width / Math.max(1, spr.height));
@@ -3808,10 +3823,11 @@ export class Game {
       ctx.fill();
     }
 
-    ctx.fillStyle = ringCol;
-    ctx.beginPath();
-    ctx.arc(-2, 0, 4.5, 0, Math.PI * 2);
-    ctx.fill();
+    const npcBarrelTip = this.renderHeldWeapon(ctx, {
+      isRanged: npc.isRanged,
+      gunId: getActiveFirearm(npc).id,
+      meleeId: npc.meleeWeapon.id,
+    });
 
     if (npc.hurtFlashTimer > 0) {
       ctx.fillStyle = 'rgba(239, 68, 68, 0.5)';
@@ -3823,11 +3839,111 @@ export class Game {
     if (npc.muzzleFlashTimer > 0) {
       ctx.fillStyle = '#fef08a';
       ctx.beginPath();
-      ctx.arc(21, 1, 5, 0, Math.PI * 2);
+      ctx.arc(npcBarrelTip.x + 1, npcBarrelTip.y, 5, 0, Math.PI * 2);
       ctx.fill();
     }
 
     ctx.restore();
+  }
+
+  private renderHeldWeapon(
+    ctx: CanvasRenderingContext2D,
+    opts: {
+      isRanged: boolean;
+      gunId?: string;
+      meleeId?: string;
+      recoilTimer?: number;
+      parryTimer?: number;
+      parryDuration?: number;
+      pendingMelee?: Survivor['pendingMelee'];
+      swingAnimTimer?: number;
+      swingAnimDuration?: number;
+      lastSwingDir?: number;
+    },
+  ): { x: number; y: number } {
+    if (opts.isRanged && opts.gunId) {
+      const wKey = getWeaponSpriteKey(opts.gunId);
+      const wSpr = wKey ? this.assets.getSprite(wKey) : null;
+      const isLongGun =
+        opts.gunId === 'pump_shotgun' ||
+        opts.gunId === 'carbine_22' ||
+        opts.gunId === 'service_rifle' ||
+        opts.gunId === 'hunting_rifle';
+      const isSmg = opts.gunId === 'smg_9mm';
+      const targetW =
+        opts.gunId === 'hunting_rifle'
+          ? 34
+          : isLongGun
+            ? 31
+            : isSmg
+              ? 25
+              : opts.gunId === 'suppressed_22'
+                ? 22
+                : opts.gunId === 'revolver_357'
+                  ? 20
+                  : 17;
+      const kick = opts.recoilTimer && opts.recoilTimer > 0 ? -(opts.recoilTimer / 0.14) * 3.5 : 0;
+      const baseX = isLongGun ? 7 : isSmg ? 9 : 13;
+      const anchorX = baseX + kick;
+      const anchorY = 4;
+
+      if (wSpr) {
+        const aspect = wSpr.height / Math.max(1, wSpr.width);
+        const drawH = Math.max(7, targetW * aspect);
+        ctx.save();
+        ctx.translate(anchorX, anchorY);
+        ctx.drawImage(wSpr, -2, -drawH * 0.5, targetW, drawH);
+        ctx.restore();
+      } else {
+        ctx.save();
+        ctx.fillStyle = '#64748b';
+        ctx.fillRect(anchorX, anchorY - 2, targetW * 0.8, 4);
+        ctx.restore();
+      }
+      return { x: anchorX + targetW - 2, y: anchorY };
+    }
+
+    if (!opts.isRanged && opts.meleeId) {
+      const wKey = getWeaponSpriteKey(opts.meleeId);
+      const wSpr = wKey ? this.assets.getSprite(wKey) : null;
+      const targetLen =
+        opts.meleeId === 'tactical_knife'
+          ? 18
+          : opts.meleeId === 'katana'
+            ? 34
+            : opts.meleeId === 'fire_axe' || opts.meleeId === 'baseball_bat'
+              ? 29
+              : 26;
+
+      let heldAngle = 0.58;
+      let handX = 8;
+      let handY = 10;
+
+      if (opts.parryTimer && opts.parryTimer > 0) {
+        heldAngle = -0.95;
+        handX = 11;
+        handY = 6;
+      } else if (opts.pendingMelee) {
+        const wt = 1 - opts.pendingMelee.timer / Math.max(0.04, opts.pendingMelee.maxTimer);
+        heldAngle = 0.58 - 0.9 * wt;
+      } else if (opts.swingAnimTimer && opts.swingAnimTimer > 0) {
+        const st = 1 - opts.swingAnimTimer / Math.max(0.05, opts.swingAnimDuration ?? 0.25);
+        const dir = (opts.lastSwingDir ?? 1) === 0 ? 1 : (opts.lastSwingDir ?? 1);
+        heldAngle = st < 0.55 ? -0.35 + (st / 0.55) * 1.45 * dir : 0.58;
+        handX = 10;
+      }
+
+      if (wSpr) {
+        const aspect = wSpr.height / Math.max(1, wSpr.width);
+        const drawH = Math.max(8, targetLen * aspect);
+        ctx.save();
+        ctx.translate(handX, handY);
+        ctx.rotate(heldAngle);
+        ctx.drawImage(wSpr, -targetLen * 0.14, -drawH * 0.5, targetLen, drawH);
+        ctx.restore();
+      }
+    }
+    return { x: 24, y: 1 };
   }
 
   private renderNPCOverlay(ctx: CanvasRenderingContext2D, npc: NPCSurvivor): void {

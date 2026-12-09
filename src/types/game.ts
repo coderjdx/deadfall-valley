@@ -1,3 +1,5 @@
+import type { SpriteKey } from '../engine/AssetLoader';
+
 export interface Vec2 {
   x: number;
   y: number;
@@ -443,7 +445,7 @@ export interface MeleeArcEffect {
 export interface GhostAfterimage {
   pos: Vec2;
   angle: number;
-  spriteKey: 'survivor_melee' | 'survivor_gun';
+  spriteKey: SpriteKey;
   scaleX: number;
   scaleY: number;
   life: number;

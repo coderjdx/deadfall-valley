@@ -4,6 +4,31 @@ export type TileKey = 'grass' | 'asphalt' | 'wood_floor' | 'clinic_floor' | 'roo
 export type SpriteKey =
   | 'survivor_melee'
   | 'survivor_gun'
+  | 'char_marcus'
+  | 'char_elena'
+  | 'char_ray'
+  | 'char_nadia'
+  | 'char_sam'
+  | 'char_maya'
+  | 'char_andre'
+  | 'char_diego'
+  | 'hostile_raider'
+  | 'weapon_lead_pipe'
+  | 'weapon_crowbar'
+  | 'weapon_machete'
+  | 'weapon_fire_axe'
+  | 'weapon_tactical_knife'
+  | 'weapon_baseball_bat'
+  | 'weapon_katana'
+  | 'weapon_pistol_9mm'
+  | 'weapon_suppressed_22'
+  | 'weapon_tactical_45'
+  | 'weapon_revolver_357'
+  | 'weapon_pump_shotgun'
+  | 'weapon_carbine_22'
+  | 'weapon_smg_9mm'
+  | 'weapon_service_rifle'
+  | 'weapon_hunting_rifle'
   | 'zombie_walker'
   | 'zombie_plague'
   | 'zombie_screamer'
@@ -32,6 +57,31 @@ const TILE_FILES: Record<TileKey, string> = {
 const SPRITE_FILES: Record<SpriteKey, string> = {
   survivor_melee: `${ASSET_BASE}assets/sprites/survivor_melee.png`,
   survivor_gun: `${ASSET_BASE}assets/sprites/survivor_gun.png`,
+  char_marcus: `${ASSET_BASE}assets/sprites/char_marcus.png`,
+  char_elena: `${ASSET_BASE}assets/sprites/char_elena.png`,
+  char_ray: `${ASSET_BASE}assets/sprites/char_ray.png`,
+  char_nadia: `${ASSET_BASE}assets/sprites/char_nadia.png`,
+  char_sam: `${ASSET_BASE}assets/sprites/char_sam.png`,
+  char_maya: `${ASSET_BASE}assets/sprites/char_maya.png`,
+  char_andre: `${ASSET_BASE}assets/sprites/char_andre.png`,
+  char_diego: `${ASSET_BASE}assets/sprites/char_diego.png`,
+  hostile_raider: `${ASSET_BASE}assets/sprites/hostile_raider.png`,
+  weapon_lead_pipe: `${ASSET_BASE}assets/sprites/weapons/weapon_lead_pipe.png`,
+  weapon_crowbar: `${ASSET_BASE}assets/sprites/weapons/weapon_crowbar.png`,
+  weapon_machete: `${ASSET_BASE}assets/sprites/weapons/weapon_machete.png`,
+  weapon_fire_axe: `${ASSET_BASE}assets/sprites/weapons/weapon_fire_axe.png`,
+  weapon_tactical_knife: `${ASSET_BASE}assets/sprites/weapons/weapon_tactical_knife.png`,
+  weapon_baseball_bat: `${ASSET_BASE}assets/sprites/weapons/weapon_baseball_bat.png`,
+  weapon_katana: `${ASSET_BASE}assets/sprites/weapons/weapon_katana.png`,
+  weapon_pistol_9mm: `${ASSET_BASE}assets/sprites/weapons/weapon_pistol_9mm.png`,
+  weapon_suppressed_22: `${ASSET_BASE}assets/sprites/weapons/weapon_suppressed_22.png`,
+  weapon_tactical_45: `${ASSET_BASE}assets/sprites/weapons/weapon_tactical_45.png`,
+  weapon_revolver_357: `${ASSET_BASE}assets/sprites/weapons/weapon_revolver_357.png`,
+  weapon_pump_shotgun: `${ASSET_BASE}assets/sprites/weapons/weapon_pump_shotgun.png`,
+  weapon_carbine_22: `${ASSET_BASE}assets/sprites/weapons/weapon_carbine_22.png`,
+  weapon_smg_9mm: `${ASSET_BASE}assets/sprites/weapons/weapon_smg_9mm.png`,
+  weapon_service_rifle: `${ASSET_BASE}assets/sprites/weapons/weapon_service_rifle.png`,
+  weapon_hunting_rifle: `${ASSET_BASE}assets/sprites/weapons/weapon_hunting_rifle.png`,
   zombie_walker: `${ASSET_BASE}assets/sprites/zombie_walker.png`,
   zombie_plague: `${ASSET_BASE}assets/sprites/zombie_plague.png`,
   zombie_screamer: `${ASSET_BASE}assets/sprites/zombie_screamer.png`,
@@ -47,6 +97,32 @@ const SPRITE_FILES: Record<SpriteKey, string> = {
   crate_loot: `${ASSET_BASE}assets/sprites/crate_loot.png`,
   supply_locker: `${ASSET_BASE}assets/sprites/supply_locker.png`,
 };
+
+const CHAR_SPRITE_SET = new Set<SpriteKey>([
+  'char_marcus',
+  'char_elena',
+  'char_ray',
+  'char_nadia',
+  'char_sam',
+  'char_maya',
+  'char_andre',
+  'char_diego',
+]);
+
+export function getCharacterSpriteKey(id: string, isHostile = false): SpriteKey {
+  if (isHostile) return 'hostile_raider';
+  if (CHAR_SPRITE_SET.has(id as SpriteKey)) return id as SpriteKey;
+  return 'char_marcus';
+}
+
+export function getWeaponSpriteKey(weaponId: string): SpriteKey | null {
+  const key = `weapon_${weaponId}` as SpriteKey;
+  return key in SPRITE_FILES ? key : null;
+}
+
+export function getSpriteUrl(key: SpriteKey): string {
+  return SPRITE_FILES[key];
+}
 
 function loadImage(src: string): Promise<HTMLImageElement | null> {
   return new Promise((resolve) => {

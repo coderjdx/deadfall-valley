@@ -1,4 +1,5 @@
 import { CONSUMABLE_META, getActiveFirearm, THROWABLE_META } from '../data/catalog';
+import { getCharacterSpriteKey, getSpriteUrl, getWeaponSpriteKey } from '../engine/AssetLoader';
 import type { ControlMode } from '../systems/SaveSystem';
 import type {
   CommunityState,
@@ -185,6 +186,9 @@ export class PauseMenuModal {
 
     const primaryActive = player.activeFirearmSlot === 'primary' && player.primaryWeapon !== null;
     const throwMeta = player.equippedThrowable ? THROWABLE_META[player.equippedThrowable] : null;
+    const pKey = player.primaryWeapon ? getWeaponSpriteKey(player.primaryWeapon.id) : null;
+    const sKey = getWeaponSpriteKey(player.sidearmWeapon.id);
+    const mKey = getWeaponSpriteKey(player.meleeWeapon.id);
 
     this.body.innerHTML = `
       <div class="pause-stat-strip">
@@ -197,13 +201,16 @@ export class PauseMenuModal {
       <div class="inv-section">
         <h3>Equipped Loadout (4 Slots)</h3>
         <div class="inv-row">
-          <div>
-            <strong>Main Weapon: ${player.primaryWeapon ? player.primaryWeapon.name : 'Empty'}</strong>
-            <small>${
-              player.primaryWeapon
-                ? `DMG ${player.primaryWeapon.damage}x${player.primaryWeapon.pellets} • Loaded ${player.primaryWeapon.ammoInMag}/${player.primaryWeapon.magSize} • Reserve ${player.ammoReserve}`
-                : 'Find rifles, shotguns, or SMGs along the escape route'
-            }</small>
+          <div class="inv-row-media">
+            ${pKey ? `<img class="weapon-thumb sm" src="${getSpriteUrl(pKey)}" alt="" />` : ''}
+            <div>
+              <strong>Main Weapon: ${player.primaryWeapon ? player.primaryWeapon.name : 'Empty'}</strong>
+              <small>${
+                player.primaryWeapon
+                  ? `DMG ${player.primaryWeapon.damage}x${player.primaryWeapon.pellets} • Loaded ${player.primaryWeapon.ammoInMag}/${player.primaryWeapon.magSize} • Reserve ${player.ammoReserve}`
+                  : 'Find rifles, shotguns, or SMGs along the escape route'
+              }</small>
+            </div>
           </div>
           ${
             player.primaryWeapon
@@ -214,9 +221,12 @@ export class PauseMenuModal {
           }
         </div>
         <div class="inv-row">
-          <div>
-            <strong>Sidearm: ${player.sidearmWeapon.name}</strong>
-            <small>Loaded ${player.sidearmWeapon.ammoInMag}/${player.sidearmWeapon.magSize} • Reserve ${player.ammoReserve}</small>
+          <div class="inv-row-media">
+            ${sKey ? `<img class="weapon-thumb sm" src="${getSpriteUrl(sKey)}" alt="" />` : ''}
+            <div>
+              <strong>Sidearm: ${player.sidearmWeapon.name}</strong>
+              <small>Loaded ${player.sidearmWeapon.ammoInMag}/${player.sidearmWeapon.magSize} • Reserve ${player.ammoReserve}</small>
+            </div>
           </div>
           ${
             !primaryActive
@@ -225,9 +235,12 @@ export class PauseMenuModal {
           }
         </div>
         <div class="inv-row">
-          <div>
-            <strong>Melee: ${player.meleeWeapon.name}</strong>
-            <small>DMG ${player.meleeWeapon.damage} • Durability ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
+          <div class="inv-row-media">
+            ${mKey ? `<img class="weapon-thumb sm" src="${getSpriteUrl(mKey)}" alt="" />` : ''}
+            <div>
+              <strong>Melee: ${player.meleeWeapon.name}</strong>
+              <small>DMG ${player.meleeWeapon.damage} • Durability ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
+            </div>
           </div>
           <span class="tag active">EQUIPPED</span>
         </div>
@@ -295,9 +308,12 @@ export class PauseMenuModal {
           .map(
             (n) => `
           <div class="inv-row roster-row">
-            <div>
-              <strong>${n.name} <span class="faction-badge ${n.originFaction}">${n.originFaction.toUpperCase()}</span></strong>
-              <small>${n.role} • ${getActiveFirearm(n).name}${n.armor ? ` • ${n.armor.name}` : ''} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${this.formatStatPerks(n.stats)}</small>
+            <div class="inv-row-media">
+              <img class="char-sprite-thumb sm" src="${getSpriteUrl(getCharacterSpriteKey(n.id, false))}" alt="${n.name}" />
+              <div>
+                <strong>${n.name} <span class="faction-badge ${n.originFaction}">${n.originFaction.toUpperCase()}</span></strong>
+                <small>${n.role} • ${getActiveFirearm(n).name}${n.armor ? ` • ${n.armor.name}` : ''} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${this.formatStatPerks(n.stats)}</small>
+              </div>
             </div>
             <div class="roster-actions">
               <button class="hud-btn upgrade-ready" data-switch="${n.id}">Switch</button>
@@ -362,9 +378,12 @@ export class PauseMenuModal {
       <div class="inv-section">
         <h3>Escape Squad (${1 + allies.length} Active${fallenCount > 0 ? ` • ${fallenCount} Fallen` : ''} • ${community.zombiesKilled} Zeds)</h3>
         <div class="inv-row roster-row">
-          <div>
-            <strong>${player.name} <span class="faction-badge community">ACTIVE</span></strong>
-            <small>${player.role} • ${player.traits.join(' • ')}</small>
+          <div class="inv-row-media">
+            <img class="char-sprite-thumb sm" src="${getSpriteUrl(getCharacterSpriteKey(player.id, false))}" alt="${player.name}" />
+            <div>
+              <strong>${player.name} <span class="faction-badge community">ACTIVE</span></strong>
+              <small>${player.role} • ${player.traits.join(' • ')}</small>
+            </div>
           </div>
           <span class="tag active">PLAYER</span>
         </div>
