@@ -1275,92 +1275,391 @@ body.touch-mode .touch-only {
   border-color: rgba(249, 115, 22, 0.65);
 }
 
-/* --- Non-Overlapping Touch Mode HUD Reflow --- */
-body.touch-mode .hud-top-left {
-  top: max(8px, env(safe-area-inset-top));
-  left: max(8px, env(safe-area-inset-left));
-  min-width: 0;
-  width: 224px;
-  padding: 6px 9px;
+/* --- Desktop-hidden mobile helpers --- */
+.mobile-phase-row,
+.mobile-weapon-pill {
+  display: none;
 }
 
-body.touch-mode .community-header {
-  margin-bottom: 4px;
+.sub-metrics.compact-top {
+  margin-top: 2px;
+  padding-top: 6px;
 }
 
-body.touch-mode .badge-title {
-  font-size: 9px;
+/* --- Unified Pause Menu Modal --- */
+.pause-card {
+  width: min(680px, 94vw);
+  max-height: 88vh;
+  display: flex;
+  flex-direction: column;
+  padding: 16px 20px;
 }
 
-body.touch-mode .time-pill {
-  font-size: 9px;
-  padding: 1px 6px;
+.pause-card .inv-body {
+  overflow-y: auto;
+  touch-action: pan-y;
+  padding-right: 4px;
 }
 
-body.touch-mode .resource-row {
-  gap: 7px;
-  flex-wrap: wrap;
+.pause-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
 }
 
-body.touch-mode .res-item {
-  font-size: 10px;
-  gap: 3px;
-}
-
-body.touch-mode .res-lbl {
-  font-size: 8px;
-}
-
-body.touch-mode .sub-metrics {
-  margin-top: 4px;
-  padding-top: 4px;
-  font-size: 9px;
-}
-
-body.touch-mode .hud-bottom-left {
-  top: calc(max(8px, env(safe-area-inset-top)) + 84px);
-  left: max(8px, env(safe-area-inset-left));
-  bottom: auto;
-  width: 204px;
-  padding: 6px 9px;
-}
-
-body.touch-mode .survivor-row {
-  margin-bottom: 4px;
+.ptab {
+  background: rgba(15, 23, 42, 0.72);
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  color: var(--text-dim);
+  border-radius: 7px;
+  padding: 7px 6px;
   font-size: 11px;
-}
-
-body.touch-mode .bar-group {
-  margin-top: 4px;
-}
-
-body.touch-mode .bar-track {
-  height: 7px;
-}
-
-body.touch-mode .hud-top-center {
-  top: max(8px, env(safe-area-inset-top));
-}
-
-body.touch-mode .location-pill {
-  padding: 4px 10px;
-  font-size: 10px;
-}
-
-body.touch-mode .hud-top-right {
-  top: max(8px, env(safe-area-inset-top));
-  right: max(8px, env(safe-area-inset-right));
-  gap: 5px;
-}
-
-body.touch-mode .minimap-frame {
-  padding: 4px;
+  font-weight: 800;
+  letter-spacing: 0.03em;
   cursor: pointer;
 }
 
+.ptab.active {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #fde68a;
+}
+
+.pause-stat-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.pause-stat-strip.compact {
+  grid-template-columns: repeat(auto-fit, minmax(95px, 1fr));
+  margin-top: 8px;
+}
+
+.pstat {
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  padding: 6px 8px;
+  text-align: center;
+}
+
+.pstat span {
+  display: block;
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--text-dim);
+}
+
+.pstat strong {
+  font-size: 12px;
+  color: #f8fafc;
+}
+
+.danger-txt {
+  color: #fb7185 !important;
+}
+
+.stock-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 6px;
+}
+
+.stock-card {
+  background: rgba(15, 23, 42, 0.75);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 8px;
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+}
+
+.stock-name {
+  font-size: 9px;
+  font-weight: 800;
+  color: var(--text-dim);
+}
+
+.stock-card strong {
+  font-size: 15px;
+  color: #f8fafc;
+}
+
+.facility-card {
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 8px;
+}
+
+.facility-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.facility-top strong {
+  display: block;
+  font-size: 13px;
+}
+
+.facility-top small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-dim);
+  margin-top: 2px;
+}
+
+.fac-effect {
+  font-size: 11px;
+  margin-top: 6px;
+}
+
+.fac-effect.cur {
+  color: #6ee7b7;
+}
+
+.fac-effect.none {
+  color: #94a3b8;
+  font-style: italic;
+}
+
+.fac-upgrade-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.fac-next span {
+  display: block;
+  font-size: 11px;
+  color: #e2e8f0;
+  margin-bottom: 4px;
+}
+
+.cost-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.cost-chip {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 6px;
+  border-radius: 5px;
+}
+
+.cost-chip.ok {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+}
+
+.cost-chip.bad {
+  background: rgba(239, 68, 68, 0.15);
+  color: #fca5a5;
+  border: 1px solid rgba(239, 68, 68, 0.35);
+}
+
+.fac-maxed {
+  margin-top: 6px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fde047;
+}
+
+.hud-btn.upgrade-ready {
+  border-color: rgba(52, 211, 153, 0.65);
+  background: rgba(6, 95, 70, 0.55);
+  color: #a7f3d0;
+}
+
+.quest-card {
+  background: rgba(15, 23, 42, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 8px;
+  padding: 9px 11px;
+  margin-bottom: 7px;
+}
+
+.quest-card.ready {
+  border-color: rgba(250, 204, 21, 0.65);
+}
+
+.quest-card.active {
+  border-color: rgba(56, 189, 248, 0.45);
+}
+
+.quest-card.done {
+  opacity: 0.65;
+}
+
+.quest-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.quest-card small {
+  display: block;
+  font-size: 11px;
+  color: #cbd5e1;
+}
+
+.quest-foot {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: 10px;
+  color: #fde68a;
+}
+
+.faction-badge {
+  font-size: 9px;
+  font-weight: 800;
+  padding: 1px 5px;
+  border-radius: 4px;
+  margin-left: 5px;
+}
+
+.faction-badge.civilian {
+  background: rgba(250, 204, 21, 0.2);
+  color: #fde047;
+}
+
+.faction-badge.military {
+  background: rgba(56, 189, 248, 0.2);
+  color: #7dd3fc;
+}
+
+.faction-badge.community {
+  background: rgba(52, 211, 153, 0.2);
+  color: #6ee7b7;
+}
+
+.faction-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.faction-card {
+  background: rgba(15, 23, 42, 0.68);
+  border-radius: 8px;
+  padding: 8px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.faction-card.civilian {
+  border-color: rgba(250, 204, 21, 0.35);
+}
+
+.faction-card.military {
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.faction-card.militia {
+  border-color: rgba(239, 68, 68, 0.45);
+}
+
+.faction-card strong {
+  display: block;
+  font-size: 11px;
+  margin-bottom: 3px;
+}
+
+.faction-card small {
+  font-size: 10px;
+  color: var(--text-dim);
+  line-height: 1.35;
+  display: block;
+}
+
+.compact-grid {
+  margin-bottom: 0;
+}
+
+/* --- Drastically Slimmer Mobile / Touch HUD --- */
+body.touch-mode .hud-top-left,
+body.touch-mode .hud-top-center .location-pill,
+body.touch-mode .hud-bottom-right,
+body.touch-mode .survivor-row,
+body.touch-mode .noise-group,
+body.touch-mode .bar-label,
+body.touch-mode .weapon-bar,
+body.touch-mode #btn-map {
+  display: none !important;
+}
+
+body.touch-mode .mobile-phase-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 4px;
+}
+
+body.touch-mode .mobile-ruck-pill {
+  font-size: 9px;
+  font-weight: 900;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid #facc15;
+  background: rgba(15, 23, 42, 0.85);
+}
+
+body.touch-mode .hud-bottom-left {
+  top: max(6px, env(safe-area-inset-top));
+  left: max(8px, env(safe-area-inset-left));
+  bottom: auto;
+  width: 142px;
+  padding: 5px 8px;
+  background: rgba(11, 16, 23, 0.62);
+}
+
+body.touch-mode .bar-group {
+  margin-top: 3px;
+}
+
+body.touch-mode .bar-track {
+  height: 6px;
+}
+
+body.touch-mode .hud-top-center {
+  top: max(6px, env(safe-area-inset-top));
+}
+
+body.touch-mode .hud-top-right {
+  top: max(6px, env(safe-area-inset-top));
+  right: max(8px, env(safe-area-inset-right));
+  gap: 4px;
+}
+
+body.touch-mode .minimap-frame {
+  padding: 3px;
+  cursor: pointer;
+  background: rgba(11, 16, 23, 0.65);
+}
+
 body.touch-mode #minimap-canvas {
-  width: 120px;
-  height: 90px;
+  width: 84px;
+  height: 64px;
 }
 
 body.touch-mode .minimap-legend {
@@ -1368,138 +1667,119 @@ body.touch-mode .minimap-legend {
 }
 
 body.touch-mode .hud-btn {
-  padding: 5px 8px;
+  padding: 5px 10px;
   font-size: 10px;
 }
 
-body.touch-mode .hud-bottom-right {
-  top: calc(max(8px, env(safe-area-inset-top)) + 36px);
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: auto;
-  right: auto;
-  width: auto;
-}
-
-body.touch-mode .rucksack-card:not(.carrying) {
-  display: none;
-}
-
-body.touch-mode .rucksack-card.carrying {
-  padding: 5px 10px;
-}
-
 body.touch-mode .hud-bottom-center {
-  bottom: max(8px, env(safe-area-inset-bottom));
+  bottom: max(6px, env(safe-area-inset-bottom));
   gap: 4px;
 }
 
+body.touch-mode .mobile-weapon-pill {
+  display: block;
+  padding: 3px 9px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #e2e8f0;
+  border-radius: 999px;
+  background: rgba(11, 16, 23, 0.65);
+  white-space: nowrap;
+}
+
 body.touch-mode .combo-meter {
-  padding: 3px 8px;
+  padding: 2px 7px;
   gap: 4px;
   font-size: 9px;
 }
 
 body.touch-mode .combo-meter .cpip {
-  width: 15px;
-  height: 15px;
-}
-
-body.touch-mode .weapon-bar {
-  padding: 5px 9px;
-  gap: 10px;
-}
-
-body.touch-mode .weapon-box {
-  min-width: 100px;
-}
-
-body.touch-mode .weapon-box strong {
-  font-size: 11px;
-}
-
-body.touch-mode .weapon-box small {
-  font-size: 9px;
+  width: 14px;
+  height: 14px;
 }
 
 body.touch-mode .quick-slots {
-  gap: 5px;
+  gap: 4px;
 }
 
 body.touch-mode .qslot {
-  padding: 5px 8px;
-  font-size: 11px;
+  padding: 4px 7px;
+  font-size: 10px;
+  gap: 4px;
+  background: rgba(11, 16, 23, 0.66);
 }
 
-@media (max-width: 900px), (max-height: 520px) {
-  body.touch-mode .tc-move-base {
-    width: 112px;
-    height: 112px;
-  }
+body.touch-mode .tc-left {
+  bottom: max(10px, env(safe-area-inset-bottom));
+  left: max(10px, env(safe-area-inset-left));
+  gap: 6px;
+}
 
-  body.touch-mode .tc-stick-knob {
-    width: 46px;
-    height: 46px;
-  }
+body.touch-mode .tc-right {
+  bottom: max(10px, env(safe-area-inset-bottom));
+  right: max(10px, env(safe-area-inset-right));
+  gap: 6px;
+}
 
-  body.touch-mode .tc-aim-base {
-    width: 76px;
-    height: 76px;
-  }
+body.touch-mode .tc-move-base {
+  width: 108px;
+  height: 108px;
+  opacity: 0.78;
+}
 
-  body.touch-mode .tc-aim-knob {
-    width: 32px;
-    height: 32px;
-  }
+body.touch-mode .tc-stick-knob {
+  width: 44px;
+  height: 44px;
+}
 
-  body.touch-mode .tc-lg {
-    width: 66px;
-    height: 66px;
-    font-size: 12px;
-  }
+body.touch-mode .tc-aim-base {
+  width: 74px;
+  height: 74px;
+  opacity: 0.8;
+}
 
-  body.touch-mode .tc-md {
-    width: 48px;
-    height: 48px;
-    font-size: 9px;
-  }
+body.touch-mode .tc-aim-knob {
+  width: 30px;
+  height: 30px;
+}
 
-  body.touch-mode .tc-sm {
-    width: 40px;
-    height: 40px;
-    font-size: 9px;
-  }
+body.touch-mode .tc-lg {
+  width: 64px;
+  height: 64px;
+  font-size: 11px;
+  opacity: 0.85;
+}
 
-  body.touch-mode .hud-bottom-center {
-    max-width: 44vw;
-  }
+body.touch-mode .tc-md {
+  width: 46px;
+  height: 46px;
+  font-size: 9px;
+  opacity: 0.82;
+}
 
-  body.touch-mode .weapon-box {
-    min-width: 82px;
-  }
+body.touch-mode .tc-sm {
+  width: 38px;
+  height: 38px;
+  font-size: 9px;
+  opacity: 0.82;
 }
 
 @media (max-width: 640px) {
-  body.touch-mode .hud-top-left {
-    width: 185px;
-  }
-
-  body.touch-mode .hud-bottom-left {
-    top: calc(max(8px, env(safe-area-inset-top)) + 98px);
-    width: 174px;
-  }
-
-  body.touch-mode .hud-top-center {
-    display: none;
-  }
-
   body.touch-mode .hud-bottom-center {
-    bottom: 164px;
+    bottom: 152px;
     max-width: 92vw;
   }
 
-  body.touch-mode .weapon-bar {
-    gap: 8px;
+  .stock-grid {
+    grid-template-columns: repeat(3, 1fr);
+  }
+
+  .faction-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .pause-stat-strip {
+    grid-template-columns: repeat(2, 1fr);
   }
 
   .controls-grid {

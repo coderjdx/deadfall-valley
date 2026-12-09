@@ -7,6 +7,7 @@ import type {
   Rucksack,
   Vec2,
 } from '../types/game';
+import type { SavedNPCState, SavedQuestState } from './SurvivorSystem';
 import type { SavedZombie } from './ZombieAI';
 
 const SAVE_KEY = 'deadfall_valley_save_v1';
@@ -74,6 +75,8 @@ export interface SaveData {
     plagueHearts: Record<string, SavedPlagueHeartState>;
   };
   zombies: SavedZombie[];
+  npcs?: SavedNPCState[];
+  quests?: SavedQuestState[];
   fogGrid: string;
 }
 

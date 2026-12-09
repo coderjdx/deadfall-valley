@@ -1,3 +1,4 @@
+import { getBaseRestPlagueCure } from '../data/baseUpgrades';
 import { cloneMelee, cloneRanged, RESOURCE_META } from '../data/catalog';
 import type { SoundEngine } from '../audio/SoundEngine';
 import { dist } from '../engine/Physics';
@@ -17,7 +18,7 @@ import type {
 } from '../types/game';
 
 export interface InteractionPrompt {
-  kind: 'door' | 'container' | 'rucksack_swap' | 'locker' | 'vantage';
+  kind: 'door' | 'container' | 'rucksack_swap' | 'locker' | 'vantage' | 'npc';
   pos: { x: number; y: number };
   label: string;
   subLabel?: string;
@@ -247,8 +248,13 @@ export class ScavengeSystem {
         player.fatigueCap = 100;
         player.hp = player.maxHp;
         player.stamina = player.maxStamina;
-        player.plagueInfection = Math.max(0, player.plagueInfection - 25);
+        const plagueCure = getBaseRestPlagueCure(community.baseUpgrades);
+        player.plagueInfection = Math.max(0, player.plagueInfection - plagueCure);
         let msg = 'RESTED & HEALED';
+        if ((community.baseUpgrades.workshop ?? 0) >= 1) {
+          player.meleeWeapon.durability = player.meleeWeapon.maxDurability;
+          msg = 'RESTED & REPAIRED';
+        }
         if (player.ammoReserve < 18 && community.resources.ammo > 0) {
           community.resources.ammo -= 1;
           player.ammoReserve += 12;

@@ -12,6 +12,7 @@ import type {
   ActiveFinisher,
   ConsumableType,
   HazardZone,
+  NPCSurvivor,
   PlagueHeart,
   Projectile,
   Segment,
@@ -25,6 +26,7 @@ import type { ParticleSystem } from './ParticleSystem';
 export interface CombatCallbacks {
   onZombieKilled: (z: Zombie, stealth: boolean) => void;
   onPlagueHeartDamaged: (ph: PlagueHeart, damage: number) => void;
+  onHostileNpcKilled?: (npc: NPCSurvivor) => void;
 }
 
 export class CombatSystem {
@@ -345,10 +347,12 @@ export class CombatSystem {
     camera: Camera,
     callbacks: CombatCallbacks,
     nowSeconds: number,
+    hostileNpcs: NPCSurvivor[] = [],
+    damageMult = 1,
   ): void {
     const w = player.meleeWeapon;
     const comboMult = pending.comboIndex === 2 ? 1.3 : pending.comboIndex === 1 ? 1.12 : 1.0;
-    const dmgScale = pending.exhausted ? 0.6 : 1.0;
+    const dmgScale = (pending.exhausted ? 0.6 : 1.0) * damageMult;
     const swingAngle = player.angle;
 
     // Step-in lunge on release
@@ -485,6 +489,33 @@ export class CombatSystem {
       particles.addFloatingText(ph.pos, `-${dmg}`, '#fb7185');
     }
 
+    for (const npc of hostileNpcs) {
+      if (!npc.alive) continue;
+      const d = dist(player.pos, npc.pos);
+      if (d > w.range + npc.radius) continue;
+      const ang = Math.atan2(npc.pos.y - player.pos.y, npc.pos.x - player.pos.x);
+      if (Math.abs(angleDiff(swingAngle, ang)) > w.arcRad * 0.56) continue;
+      if (!hasLineOfSight(player.pos, npc.pos, segments)) continue;
+
+      hitSomething = true;
+      const dmg = Math.max(8, Math.round(w.damage * comboMult * dmgScale));
+      const kb = w.knockback * 0.55;
+      npc.hp -= dmg;
+      npc.hurtFlashTimer = 0.16;
+      npc.staggerTimer = 0.65;
+      npc.telegraphTimer = 0;
+      npc.aimTargetPos = null;
+      npc.vel.x += Math.cos(ang) * kb;
+      npc.vel.y += Math.sin(ang) * kb;
+      particles.spawnBlood(npc.pos, ang, 8, false);
+      particles.spawnImpactRing(npc.pos, 26, '#fde047', 2.2);
+      particles.addFloatingText(npc.pos, `-${dmg}`, pending.isHeavy ? '#facc15' : '#f8fafc');
+      if (npc.hp <= 0) {
+        strongImpact = true;
+        callbacks.onHostileNpcKilled?.(npc);
+      }
+    }
+
     if (hitSomething) {
       sound.playMeleeHit(w.style === 'blade');
       camera.addShake(strongImpact || pending.isHeavy ? 0.28 : 0.16);
@@ -513,6 +544,8 @@ export class CombatSystem {
     camera: Camera,
     callbacks: CombatCallbacks,
     nowSeconds: number,
+    hostileNpcs: NPCSurvivor[] = [],
+    damageMult = 1,
   ): boolean {
     if (player.attackCooldown > 0 || player.reloadTimer > 0 || player.actionLockTimer > 0 || this.activeFinisher !== null) {
       return false;
@@ -570,6 +603,7 @@ export class CombatSystem {
       let bestT = 1.01;
       let hitZombie: Zombie | null = null;
       let hitHeart: PlagueHeart | null = null;
+      let hitNpc: NPCSurvivor | null = null;
 
       for (const z of zombies) {
         if (z.hp <= 0) continue;
@@ -577,6 +611,18 @@ export class CombatSystem {
         if (t !== null && t < bestT) {
           bestT = t;
           hitZombie = z;
+          hitHeart = null;
+          hitNpc = null;
+        }
+      }
+
+      for (const npc of hostileNpcs) {
+        if (!npc.alive) continue;
+        const t = lineCircleIntersect(muzzlePos, endPos, npc.pos, npc.radius + 3);
+        if (t !== null && t < bestT) {
+          bestT = t;
+          hitNpc = npc;
+          hitZombie = null;
           hitHeart = null;
         }
       }
@@ -588,6 +634,7 @@ export class CombatSystem {
           bestT = t;
           hitHeart = ph;
           hitZombie = null;
+          hitNpc = null;
         }
       }
 
@@ -616,7 +663,7 @@ export class CombatSystem {
 
       if (hitZombie) {
         const isHeadshot = Math.random() < headshotChance;
-        const dmg = Math.round(rw.damage * (isHeadshot ? rw.headshotMult : 1));
+        const dmg = Math.round(rw.damage * damageMult * (isHeadshot ? rw.headshotMult : 1));
         hitZombie.hp -= dmg;
         hitZombie.hurtFlashTimer = 0.14;
         hitZombie.vel.x += Math.cos(shotAngle) * 115;
@@ -653,8 +700,27 @@ export class CombatSystem {
           isHeadshot ? `HEADSHOT -${dmg}` : `-${dmg}`,
           isHeadshot ? '#facc15' : '#f8fafc',
         );
+      } else if (hitNpc) {
+        const isHeadshot = Math.random() < headshotChance;
+        const dmg = Math.round(rw.damage * damageMult * (isHeadshot ? 1.5 : 1));
+        hitNpc.hp -= dmg;
+        hitNpc.hurtFlashTimer = 0.16;
+        hitNpc.staggerTimer = 0.28;
+        hitNpc.telegraphTimer = 0;
+        hitNpc.aimTargetPos = null;
+        hitNpc.vel.x += Math.cos(shotAngle) * 110;
+        hitNpc.vel.y += Math.sin(shotAngle) * 110;
+        particles.spawnBlood(hitNpc.pos, shotAngle, isHeadshot ? 11 : 6, false);
+        particles.addFloatingText(
+          hitNpc.pos,
+          isHeadshot ? `HEADSHOT -${dmg}` : `-${dmg}`,
+          isHeadshot ? '#facc15' : '#f8fafc',
+        );
+        if (hitNpc.hp <= 0) {
+          callbacks.onHostileNpcKilled?.(hitNpc);
+        }
       } else if (hitHeart) {
-        const dmg = rw.damage;
+        const dmg = Math.round(rw.damage * damageMult);
         hitHeart.hurtFlashTimer = 0.14;
         callbacks.onPlagueHeartDamaged(hitHeart, dmg);
         particles.spawnBlood(finalEnd, shotAngle, 7, true);
@@ -798,6 +864,8 @@ export class CombatSystem {
     camera: Camera,
     callbacks: CombatCallbacks,
     nowSeconds: number,
+    hostileNpcs: NPCSurvivor[] = [],
+    damageMult = 1,
   ): void {
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
@@ -821,6 +889,8 @@ export class CombatSystem {
           camera,
           callbacks,
           nowSeconds,
+          hostileNpcs,
+          damageMult,
         );
       }
     }
@@ -881,7 +951,18 @@ export class CombatSystem {
           particles.addDecal(pr.pos, 'scorch', 48);
           particles.spawnSparks(pr.pos, 0, 18, '#ff7b29');
           noise.emit(pr.pos, 410, 'explosion', zombies, segments, nowSeconds);
-          // Instant splash damage on Plague Hearts & zombies
+          // Instant splash damage on Plague Hearts & hostile NPCs
+          for (const npc of hostileNpcs) {
+            if (!npc.alive) continue;
+            if (dist(npc.pos, pr.pos) <= 105) {
+              npc.hp -= 80;
+              npc.hurtFlashTimer = 0.2;
+              particles.addFloatingText(npc.pos, '-80 BURN!', '#fb923c');
+              if (npc.hp <= 0) {
+                callbacks.onHostileNpcKilled?.(npc);
+              }
+            }
+          }
           for (const ph of plagueHearts) {
             if (!ph.destroyed && dist(ph.pos, pr.pos) <= 105) {
               callbacks.onPlagueHeartDamaged(ph, 95);
@@ -926,6 +1007,16 @@ export class CombatSystem {
             if (z.hp <= 0) {
               particles.addDyingCorpse(z, z.angle + Math.PI);
               callbacks.onZombieKilled(z, false);
+            }
+          }
+        }
+        for (const npc of hostileNpcs) {
+          if (!npc.alive) continue;
+          if (dist(npc.pos, h.pos) <= h.radius + npc.radius) {
+            npc.hp -= h.damagePerSec * dt;
+            npc.hurtFlashTimer = 0.08;
+            if (npc.hp <= 0) {
+              callbacks.onHostileNpcKilled?.(npc);
             }
           }
         }

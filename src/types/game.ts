@@ -135,8 +135,13 @@ export interface Survivor {
   alive: boolean;
 }
 
+export type BaseFacilityId = 'watchtower' | 'infirmary' | 'workshop' | 'garden' | 'quarters';
+
+export type BaseUpgrades = Record<BaseFacilityId, number>;
+
 export interface CommunityState {
   resources: Record<ResourceType, number>;
+  baseUpgrades: BaseUpgrades;
   survivorsKilled: number;
   zombiesKilled: number;
   plagueHeartsRemaining: number;
@@ -448,4 +453,67 @@ export interface ImpactRing {
   lineWidth: number;
   life: number;
   maxLife: number;
+}
+
+export type SurvivorFaction = 'civilian' | 'military' | 'militia' | 'community';
+
+export type QuestObjectiveKind =
+  | 'deliver_rucksack'
+  | 'deliver_consumable'
+  | 'kill_militia'
+  | 'survey_vantage'
+  | 'destroy_heart';
+
+export interface SurvivorQuest {
+  id: string;
+  title: string;
+  description: string;
+  giverId: string;
+  giverName: string;
+  giverFaction: 'civilian' | 'military';
+  kind: QuestObjectiveKind;
+  targetResource?: ResourceType;
+  targetConsumable?: ConsumableType;
+  targetVantageId?: string;
+  targetCampId?: string;
+  targetCount: number;
+  progress: number;
+  state: 'available' | 'active' | 'ready' | 'completed';
+  rewardText: string;
+}
+
+export interface NPCSurvivor {
+  id: string;
+  name: string;
+  role: string;
+  faction: SurvivorFaction;
+  originFaction: 'civilian' | 'military' | 'militia';
+  campId: string;
+  pos: Vec2;
+  vel: Vec2;
+  homePos: Vec2;
+  angle: number;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  speed: number;
+  damage: number;
+  fireRange: number;
+  fireCooldown: number;
+  isRanged: boolean;
+  weaponName: string;
+  traits: string[];
+  questId?: string;
+  recruited: boolean;
+  followingPlayer: boolean;
+  alive: boolean;
+  visibleAlpha: number;
+  hurtFlashTimer: number;
+  walkCycle: number;
+  muzzleFlashTimer: number;
+  aimTargetPos: Vec2 | null;
+  telegraphTimer: number;
+  staggerTimer: number;
+  calloutText?: string;
+  calloutTimer: number;
 }

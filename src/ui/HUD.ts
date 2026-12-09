@@ -4,8 +4,8 @@ import type {
   Building,
   CommunityState,
   ConsumableType,
+  NPCSurvivor,
   PlagueHeart,
-  ResourceType,
   Survivor,
   Zombie,
 } from '../types/game';
@@ -15,8 +15,7 @@ export interface HUDActions {
   onStartGame: () => void;
   onRestartGame: () => void;
   onContinueAfterVictory: () => void;
-  onToggleMute: () => void;
-  onOpenInventory: () => void;
+  onOpenMenu: () => void;
   onOpenMap: () => void;
   onSelectQuickSlot: (slot: ConsumableType) => void;
 }
@@ -33,11 +32,13 @@ export class HUD {
   private minimapCtx!: CanvasRenderingContext2D;
 
   // Cached DOM refs for fast updates
-  private resEls: Record<ResourceType, HTMLElement> = {} as Record<ResourceType, HTMLElement>;
   private heartsEl!: HTMLElement;
   private towersEl!: HTMLElement;
   private timeEl!: HTMLElement;
   private killsEl!: HTMLElement;
+  private mobilePhaseEl!: HTMLElement;
+  private mobileRuckEl!: HTMLElement;
+  private mobileWeaponEl!: HTMLElement;
   private sectorBanner!: HTMLElement;
   private sectorBannerTimer = 0;
   private autosavePill!: HTMLElement;
@@ -59,7 +60,6 @@ export class HUD {
   private reloadBanner!: HTMLElement;
   private comboMeter!: HTMLElement;
   private rucksackCard!: HTMLElement;
-  private muteBtn!: HTMLElement;
   private quickSlotEls: Record<ConsumableType, { el: HTMLElement; count: HTMLElement }> = {} as Record<
     ConsumableType,
     { el: HTMLElement; count: HTMLElement }
@@ -80,17 +80,10 @@ export class HUD {
         <div class="hud-top-left panel">
           <div class="community-header">
             <span class="badge-title">OAKWOOD COMMUNITY</span>
-            <span id="hud-time" class="time-pill">DAY 1 • DUSK</span>
+            <span id="hud-time" class="time-pill">DAY 1 • DAY</span>
           </div>
-          <div class="resource-row">
-            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.food.color}"></span><span class="res-lbl">FOOD</span><strong id="res-food">4</strong></div>
-            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.meds.color}"></span><span class="res-lbl">MEDS</span><strong id="res-meds">3</strong></div>
-            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.ammo.color}"></span><span class="res-lbl">AMMO</span><strong id="res-ammo">3</strong></div>
-            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.materials.color}"></span><span class="res-lbl">MATS</span><strong id="res-materials">4</strong></div>
-            <div class="res-item"><span class="res-dot" style="background:${RESOURCE_META.fuel.color}"></span><span class="res-lbl">FUEL</span><strong id="res-fuel">2</strong></div>
-          </div>
-          <div class="sub-metrics">
-            <span id="hud-hearts" class="heart-pill">Plague Hearts: 2</span>
+          <div class="sub-metrics compact-top">
+            <span id="hud-hearts" class="heart-pill">Hearts: 2</span>
             <span id="hud-towers" class="tower-pill">Towers: 0/6</span>
             <span id="hud-kills" class="kill-pill">Zeds: 0</span>
           </div>
@@ -104,22 +97,25 @@ export class HUD {
 
         <div class="hud-top-right">
           <div class="minimap-frame panel">
-            <canvas id="minimap-canvas" width="176" height="132"></canvas>
+            <canvas id="minimap-canvas" width="160" height="120"></canvas>
             <div class="minimap-legend">
-              <span><i style="background:#34d399"></i>Base</span>
+              <span><i style="background:#34d399"></i>Base/Ally</span>
+              <span><i style="background:#38bdf8"></i>Mil</span>
               <span><i style="background:#f59e0b"></i>Tower</span>
-              <span><i style="background:#facc15"></i>Loot</span>
-              <span><i style="background:#ef4444"></i>Plague</span>
+              <span><i style="background:#ef4444"></i>Threat</span>
             </div>
           </div>
           <div class="top-right-btns">
             <button id="btn-map" class="hud-btn" type="button">Map<span class="key-hint"> [M]</span></button>
-            <button id="btn-inventory" class="hud-btn" type="button">Bag<span class="key-hint"> [Tab]</span></button>
-            <button id="btn-mute" class="hud-btn" type="button">Audio: ON<span class="key-hint"> [U]</span></button>
+            <button id="btn-menu" class="hud-btn" type="button">Menu<span class="key-hint"> [Tab]</span></button>
           </div>
         </div>
 
         <div class="hud-bottom-left panel">
+          <div class="mobile-phase-row">
+            <span id="mobile-phase-pill" class="time-pill">D1 • DAY</span>
+            <span id="mobile-ruck-pill" class="mobile-ruck-pill hidden">RUCK</span>
+          </div>
           <div class="survivor-row">
             <strong id="survivor-name">Marcus Vance</strong>
             <div class="status-pills">
@@ -150,12 +146,13 @@ export class HUD {
 
         <div class="hud-bottom-center">
           <div id="reload-banner" class="reload-banner hidden">RELOADING...</div>
-          <div id="combo-meter" class="combo-meter panel">
+          <div id="combo-meter" class="combo-meter panel hidden">
             <span class="cpip" data-step="1">1</span>
             <span class="cpip" data-step="2">2</span>
             <span class="cpip" data-step="3">3</span>
             <span class="cfin" data-step="4">FINISHER</span>
           </div>
+          <div id="mobile-weapon-pill" class="mobile-weapon-pill panel">Lead Pipe • 15/15 (+24)</div>
           <div class="weapon-bar panel">
             <div id="weapon-melee" class="weapon-box"></div>
             <div id="weapon-ranged" class="weapon-box"></div>
@@ -216,15 +213,15 @@ export class HUD {
             <div><strong>RMB + LMB / R</strong><span>Aim Firearm / Reload</span></div>
             <div><strong>Space / C / T</strong><span>Dodge / Crouch / Flashlight</span></div>
             <div><strong>Hold E / Shift+E</strong><span>Search / Climb Tower / Fast Search</span></div>
-            <div><strong>M / Tab / 1-4</strong><span>Tactical Map / Bag / Items</span></div>
+            <div><strong>M / Tab / 1-4</strong><span>Map / Pause & Base Menu / Items</span></div>
           </div>
           <div class="controls-grid touch-only">
             <div><strong>Left Stick + Outer Ring</strong><span>Move & Auto-Sprint</span></div>
             <div><strong>HIT / PARRY / DODGE</strong><span>3-Hit Finisher, Deflect & Roll</span></div>
             <div><strong>Right AIM Stick</strong><span>Drag to Aim • Release or Tap FIRE</span></div>
             <div><strong>CROUCH / LIGHT / RLD / THROW</strong><span>Stealth, Vision, Reload & Grenades</span></div>
-            <div><strong>CLIMB / LOOT / FAST / EXEC</strong><span>Contextual Prompts Near Targets</span></div>
-            <div><strong>Map / Bag / Quick Slots</strong><span>Tap HUD Buttons or Radar</span></div>
+            <div><strong>CLIMB / LOOT / TALK / EXEC</strong><span>Contextual Action Button</span></div>
+            <div><strong>Menu / Radar / Quick Slots</strong><span>Base Upgrades, Bag, Quests & Map</span></div>
           </div>
           <button id="btn-start" class="btn-primary large" type="button">ENTER THE VALLEY</button>
         </div>
@@ -248,13 +245,13 @@ export class HUD {
     this.minimapCanvas = this.root.querySelector('#minimap-canvas')!;
     this.minimapCtx = this.minimapCanvas.getContext('2d')!;
 
-    for (const r of ['food', 'meds', 'ammo', 'materials', 'fuel'] as ResourceType[]) {
-      this.resEls[r] = this.root.querySelector(`#res-${r}`)!;
-    }
     this.heartsEl = this.root.querySelector('#hud-hearts')!;
     this.towersEl = this.root.querySelector('#hud-towers')!;
     this.timeEl = this.root.querySelector('#hud-time')!;
     this.killsEl = this.root.querySelector('#hud-kills')!;
+    this.mobilePhaseEl = this.root.querySelector('#mobile-phase-pill')!;
+    this.mobileRuckEl = this.root.querySelector('#mobile-ruck-pill')!;
+    this.mobileWeaponEl = this.root.querySelector('#mobile-weapon-pill')!;
     this.sectorBanner = this.root.querySelector('#sector-banner')!;
     this.autosavePill = this.root.querySelector('#autosave-pill')!;
     this.hpFill = this.root.querySelector('#hp-fill')!;
@@ -274,7 +271,6 @@ export class HUD {
     this.reloadBanner = this.root.querySelector('#reload-banner')!;
     this.comboMeter = this.root.querySelector('#combo-meter')!;
     this.rucksackCard = this.root.querySelector('#rucksack-card')!;
-    this.muteBtn = this.root.querySelector('#btn-mute')!;
 
     for (const k of ['bandage', 'snacks', 'firecracker', 'molotov'] as ConsumableType[]) {
       const el = this.root.querySelector(`.qslot[data-slot="${k}"]`) as HTMLElement;
@@ -291,10 +287,9 @@ export class HUD {
     this.root
       .querySelector('#btn-vic-restart')!
       .addEventListener('click', () => this.actions.onRestartGame());
-    this.muteBtn.addEventListener('click', () => this.actions.onToggleMute());
     this.root
-      .querySelector('#btn-inventory')!
-      .addEventListener('click', () => this.actions.onOpenInventory());
+      .querySelector('#btn-menu')!
+      .addEventListener('click', () => this.actions.onOpenMenu());
     this.root
       .querySelector('#btn-map')!
       .addEventListener('click', () => this.actions.onOpenMap());
@@ -318,12 +313,6 @@ export class HUD {
 
   public showVictory(show: boolean): void {
     this.victoryBanner.classList.toggle('hidden', !show);
-  }
-
-  public setMuted(muted: boolean): void {
-    this.muteBtn.innerHTML = muted
-      ? 'Audio: OFF<span class="key-hint"> [U]</span>'
-      : 'Audio: ON<span class="key-hint"> [U]</span>';
   }
 
   public showSectorBanner(title: string, subtitle: string): void {
@@ -360,14 +349,11 @@ export class HUD {
     world: WorldData,
     fog: FogOfWar,
     zombies: Zombie[],
+    npcs: NPCSurvivor[],
     plagueHearts: PlagueHeart[],
     currentBuilding: Building | null,
     timeSeconds = 0,
   ): void {
-    for (const r of ['food', 'meds', 'ammo', 'materials', 'fuel'] as ResourceType[]) {
-      this.resEls[r].textContent = String(community.resources[r]);
-    }
-
     this.heartsEl.textContent = `Hearts: ${community.plagueHeartsRemaining}`;
     this.heartsEl.classList.toggle('cleared', community.plagueHeartsRemaining === 0);
     this.towersEl.textContent = `Towers: ${community.vantagePointsSurveyed}/${community.vantagePointsTotal}`;
@@ -387,17 +373,33 @@ export class HUD {
             : community.dayTime < 0.84
               ? 'DUSK'
               : 'NIGHT';
-    this.timeEl.textContent = `DAY ${community.dayNumber} • ${phase}`;
-    this.timeEl.classList.remove('phase-day', 'phase-dawn', 'phase-dusk', 'phase-night');
-    this.timeEl.classList.add(
+    const phaseCls =
       phase === 'DAY'
         ? 'phase-day'
         : phase === 'DAWN'
           ? 'phase-dawn'
           : phase === 'DUSK'
             ? 'phase-dusk'
-            : 'phase-night',
-    );
+            : 'phase-night';
+    this.timeEl.textContent = `DAY ${community.dayNumber} • ${phase}`;
+    this.timeEl.classList.remove('phase-day', 'phase-dawn', 'phase-dusk', 'phase-night');
+    this.timeEl.classList.add(phaseCls);
+
+    this.mobilePhaseEl.textContent = `D${community.dayNumber} • ${phase}`;
+    this.mobilePhaseEl.classList.remove('phase-day', 'phase-dawn', 'phase-dusk', 'phase-night');
+    this.mobilePhaseEl.classList.add(phaseCls);
+
+    if (player.rucksack) {
+      const meta = RESOURCE_META[player.rucksack.resource];
+      this.mobileRuckEl.textContent = meta.short;
+      this.mobileRuckEl.style.borderColor = meta.color;
+      this.mobileRuckEl.style.color = meta.color;
+      this.mobileRuckEl.classList.remove('hidden');
+    } else {
+      this.mobileRuckEl.classList.add('hidden');
+    }
+
+    this.mobileWeaponEl.textContent = `${player.meleeWeapon.name} • ${player.rangedWeapon.ammoInMag}/${player.rangedWeapon.magSize} (+${player.ammoReserve})`;
 
     this.locationBadge.textContent = currentBuilding
       ? currentBuilding.name
@@ -427,6 +429,7 @@ export class HUD {
     this.reloadBanner.classList.toggle('hidden', player.reloadTimer <= 0);
 
     const step = player.comboStep;
+    this.comboMeter.classList.toggle('hidden', step === 0);
     this.comboMeter.classList.toggle('finisher-ready', step === 3);
     this.comboMeter.querySelectorAll('.cpip').forEach((el) => {
       const s = Number((el as HTMLElement).dataset.step);
@@ -474,7 +477,7 @@ export class HUD {
       this.rucksackCard.classList.remove('carrying');
     }
 
-    this.renderMinimap(world, fog, player, zombies, plagueHearts, timeSeconds);
+    this.renderMinimap(world, fog, player, zombies, npcs, plagueHearts, timeSeconds);
   }
 
   private renderMinimap(
@@ -482,6 +485,7 @@ export class HUD {
     fog: FogOfWar,
     player: Survivor,
     zombies: Zombie[],
+    npcs: NPCSurvivor[],
     plagueHearts: PlagueHeart[],
     timeSeconds: number,
   ): void {
@@ -553,6 +557,21 @@ export class HUD {
       if (dx * dx + dy * dy < 440 * 440 && z.visibleAlpha > 0.25) {
         ctx.fillRect((z.pos.x - viewX) * sx - 1.5, (z.pos.y - viewY) * sy - 1.5, 3, 3);
       }
+    }
+
+    // Revealed NPCs
+    for (const n of npcs) {
+      if (!n.alive) continue;
+      if (!fog.isRevealed(n.pos.x, n.pos.y) && n.visibleAlpha < 0.25) continue;
+      ctx.fillStyle =
+        n.faction === 'militia'
+          ? '#ef4444'
+          : n.faction === 'military'
+            ? '#38bdf8'
+            : '#34d399';
+      ctx.beginPath();
+      ctx.arc((n.pos.x - viewX) * sx, (n.pos.y - viewY) * sy, 2.5, 0, Math.PI * 2);
+      ctx.fill();
     }
 
     // Composite cropped Fog of War mask

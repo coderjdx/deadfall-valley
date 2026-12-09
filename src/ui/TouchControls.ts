@@ -12,9 +12,10 @@ export interface TouchStateUpdate {
   selectedThrowable: 'firecracker' | 'molotov';
   throwableCount: number;
   finisherKind: 'stealth' | 'ground' | 'stagger' | null;
-  promptKind: 'door' | 'container' | 'rucksack_swap' | 'locker' | 'vantage' | null;
+  promptKind: 'door' | 'container' | 'rucksack_swap' | 'locker' | 'vantage' | 'npc' | null;
   promptHasRucksack: boolean;
   promptProgress: number;
+  promptNpcAction?: 'talk' | 'recruit' | 'quest' | 'follow';
   enemyWindingUpNearby: boolean;
 }
 
@@ -469,15 +470,21 @@ export class TouchControls {
       const prog = this.useBtn.querySelector('.tc-use-prog') as HTMLElement | null;
       if (lbl) {
         lbl.textContent =
-          state.promptKind === 'vantage'
-            ? 'HOLD CLIMB'
-            : state.promptKind === 'container'
-              ? 'HOLD LOOT'
-              : state.promptKind === 'locker'
-                ? 'DEPOSIT'
-                : state.promptKind === 'rucksack_swap'
-                  ? 'SWAP'
-                  : 'DOOR';
+          state.promptKind === 'npc'
+            ? state.promptNpcAction === 'recruit'
+              ? 'RECRUIT'
+              : state.promptNpcAction === 'follow'
+                ? 'ALLY'
+                : 'TALK'
+            : state.promptKind === 'vantage'
+              ? 'HOLD CLIMB'
+              : state.promptKind === 'container'
+                ? 'HOLD LOOT'
+                : state.promptKind === 'locker'
+                  ? 'DEPOSIT'
+                  : state.promptKind === 'rucksack_swap'
+                    ? 'SWAP'
+                    : 'DOOR';
       }
       if (prog) {
         const pct = Math.max(0, Math.min(100, state.promptProgress * 100));

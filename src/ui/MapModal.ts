@@ -1,5 +1,5 @@
 import type { FogOfWar } from '../systems/FogOfWar';
-import type { CommunityState, PlagueHeart, Survivor } from '../types/game';
+import type { CommunityState, NPCSurvivor, PlagueHeart, Survivor } from '../types/game';
 import type { WorldData } from '../world/TileMap';
 
 export class MapModal {
@@ -29,11 +29,13 @@ export class MapModal {
           <canvas id="tactical-map-canvas" width="840" height="630"></canvas>
         </div>
         <div class="map-legend">
-          <span><i style="background:#34d399"></i>Home Base</span>
-          <span><i style="background:#f59e0b"></i>Unsurveyed Vantage Tower</span>
+          <span><i style="background:#34d399"></i>Home Base / Civilians</span>
+          <span><i style="background:#38bdf8"></i>Military FOB</span>
+          <span><i style="background:#f59e0b"></i>Unsurveyed Tower</span>
           <span><i style="background:#2dd4bf"></i>Surveyed Tower</span>
-          <span><i style="background:#facc15"></i>Unsearched Loot</span>
+          <span><i style="background:#facc15"></i>Loot</span>
           <span><i style="background:#e11d48"></i>Plague Heart</span>
+          <span><i style="background:#ef4444"></i>Hostile Militia</span>
           <span><i style="background:#e2e8f0"></i>You</span>
         </div>
       </div>
@@ -53,12 +55,13 @@ export class MapModal {
     community?: CommunityState,
     fog?: FogOfWar,
     plagueHearts?: PlagueHeart[],
+    npcs: NPCSurvivor[] = [],
     timeSeconds = 0,
   ): void {
     this.isOpen = open;
     this.modal.classList.toggle('hidden', !open);
     if (open && world && player && community && fog && plagueHearts) {
-      this.render(world, player, community, fog, plagueHearts, timeSeconds);
+      this.render(world, player, community, fog, plagueHearts, npcs, timeSeconds);
     }
   }
 
@@ -68,7 +71,8 @@ export class MapModal {
     community: CommunityState,
     fog: FogOfWar,
     plagueHearts: PlagueHeart[],
-    timeSeconds: number,
+    npcs: NPCSurvivor[] = [],
+    timeSeconds = 0,
   ): void {
     const explored = fog.getExploredPercent();
     this.statsEl.innerHTML = `
@@ -236,6 +240,26 @@ export class MapModal {
       ctx.fillStyle = vp.surveyed ? '#99f6e4' : '#fde68a';
       ctx.fillText(vp.name, vx, vy + 15);
       ctx.restore();
+    }
+
+    // Revealed NPC Factions (Civilians, Military, Hostile Militia, Community)
+    for (const n of npcs) {
+      if (!n.alive) continue;
+      if (!fog.isRevealed(n.pos.x, n.pos.y) && n.faction !== 'community') continue;
+      const nx = n.pos.x * sx;
+      const ny = n.pos.y * sy;
+      ctx.fillStyle =
+        n.faction === 'militia'
+          ? '#ef4444'
+          : n.faction === 'military'
+            ? '#38bdf8'
+            : '#34d399';
+      ctx.beginPath();
+      ctx.arc(nx, ny, n.faction === 'militia' ? 3.8 : 4.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#0f172a';
+      ctx.lineWidth = 1;
+      ctx.stroke();
     }
 
     // Home Base beacon
