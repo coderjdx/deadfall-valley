@@ -571,13 +571,17 @@ export class SurvivorSystem {
     }
   }
 
-  public getNearestInteractable(player: Survivor, maxDist = 78): NPCSurvivor | null {
+  public getNearestInteractable(
+    player: Survivor,
+    solidSegments: Segment[] = [],
+    maxDist = 78,
+  ): NPCSurvivor | null {
     let best: NPCSurvivor | null = null;
     let bestD = maxDist;
     for (const n of this.npcs) {
       if (!n.alive || n.controlledByPlayer || n.faction === 'militia') continue;
       const d = dist(player.pos, n.pos);
-      if (d < bestD) {
+      if (d < bestD && (solidSegments.length === 0 || hasLineOfSight(player.pos, n.pos, solidSegments))) {
         bestD = d;
         best = n;
       }

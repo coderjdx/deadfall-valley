@@ -272,6 +272,7 @@ export class ZombieAI {
     nowSeconds: number,
     safeCenter: Vec2,
     safeRadius: number,
+    solidSegments: Segment[] = segments,
   ): void {
     const playerHiddenInBush = this.isPlayerInBush(player, bushes);
 
@@ -370,7 +371,8 @@ export class ZombieAI {
           } else if (
             player.parryTimer > 0 &&
             dToPlayer <= z.radius + player.radius + 34 &&
-            player.alive
+            player.alive &&
+            hasLineOfSight(z.pos, player.pos, solidSegments)
           ) {
             combat.triggerParrySuccess(z, player, particles, sound, camera);
           } else {
@@ -378,7 +380,12 @@ export class ZombieAI {
             z.attackAnimTimer = 0.24;
             z.vel.x = Math.cos(z.angle) * 165;
             z.vel.y = Math.sin(z.angle) * 165;
-            if (dToPlayer <= z.radius + player.radius + 20 && player.dodgeTimer <= 0 && player.alive) {
+            if (
+              dToPlayer <= z.radius + player.radius + 20 &&
+              player.dodgeTimer <= 0 &&
+              player.alive &&
+              hasLineOfSight(z.pos, player.pos, solidSegments)
+            ) {
               this.damagePlayer(z, player, particles, sound, camera, combat, this.zombies, segments, noise, nowSeconds);
             }
             z.state = 'chase';
@@ -389,7 +396,12 @@ export class ZombieAI {
       }
 
       // Bloater proximity detonation
-      if (z.type === 'bloater' && player.alive && dToPlayer < z.radius + player.radius + 20) {
+      if (
+        z.type === 'bloater' &&
+        player.alive &&
+        dToPlayer < z.radius + player.radius + 20 &&
+        hasLineOfSight(z.pos, player.pos, solidSegments)
+      ) {
         z.hp = 0;
         combat.triggerBloaterPop(z, player, this.zombies, segments, noise, particles, sound, nowSeconds);
         continue;
@@ -418,7 +430,8 @@ export class ZombieAI {
           player.alive &&
           dToPlayer <= z.radius + player.radius + 16 &&
           z.attackCooldown <= 0 &&
-          z.type !== 'screamer'
+          z.type !== 'screamer' &&
+          hasLineOfSight(z.pos, player.pos, solidSegments)
         ) {
           z.state = 'windup';
           z.stateTimer = z.type === 'feral' ? 0.42 : 0.56;

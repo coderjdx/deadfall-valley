@@ -96,7 +96,7 @@ export function rectToSegments(r: Rect): Segment[] {
   ];
 }
 
-export function buildWallSegments(walls: Rect[], doors: Door[]): Segment[] {
+export function buildWallSegments(walls: Rect[], doors: Door[], fences: Rect[] = []): Segment[] {
   const segments: Segment[] = [];
   for (const w of walls) {
     segments.push(...rectToSegments(w));
@@ -105,6 +105,9 @@ export function buildWallSegments(walls: Rect[], doors: Door[]): Segment[] {
     if (!d.isOpen && !d.broken) {
       segments.push(...rectToSegments(d.rect));
     }
+  }
+  for (const f of fences) {
+    segments.push(...rectToSegments(f));
   }
   return segments;
 }
@@ -176,7 +179,7 @@ export function hasLineOfSight(a: Vec2, b: Vec2, segments: Segment[]): boolean {
       continue;
     }
     const t = raySegmentIntersect(a.x, a.y, nx, ny, s);
-    if (t !== null && t < len - 2) {
+    if (t !== null && t < len - 0.5) {
       return false;
     }
   }

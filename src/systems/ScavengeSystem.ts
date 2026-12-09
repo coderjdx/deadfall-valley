@@ -1,7 +1,7 @@
 import { getBaseRestPlagueCure } from '../data/baseUpgrades';
 import { cloneMelee, cloneRanged, RESOURCE_META } from '../data/catalog';
 import type { SoundEngine } from '../audio/SoundEngine';
-import { dist } from '../engine/Physics';
+import { dist, hasLineOfSight } from '../engine/Physics';
 import type { FogOfWar } from './FogOfWar';
 import type { ParticleSystem } from './ParticleSystem';
 import type { NoiseSystem } from './NoiseSystem';
@@ -41,15 +41,21 @@ export interface SurveyDiscoveryStats {
 export class ScavengeSystem {
   private searchAudioTimer = 0;
 
-  public getNearestDoor(player: Survivor, doors: Door[], maxDist = 66): Door | null {
+  public getNearestDoor(
+    player: Survivor,
+    doors: Door[],
+    doorLosSegments: Segment[] = [],
+    maxDist = 66,
+  ): Door | null {
     let best: Door | null = null;
     let bestD = maxDist;
     for (const d of doors) {
       if (d.broken) continue;
       const cx = d.closedRect.x + d.closedRect.w * 0.5;
       const cy = d.closedRect.y + d.closedRect.h * 0.5;
-      const dd = dist(player.pos, { x: cx, y: cy });
-      if (dd < bestD) {
+      const doorPos = { x: cx, y: cy };
+      const dd = dist(player.pos, doorPos);
+      if (dd < bestD && (doorLosSegments.length === 0 || hasLineOfSight(player.pos, doorPos, doorLosSegments))) {
         bestD = dd;
         best = d;
       }
@@ -57,12 +63,17 @@ export class ScavengeSystem {
     return best;
   }
 
-  public getNearestContainer(player: Survivor, containers: Container[], maxDist = 74): Container | null {
+  public getNearestContainer(
+    player: Survivor,
+    containers: Container[],
+    solidSegments: Segment[] = [],
+    maxDist = 74,
+  ): Container | null {
     let best: Container | null = null;
     let bestD = maxDist;
     for (const c of containers) {
       const dd = dist(player.pos, c.pos);
-      if (dd < bestD) {
+      if (dd < bestD && (solidSegments.length === 0 || hasLineOfSight(player.pos, c.pos, solidSegments))) {
         bestD = dd;
         best = c;
       }
@@ -70,13 +81,21 @@ export class ScavengeSystem {
     return best;
   }
 
-  public getNearestVantage(player: Survivor, vantagePoints: VantagePoint[]): VantagePoint | null {
+  public getNearestVantage(
+    player: Survivor,
+    vantagePoints: VantagePoint[],
+    solidSegments: Segment[] = [],
+  ): VantagePoint | null {
     let best: VantagePoint | null = null;
     let bestD = Infinity;
     for (const vp of vantagePoints) {
       if (vp.surveyed) continue;
       const dd = dist(player.pos, vp.pos);
-      if (dd <= vp.interactRadius && dd < bestD) {
+      if (
+        dd <= vp.interactRadius &&
+        dd < bestD &&
+        (solidSegments.length === 0 || hasLineOfSight(player.pos, vp.pos, solidSegments))
+      ) {
         bestD = dd;
         best = vp;
       }
@@ -91,10 +110,12 @@ export class ScavengeSystem {
     vantagePoints: VantagePoint[],
     isFastHeld: boolean,
     inputMode: 'desktop' | 'touch' | 'gamepad' = 'desktop',
+    solidSegments: Segment[] = [],
+    doorLosSegments: Segment[] = [],
   ): InteractionPrompt | null {
     const touchMode = inputMode === 'touch';
     const gpMode = inputMode === 'gamepad';
-    const vantage = this.getNearestVantage(player, vantagePoints);
+    const vantage = this.getNearestVantage(player, vantagePoints, solidSegments);
     if (vantage) {
       return {
         kind: 'vantage',
@@ -113,7 +134,7 @@ export class ScavengeSystem {
       };
     }
 
-    const container = this.getNearestContainer(player, containers);
+    const container = this.getNearestContainer(player, containers, solidSegments);
     if (container) {
       if (container.isSupplyLocker) {
         return {
@@ -184,7 +205,7 @@ export class ScavengeSystem {
       }
     }
 
-    const door = this.getNearestDoor(player, doors);
+    const door = this.getNearestDoor(player, doors, doorLosSegments);
     if (door) {
       const cx = door.closedRect.x + door.closedRect.w * 0.5;
       const cy = door.closedRect.y + door.closedRect.h * 0.5;
@@ -231,11 +252,12 @@ export class ScavengeSystem {
     onVantageSurveyed: (vp: VantagePoint, stats: SurveyDiscoveryStats) => void,
     onProgressChanged?: () => void,
     onSkillXp?: (skill: SkillId, xp: number) => void,
+    doorLosSegments: Segment[] = [],
   ): void {
     player.isSearching = false;
     player.isFastSearching = false;
 
-    const vantage = this.getNearestVantage(player, vantagePoints);
+    const vantage = this.getNearestVantage(player, vantagePoints, segments);
     if (vantage && eHeld) {
       player.isSearching = true;
       vantage.surveyProgress = Math.min(1, vantage.surveyProgress + dt / 2.1);
@@ -260,7 +282,7 @@ export class ScavengeSystem {
       return;
     }
 
-    const container = this.getNearestContainer(player, containers);
+    const container = this.getNearestContainer(player, containers, segments);
 
     if (container && container.isSupplyLocker) {
       if (ePressed && player.rucksack) {
@@ -317,7 +339,7 @@ export class ScavengeSystem {
 
     // Door toggle on single E press when not actively starting/finishing a container
     if (ePressed && (!container || container.isSupplyLocker || container.searched)) {
-      const door = this.getNearestDoor(player, doors);
+      const door = this.getNearestDoor(player, doors, doorLosSegments);
       if (door) {
         door.isOpen = !door.isOpen;
         sound.playDoor();

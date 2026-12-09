@@ -105,14 +105,19 @@ export class CombatSystem {
     if (!target) return false;
     const kind = this.getFinisherKind(player, target, segments);
     if (!kind) return false;
-    return this.startFinisher(player, target, kind);
+    return this.startFinisher(player, target, kind, segments);
   }
 
   public startFinisher(
     player: Survivor,
     target: Zombie,
     kind: 'stealth' | 'ground' | 'stagger' | 'combo',
+    segments: Segment[],
   ): boolean {
+    if (!hasLineOfSight(player.pos, target.pos, segments)) {
+      return false;
+    }
+
     const wasCrouching = player.isCrouching;
     const duration = kind === 'stealth' ? 0.42 : 0.48;
 
@@ -141,6 +146,22 @@ export class CombatSystem {
         x: target.pos.x - Math.cos(angleToTarget) * 22,
         y: target.pos.y - Math.sin(angleToTarget) * 22,
       };
+    }
+
+    // Clamp finisher anchor so player never teleports/clips across a wall or fence
+    const adx = anchorPos.x - player.pos.x;
+    const ady = anchorPos.y - player.pos.y;
+    const aDist = Math.hypot(adx, ady);
+    if (aDist > 1) {
+      const aAngle = Math.atan2(ady, adx);
+      const hitDist = raycastDistance(player.pos, aAngle, aDist + player.radius, segments);
+      if (hitDist < aDist + player.radius) {
+        const safeDist = Math.max(0, hitDist - player.radius - 3);
+        anchorPos = {
+          x: player.pos.x + Math.cos(aAngle) * safeDist,
+          y: player.pos.y + Math.sin(aAngle) * safeDist,
+        };
+      }
     }
 
     target.state = 'executed';
@@ -299,7 +320,7 @@ export class CombatSystem {
       player.comboResetTimer = 0;
       player.meleeBuffered = false;
       if (target) {
-        return this.startFinisher(player, target, 'combo');
+        return this.startFinisher(player, target, 'combo', segments);
       }
     }
 
@@ -491,6 +512,7 @@ export class CombatSystem {
       if (d > w.range + ph.radius) continue;
       const ang = Math.atan2(ph.pos.y - player.pos.y, ph.pos.x - player.pos.x);
       if (Math.abs(angleDiff(swingAngle, ang)) > w.arcRad * 0.65) continue;
+      if (!hasLineOfSight(player.pos, ph.pos, segments)) continue;
 
       hitSomething = true;
       const dmg = Math.max(8, Math.round(w.damage * comboMult * dmgScale));
@@ -583,9 +605,11 @@ export class CombatSystem {
     sound.playGunshot(isShotgun);
     camera.addShake(isShotgun ? 0.34 : 0.18);
 
+    const barrelHit = raycastDistance(player.pos, player.angle, 22, segments);
+    const muzzleOffset = Math.max(0, Math.min(20, barrelHit - 2));
     const muzzlePos = {
-      x: player.pos.x + Math.cos(player.angle) * 20,
-      y: player.pos.y + Math.sin(player.angle) * 20,
+      x: player.pos.x + Math.cos(player.angle) * muzzleOffset,
+      y: player.pos.y + Math.sin(player.angle) * muzzleOffset,
     };
     particles.spawnSparks(muzzlePos, player.angle, isShotgun ? 9 : 5, '#fde047');
     particles.spawnShellCasing(
@@ -607,7 +631,14 @@ export class CombatSystem {
 
     for (let p = 0; p < rw.pellets; p++) {
       const shotAngle = player.angle + (Math.random() - 0.5) * spread;
-      const wallDist = raycastDistance(muzzlePos, shotAngle, rw.range, segments);
+      const distFromPlayer = raycastDistance(player.pos, shotAngle, rw.range + muzzleOffset, segments);
+      const wallDist =
+        distFromPlayer <= muzzleOffset + 1
+          ? 0
+          : Math.min(
+              Math.max(0, distFromPlayer - muzzleOffset),
+              raycastDistance(muzzlePos, shotAngle, rw.range, segments),
+            );
       const endPos = {
         x: muzzlePos.x + Math.cos(shotAngle) * wallDist,
         y: muzzlePos.y + Math.sin(shotAngle) * wallDist,
@@ -802,6 +833,7 @@ export class CombatSystem {
     player: Survivor,
     targetWorld: Vec2,
     particles: ParticleSystem,
+    segments: Segment[] = [],
   ): boolean {
     const slot = player.selectedQuickSlot;
     if (slot !== 'firecracker' && slot !== 'molotov') return false;
@@ -816,8 +848,14 @@ export class CombatSystem {
     const dy = targetWorld.y - player.pos.y;
     const maxThrow = 340;
     const d = Math.hypot(dx, dy);
-    const clampedD = Math.min(maxThrow, Math.max(40, d));
+    let clampedD = Math.min(maxThrow, Math.max(40, d));
     const a = Math.atan2(dy, dx);
+    if (segments.length > 0) {
+      const hitDist = raycastDistance(player.pos, a, clampedD + 8, segments);
+      if (hitDist < clampedD + 8) {
+        clampedD = Math.max(12, hitDist - 12);
+      }
+    }
     const dest = {
       x: player.pos.x + Math.cos(a) * clampedD,
       y: player.pos.y + Math.sin(a) * clampedD,

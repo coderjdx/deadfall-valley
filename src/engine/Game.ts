@@ -100,6 +100,8 @@ export class Game {
   private player!: Survivor;
   private community!: CommunityState;
   private wallSegments: Segment[] = [];
+  private solidSegments: Segment[] = [];
+  private wallFenceSegments: Segment[] = [];
 
   private started = false;
   private paused = false;
@@ -369,6 +371,7 @@ export class Game {
     this.survivors.syncPlayerToNpc(this.player, homeCenter);
 
     this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
+    this.rebuildCollisionSegments();
     this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
     this.victoryDismissed = false;
     this.hud.showGameOver(false);
@@ -564,6 +567,12 @@ export class Game {
     this.sound.playDeposit();
     this.particles.addFloatingText(this.player.pos, `CRAFTED: ${rec.grantText.toUpperCase()}`, '#6ee7b7');
     this.saveProgress(false);
+  }
+
+  private rebuildCollisionSegments(): void {
+    this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
+    this.solidSegments = buildWallSegments(this.world.walls, this.world.doors, this.world.fences);
+    this.wallFenceSegments = buildWallSegments(this.world.walls, [], this.world.fences);
   }
 
   private getHomeCenter(): { x: number; y: number } {
@@ -937,6 +946,7 @@ export class Game {
       }
 
       this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
+    this.rebuildCollisionSegments();
 
       if (Array.isArray(save.zombies)) {
         this.zombieAI.restoreZombies(save.zombies);
@@ -1287,6 +1297,7 @@ export class Game {
 
     // Rebuild wall segments if doors opened/closed
     this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
+    this.rebuildCollisionSegments();
 
     if (this.combat.hitStopTimer > 0) {
       this.combat.hitStopTimer -= dt;
@@ -1307,12 +1318,13 @@ export class Game {
     const hostileNpcs = this.survivors.getHostileNPCs();
     const damageMult = getBaseDamageMult(this.community.baseUpgrades);
 
+    const prevFinisherPos = { x: this.player.pos.x, y: this.player.pos.y };
     this.combat.update(
       dt,
       this.player,
       this.zombieAI.zombies,
       this.world.plagueHearts,
-      this.wallSegments,
+      this.solidSegments,
       this.noise,
       this.particles,
       this.sound,
@@ -1324,7 +1336,18 @@ export class Game {
     );
 
     if (this.combat.activeFinisher) {
-      this.resolvePlayerCollisions(this.player.pos, this.player.radius);
+      const targetPos = { x: this.player.pos.x, y: this.player.pos.y };
+      const fdx = targetPos.x - prevFinisherPos.x;
+      const fdy = targetPos.y - prevFinisherPos.y;
+      const fDist = Math.hypot(fdx, fdy);
+      const fSteps = Math.max(1, Math.ceil(fDist / 4));
+      this.player.pos.x = prevFinisherPos.x;
+      this.player.pos.y = prevFinisherPos.y;
+      for (let fs = 0; fs < fSteps; fs++) {
+        this.player.pos.x += fdx / fSteps;
+        this.player.pos.y += fdy / fSteps;
+        this.resolvePlayerCollisions(this.player.pos, this.player.radius);
+      }
     }
 
     this.zombieAI.update(
@@ -1346,6 +1369,7 @@ export class Game {
       this.elapsedSeconds,
       safeCenter,
       safeRadius,
+      this.solidSegments,
     );
 
     this.survivors.update(
@@ -1892,7 +1916,7 @@ export class Game {
       this.combat.performParry(
         p,
         this.zombieAI.zombies,
-        this.wallSegments,
+        this.solidSegments,
         this.particles,
         this.sound,
         this.camera,
@@ -1901,10 +1925,10 @@ export class Game {
 
     // Actions: Throwables (Q / RB), Finisher (F / Y), Attack / Combo / Shoot
     if ((this.input.wasPressed('KeyQ') || (touchActive && tc.throwPressed) || (gpActive && gp.wasPressed(GP.RB))) && p.stunTimer <= 0) {
-      this.combat.throwSelectedItem(p, cursorWorld, this.particles);
+      this.combat.throwSelectedItem(p, cursorWorld, this.particles, this.solidSegments);
     }
 
-    this.stealthTarget = this.combat.findStealthTarget(p, this.zombieAI.zombies, this.wallSegments);
+    this.stealthTarget = this.combat.findStealthTarget(p, this.zombieAI.zombies, this.solidSegments);
     if (
       (this.input.wasPressed('KeyF') || (touchActive && tc.finisherPressed) || (gpActive && gp.wasPressed(GP.Y))) &&
       this.stealthTarget &&
@@ -1913,7 +1937,7 @@ export class Game {
       this.combat.performStealthOrFinisher(
         p,
         this.zombieAI.zombies,
-        this.wallSegments,
+        this.solidSegments,
       );
       if (gpActive) gp.rumble(150, 0.4, 0.75);
     }
@@ -1927,7 +1951,7 @@ export class Game {
           p,
           this.zombieAI.zombies,
           this.world.plagueHearts,
-          this.wallSegments,
+          this.solidSegments,
           this.noise,
           this.particles,
           this.sound,
@@ -1939,7 +1963,7 @@ export class Game {
         );
       } else if (tc.meleePressed && p.stunTimer <= 0) {
         this.applyTouchMeleeAutoAim();
-        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+        this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
       } else if (
         p.meleeBuffered &&
         p.attackCooldown <= 0 &&
@@ -1948,7 +1972,7 @@ export class Game {
         !p.isAiming
       ) {
         this.applyTouchMeleeAutoAim();
-        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+        this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
       }
     } else if (gpActive) {
       if (gp.wasPressed(GP.RT) && (p.isAiming || gp.aimActive) && p.stunTimer <= 0) {
@@ -1956,7 +1980,7 @@ export class Game {
           p,
           this.zombieAI.zombies,
           this.world.plagueHearts,
-          this.wallSegments,
+          this.solidSegments,
           this.noise,
           this.particles,
           this.sound,
@@ -1974,7 +1998,7 @@ export class Game {
         p.stunTimer <= 0
       ) {
         if (!gp.aimActive) this.applyTouchMeleeAutoAim();
-        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+        this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
         gp.rumble(45, 0.22, 0.18);
       } else if (
         p.meleeBuffered &&
@@ -1984,7 +2008,7 @@ export class Game {
         !p.isAiming
       ) {
         if (!gp.aimActive) this.applyTouchMeleeAutoAim();
-        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+        this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
       }
     } else if (this.input.wasMousePressed(0) && p.stunTimer <= 0) {
       if (p.isAiming) {
@@ -1992,7 +2016,7 @@ export class Game {
           p,
           this.zombieAI.zombies,
           this.world.plagueHearts,
-          this.wallSegments,
+          this.solidSegments,
           this.noise,
           this.particles,
           this.sound,
@@ -2003,7 +2027,7 @@ export class Game {
           damageMult,
         );
       } else {
-        this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+        this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
       }
     } else if (
       p.meleeBuffered &&
@@ -2012,7 +2036,7 @@ export class Game {
       p.stunTimer <= 0 &&
       !p.isAiming
     ) {
-      this.combat.performMelee(p, this.zombieAI.zombies, this.wallSegments, this.particles);
+      this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
     }
 
     // Scavenging / Doors / Supply Locker / Vantage Points / Friendly NPCs
@@ -2030,8 +2054,10 @@ export class Game {
       this.world.vantagePoints,
       fastHeld,
       inputMode,
+      this.solidSegments,
+      this.wallFenceSegments,
     );
-    this.nearestNpcTarget = this.survivors.getNearestInteractable(p);
+    this.nearestNpcTarget = this.survivors.getNearestInteractable(p, this.solidSegments);
 
     if (!scavengePrompt && this.nearestNpcTarget) {
       const npcInfo = this.survivors.getInteractionLabel(this.nearestNpcTarget, inputMode);
@@ -2077,7 +2103,7 @@ export class Game {
         this.world.plagueHearts,
         this.fog,
         this.zombieAI.zombies,
-        this.wallSegments,
+        this.solidSegments,
         this.noise,
         this.particles,
         this.sound,
@@ -2104,6 +2130,7 @@ export class Game {
         },
         () => this.saveProgress(false),
         (skill, xp) => this.awardSkillXp(skill, xp),
+        this.wallFenceSegments,
       );
     }
   }
@@ -2146,7 +2173,12 @@ export class Game {
     let bestDist = 108;
     if (p.comboTargetId) {
       const comboZ = this.zombieAI.zombies.find((z) => z.id === p.comboTargetId && z.hp > 0);
-      if (comboZ && comboZ.state !== 'executed' && dist(p.pos, comboZ.pos) <= 115) {
+      if (
+        comboZ &&
+        comboZ.state !== 'executed' &&
+        dist(p.pos, comboZ.pos) <= 115 &&
+        hasLineOfSight(p.pos, comboZ.pos, this.solidSegments)
+      ) {
         targetPos = comboZ.pos;
       }
     }
@@ -2154,7 +2186,7 @@ export class Game {
       for (const z of this.zombieAI.zombies) {
         if (z.hp <= 0 || z.state === 'executed' || z.visibleAlpha <= 0.2) continue;
         const d = dist(p.pos, z.pos);
-        if (d < bestDist) {
+        if (d < bestDist && hasLineOfSight(p.pos, z.pos, this.solidSegments)) {
           bestDist = d;
           targetPos = z.pos;
         }
@@ -2162,7 +2194,7 @@ export class Game {
       for (const npc of this.survivors.getHostileNPCs()) {
         if (npc.visibleAlpha <= 0.2) continue;
         const d = dist(p.pos, npc.pos);
-        if (d < bestDist) {
+        if (d < bestDist && hasLineOfSight(p.pos, npc.pos, this.solidSegments)) {
           bestDist = d;
           targetPos = npc.pos;
         }
@@ -2198,7 +2230,7 @@ export class Game {
 
     const p = this.player;
     const finisherKind = this.stealthTarget
-      ? this.combat.getFinisherKind(p, this.stealthTarget, this.wallSegments)
+      ? this.combat.getFinisherKind(p, this.stealthTarget, this.solidSegments)
       : null;
     const selectedThrowable = p.selectedQuickSlot === 'molotov' ? 'molotov' : 'firecracker';
     const enemyWindingUpNearby = this.zombieAI.zombies.some(
@@ -2793,7 +2825,7 @@ export class Game {
 
     // Stealth/Finisher prompt
     if (this.stealthTarget && this.player.alive) {
-      const fKind = this.combat.getFinisherKind(this.player, this.stealthTarget, this.wallSegments);
+      const fKind = this.combat.getFinisherKind(this.player, this.stealthTarget, this.solidSegments);
       const isTouch = this.input.isTouchMode;
       const keyTag = isTouch ? '' : this.input.isGamepadMode ? '[Y] ' : '[F] ';
       const label =
