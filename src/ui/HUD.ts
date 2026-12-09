@@ -878,7 +878,7 @@ export class HUD {
       if (!n.alive) continue;
       if (!fog.isRevealed(n.pos.x, n.pos.y) && n.visibleAlpha < 0.25) continue;
       ctx.fillStyle =
-        n.faction === 'militia'
+        n.faction === 'militia' || n.hostileToPlayer
           ? '#ef4444'
           : n.faction === 'military'
             ? '#38bdf8'

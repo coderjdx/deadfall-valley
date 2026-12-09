@@ -60,6 +60,8 @@ export interface SavedNPCState {
   rangedWeapon?: RangedWeaponDef;
   rucksack?: Rucksack | null;
   controlledByPlayer?: boolean;
+  friendlyFireHits?: number;
+  hostileToPlayer?: boolean;
 }
 
 export interface SavedQuestState {
@@ -81,6 +83,11 @@ export interface SurvivorCallbacks {
   onMilitiaKilled: (npc: NPCSurvivor) => void;
   onPlayerDamaged: () => void;
   onCommunityAllyKilled?: (npc: NPCSurvivor) => void;
+  onSpawnNpcLoot?: (npc: NPCSurvivor) => void;
+}
+
+export function isNpcHostile(npc: Pick<NPCSurvivor, 'faction' | 'hostileToPlayer'>): boolean {
+  return npc.faction === 'militia' || Boolean(npc.hostileToPlayer);
 }
 
 export class SurvivorSystem {
@@ -223,7 +230,7 @@ export class SurvivorSystem {
         traits: ['Marathoner', 'Eagle Eye'],
         skills: { cardio: 4, wits: 3, fighting: 2, shooting: 2 },
         meleeId: 'machete',
-        rangedId: 'carbine_22',
+        rangedId: 'revolver_357',
         questId: 'q_sam_tower',
       }),
       this.makeNpc({
@@ -265,7 +272,7 @@ export class SurvivorSystem {
         traits: ['Marksman', 'Tactical Lead'],
         skills: { cardio: 3, wits: 2, fighting: 3, shooting: 4 },
         meleeId: 'fire_axe',
-        rangedId: 'carbine_22',
+        rangedId: 'service_rifle',
         questId: 'q_ray_militia',
       }),
       this.makeNpc({
@@ -304,7 +311,7 @@ export class SurvivorSystem {
         traits: ['Fortifications', 'Heavy Arms'],
         skills: { cardio: 3, wits: 3, fighting: 4, shooting: 4 },
         meleeId: 'fire_axe',
-        rangedId: 'pump_shotgun',
+        rangedId: 'service_rifle',
         questId: 'q_andre_heart',
       }),
 
@@ -322,8 +329,9 @@ export class SurvivorSystem {
         damage: 13,
         fireRange: 375,
         isRanged: true,
-        weaponName: 'Rusted Pistol',
+        weaponName: '9mm Pistol',
         traits: ['Hostile'],
+        rangedId: 'pistol_9mm',
       }),
       this.makeNpc({
         id: 'militia_redstar_2',
@@ -338,8 +346,9 @@ export class SurvivorSystem {
         damage: 15,
         fireRange: 385,
         isRanged: true,
-        weaponName: 'Sawed Carbine',
+        weaponName: '.22 Prepper Carbine',
         traits: ['Hostile'],
+        rangedId: 'carbine_22',
       }),
       this.makeNpc({
         id: 'militia_gunpawn_1',
@@ -354,8 +363,9 @@ export class SurvivorSystem {
         damage: 15,
         fireRange: 390,
         isRanged: true,
-        weaponName: 'Pawn Carbine',
+        weaponName: '.22 Prepper Carbine',
         traits: ['Hostile'],
+        rangedId: 'carbine_22',
       }),
       this.makeNpc({
         id: 'militia_gunpawn_2',
@@ -372,6 +382,7 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: '9mm Pistol',
         traits: ['Hostile'],
+        rangedId: 'pistol_9mm',
       }),
       this.makeNpc({
         id: 'militia_gunpawn_3',
@@ -386,8 +397,9 @@ export class SurvivorSystem {
         damage: 17,
         fireRange: 400,
         isRanged: true,
-        weaponName: 'Tactical Rifle',
+        weaponName: '5.56 Service Carbine',
         traits: ['Hostile'],
+        rangedId: 'service_rifle',
       }),
       this.makeNpc({
         id: 'militia_cedar_1',
@@ -402,8 +414,9 @@ export class SurvivorSystem {
         damage: 14,
         fireRange: 375,
         isRanged: true,
-        weaponName: 'Garage SMG',
+        weaponName: '9mm Tactical SMG',
         traits: ['Hostile'],
+        rangedId: 'smg_9mm',
       }),
       this.makeNpc({
         id: 'militia_cedar_2',
@@ -418,8 +431,9 @@ export class SurvivorSystem {
         damage: 16,
         fireRange: 380,
         isRanged: true,
-        weaponName: 'Pump Shotgun',
+        weaponName: '12g Pump Shotgun',
         traits: ['Hostile'],
+        rangedId: 'pump_shotgun',
       }),
       this.makeNpc({
         id: 'militia_cedar_3',
@@ -434,8 +448,9 @@ export class SurvivorSystem {
         damage: 18,
         fireRange: 420,
         isRanged: true,
-        weaponName: 'Scoped Rifle',
+        weaponName: '5.56 Service Carbine',
         traits: ['Hostile'],
+        rangedId: 'service_rifle',
       }),
     ];
   }
@@ -498,6 +513,8 @@ export class SurvivorSystem {
       questId: cfg.questId,
       recruited: Boolean(cfg.recruited),
       followingPlayer: false,
+      friendlyFireHits: 0,
+      hostileToPlayer: false,
       alive: true,
       visibleAlpha: 0,
       hurtFlashTimer: 0,
@@ -511,7 +528,40 @@ export class SurvivorSystem {
   }
 
   public getHostileNPCs(): NPCSurvivor[] {
-    return this.npcs.filter((n) => n.alive && !n.controlledByPlayer && n.faction === 'militia');
+    return this.npcs.filter((n) => n.alive && !n.controlledByPlayer && isNpcHostile(n));
+  }
+
+  public getShootableNPCs(): NPCSurvivor[] {
+    return this.npcs.filter((n) => n.alive && !n.controlledByPlayer);
+  }
+
+  public registerPlayerFirearmHit(npc: NPCSurvivor, particles: ParticleSystem): boolean {
+    if (!npc.alive || npc.controlledByPlayer || isNpcHostile(npc)) return false;
+    npc.friendlyFireHits = (npc.friendlyFireHits ?? 0) + 1;
+
+    if (npc.friendlyFireHits < 3) {
+      npc.calloutText =
+        npc.friendlyFireHits === 1 ? 'Watch your fire!' : 'Stop shooting me!';
+      npc.calloutTimer = 2.4;
+      particles.addFloatingText(
+        npc.pos,
+        `FRIENDLY FIRE (${npc.friendlyFireHits}/3)`,
+        npc.friendlyFireHits === 1 ? '#fbbf24' : '#f97316',
+      );
+      return false;
+    }
+
+    npc.hostileToPlayer = true;
+    npc.followingPlayer = false;
+    npc.recruited = false;
+    if (npc.faction === 'community') {
+      npc.faction = npc.originFaction === 'military' ? 'military' : 'civilian';
+    }
+    npc.telegraphTimer = 0.25;
+    npc.calloutText = "That's it—you're dead!";
+    npc.calloutTimer = 2.8;
+    particles.addFloatingText(npc.pos, 'TURNED HOSTILE!', '#ef4444');
+    return true;
   }
 
   public getCommunitySurvivors(): NPCSurvivor[] {
@@ -579,7 +629,7 @@ export class SurvivorSystem {
     let best: NPCSurvivor | null = null;
     let bestD = maxDist;
     for (const n of this.npcs) {
-      if (!n.alive || n.controlledByPlayer || n.faction === 'militia') continue;
+      if (!n.alive || n.controlledByPlayer || isNpcHostile(n)) continue;
       const d = dist(player.pos, n.pos);
       if (d < bestD && (solidSegments.length === 0 || hasLineOfSight(player.pos, n.pos, solidSegments))) {
         bestD = d;
@@ -673,6 +723,9 @@ export class SurvivorSystem {
     particles: ParticleSystem,
     sound: SoundEngine,
   ): NPCInteractResult {
+    if (isNpcHostile(npc)) {
+      return { message: `${npc.name} is hostile!`, color: '#ef4444', changed: false };
+    }
     this.syncQuestProgress(player, vantagePoints, plagueHearts);
     const q = this.getQuestForNpc(npc);
 
@@ -815,7 +868,7 @@ export class SurvivorSystem {
 
   public handleNpcKilled(
     npc: NPCSurvivor,
-    player: Survivor,
+    _player: Survivor,
     particles: ParticleSystem,
     sound: SoundEngine,
     callbacks?: SurvivorCallbacks,
@@ -830,19 +883,12 @@ export class SurvivorSystem {
     sound.playHurt();
 
     if (npc.faction === 'militia') {
-      const ammoDrop = 8 + Math.floor(Math.random() * 7);
-      player.ammoReserve += ammoDrop;
-      let extra = '';
-      if (Math.random() < 0.45) {
-        player.consumables.bandage += 1;
-        extra = ' +1 BANDAGE';
-      }
-      particles.addFloatingText(npc.pos, `+${ammoDrop} AMMO${extra}`, '#fde047');
       callbacks?.onMilitiaKilled(npc);
     } else if (npc.faction === 'community') {
       npc.followingPlayer = false;
       callbacks?.onCommunityAllyKilled?.(npc);
     }
+    callbacks?.onSpawnNpcLoot?.(npc);
   }
 
   public update(
@@ -899,7 +945,7 @@ export class SurvivorSystem {
         if (npc.plagueInfection > 0) {
           npc.plagueInfection = Math.max(0, npc.plagueInfection - (0.25 + infirmaryLevel * 0.45) * dt);
         }
-      } else if (npc.faction !== 'militia' && npc.hp < npc.maxHp && npc.hurtFlashTimer <= 0) {
+      } else if (!isNpcHostile(npc) && npc.hp < npc.maxHp && npc.hurtFlashTimer <= 0) {
         npc.hp = Math.min(npc.maxHp, npc.hp + 4.5 * dt);
       }
 
@@ -913,14 +959,14 @@ export class SurvivorSystem {
       }
 
       // Find nearest valid threat target
-      const isHostile = npc.faction === 'militia';
+      const isHostile = isNpcHostile(npc);
       let targetKind: 'player' | 'zombie' | 'npc' | null = null;
       let targetPos: Vec2 | null = null;
       let targetZombie: Zombie | null = null;
       let targetNpc: NPCSurvivor | null = null;
       let bestDist = npc.fireRange;
 
-      // 1. Hostile Militia considers player within sight
+      // 1. Hostile humans consider player within sight
       if (isHostile && player.alive) {
         const dp = dist(npc.pos, player.pos);
         const detectR = player.isCrouching ? 275 : 390;
@@ -931,12 +977,10 @@ export class SurvivorSystem {
         }
       }
 
-      // 2. Hostile Militia targets friendly NPCs; Friendly NPCs target Hostile Militia
+      // 2. Hostile humans target non-hostile NPCs; Friendly NPCs target Hostile humans
       for (const other of this.npcs) {
         if (!other.alive || other.id === npc.id) continue;
-        const shouldFight = isHostile
-          ? other.faction !== 'militia'
-          : other.faction === 'militia';
+        const shouldFight = isHostile ? !isNpcHostile(other) : isNpcHostile(other);
         if (!shouldFight) continue;
         const dn = dist(npc.pos, other.pos);
         if (dn < bestDist && hasLineOfSight(npc.pos, other.pos, segments)) {
@@ -1019,20 +1063,42 @@ export class SurvivorSystem {
                 npc.calloutTimer = 1.8;
               }
             } else {
-              this.fireNpcGun(
-                npc,
-                targetPos,
-                player,
-                zombies,
-                segments,
-                noise,
-                particles,
-                sound,
-                camera,
-                nowSeconds,
-                callbacks,
-              );
-              npc.fireCooldown = npc.faction === 'military' ? 0.68 : 0.85;
+              // Friendlies try not to shoot directly through the player or another ally
+              let friendlyInLine = false;
+              if (!isHostile) {
+                if (
+                  player.alive &&
+                  lineCircleIntersect(npc.pos, targetPos, player.pos, player.radius + 7) !== null
+                ) {
+                  friendlyInLine = true;
+                } else {
+                  for (const other of this.npcs) {
+                    if (!other.alive || other.id === npc.id || isNpcHostile(other)) continue;
+                    if (lineCircleIntersect(npc.pos, targetPos, other.pos, other.radius + 6) !== null) {
+                      friendlyInLine = true;
+                      break;
+                    }
+                  }
+                }
+              }
+              if (friendlyInLine) {
+                npc.fireCooldown = 0.22;
+              } else {
+                this.fireNpcGun(
+                  npc,
+                  targetPos,
+                  player,
+                  zombies,
+                  segments,
+                  noise,
+                  particles,
+                  sound,
+                  camera,
+                  nowSeconds,
+                  callbacks,
+                );
+                npc.fireCooldown = npc.faction === 'military' ? 0.68 : 0.85;
+              }
             }
           }
         } else {
@@ -1056,6 +1122,13 @@ export class SurvivorSystem {
                   particles.addDyingCorpse(targetZombie, ang);
                   callbacks.onZombieKilled(targetZombie);
                 }
+              } else if (targetKind === 'player' && player.alive && player.dodgeTimer <= 0) {
+                player.hp = Math.max(0, player.hp - npc.damage);
+                player.hurtFlashTimer = 0.25;
+                camera.addShake(0.24);
+                particles.spawnBlood(player.pos, ang, 6, false);
+                particles.addFloatingText(player.pos, `-${npc.damage}`, '#ef4444');
+                callbacks.onPlayerDamaged();
               } else if (targetNpc && targetNpc.alive) {
                 targetNpc.hp -= npc.damage;
                 targetNpc.hurtFlashTimer = 0.14;
@@ -1122,15 +1195,19 @@ export class SurvivorSystem {
     nowSeconds: number,
     callbacks: SurvivorCallbacks,
   ): void {
-    const isHostile = npc.faction === 'militia';
+    const isHostile = isNpcHostile(npc);
     const baseAngle = Math.atan2(targetPos.y - npc.pos.y, targetPos.x - npc.pos.x);
     const shotAngle = baseAngle + (Math.random() - 0.5) * (isHostile ? 0.14 : 0.08);
     npc.angle = shotAngle;
     npc.muzzleFlashTimer = 0.07;
 
+    const muzzleClearance = Math.min(
+      18,
+      Math.max(0, raycastDistance(npc.pos, shotAngle, 18, segments) - 1),
+    );
     const muzzle = {
-      x: npc.pos.x + Math.cos(shotAngle) * 18,
-      y: npc.pos.y + Math.sin(shotAngle) * 18,
+      x: npc.pos.x + Math.cos(shotAngle) * muzzleClearance,
+      y: npc.pos.y + Math.sin(shotAngle) * muzzleClearance,
     };
     const wallDist = raycastDistance(muzzle, shotAngle, npc.fireRange + 40, segments);
     const endPos = {
@@ -1143,7 +1220,8 @@ export class SurvivorSystem {
     let hitZombie: Zombie | null = null;
     let hitNpc: NPCSurvivor | null = null;
 
-    if (isHostile && player.alive && player.dodgeTimer <= 0) {
+    // Friendly fire is active for all firearm projectiles
+    if (player.alive && player.dodgeTimer <= 0) {
       const t = lineCircleIntersect(muzzle, endPos, player.pos, player.radius + 2);
       if (t !== null && t < bestT) {
         bestT = t;
@@ -1164,8 +1242,6 @@ export class SurvivorSystem {
 
     for (const other of this.npcs) {
       if (!other.alive || other.id === npc.id) continue;
-      const validFoe = isHostile ? other.faction !== 'militia' : other.faction === 'militia';
-      if (!validFoe) continue;
       const t = lineCircleIntersect(muzzle, endPos, other.pos, other.radius + 3);
       if (t !== null && t < bestT) {
         bestT = t;
@@ -1276,6 +1352,8 @@ export class SurvivorSystem {
         rangedWeapon: { ...n.rangedWeapon },
         rucksack: n.rucksack ? { ...n.rucksack } : null,
         controlledByPlayer: Boolean(n.controlledByPlayer),
+        friendlyFireHits: n.friendlyFireHits ?? 0,
+        hostileToPlayer: Boolean(n.hostileToPlayer),
       })),
       quests: this.quests.map((q) => ({
         id: q.id,
@@ -1313,6 +1391,8 @@ export class SurvivorSystem {
         }
         npc.rucksack = s.rucksack ? { ...s.rucksack } : null;
         npc.controlledByPlayer = Boolean(s.controlledByPlayer);
+        npc.friendlyFireHits = Math.max(0, Number(s.friendlyFireHits) || 0);
+        npc.hostileToPlayer = Boolean(s.hostileToPlayer);
         npc.hp = Math.max(0, Math.min(npc.maxHp, Number(s.hp) || 0));
         npc.recruited = Boolean(s.recruited);
         npc.followingPlayer = Boolean(s.followingPlayer);

@@ -1,6 +1,7 @@
 import type {
   CommunityState,
   ConsumableType,
+  Container,
   ContainerLootItem,
   MeleeWeaponDef,
   RangedWeaponDef,
@@ -96,6 +97,7 @@ export interface SaveData {
   world: {
     buildingsCleared: string[];
     containers: Record<string, SavedContainerState>;
+    dynamicContainers?: Container[];
     doors: Record<string, SavedDoorState>;
     vantagePoints: Record<string, SavedVantageState>;
     plagueHearts: Record<string, SavedPlagueHeartState>;

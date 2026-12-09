@@ -249,13 +249,13 @@ export class MapModal {
       const nx = n.pos.x * sx;
       const ny = n.pos.y * sy;
       ctx.fillStyle =
-        n.faction === 'militia'
+        n.faction === 'militia' || n.hostileToPlayer
           ? '#ef4444'
           : n.faction === 'military'
             ? '#38bdf8'
             : '#34d399';
       ctx.beginPath();
-      ctx.arc(nx, ny, n.faction === 'militia' ? 3.8 : 4.2, 0, Math.PI * 2);
+      ctx.arc(nx, ny, n.faction === 'militia' || n.hostileToPlayer ? 3.8 : 4.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#0f172a';
       ctx.lineWidth = 1;

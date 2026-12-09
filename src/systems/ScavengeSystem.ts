@@ -161,6 +161,20 @@ export class ScavengeSystem {
         };
       }
       if (!container.searched) {
+        if (container.isBodyLoot) {
+          const preview = container.items.map((i) => i.label).slice(0, 2).join(' • ');
+          return {
+            kind: 'container',
+            pos: { x: container.pos.x, y: container.pos.y - 24 },
+            label: touchMode
+              ? `Hold LOOT to Search ${container.label}`
+              : gpMode
+                ? `Hold [A] Loot ${container.label}`
+                : `Hold [E] Loot ${container.label}`,
+            subLabel: preview || 'Fallen gear & ammunition',
+            progress: container.searchProgress,
+          };
+        }
         return {
           kind: 'container',
           pos: { x: container.pos.x, y: container.pos.y - 24 },
@@ -351,12 +365,12 @@ export class ScavengeSystem {
 
     // Hold E to search container
     if (container && !container.isSupplyLocker && !container.searched && eHeld) {
-      const fast = shiftHeld;
+      const fast = !container.isBodyLoot && shiftHeld;
       player.isSearching = true;
       player.isFastSearching = fast;
       const witsSpeed = getWitsSearchSpeedMult(player.skills);
       const witsNoise = getWitsNoiseMult(player.skills);
-      const rate = (fast ? 1 / 0.95 : 1 / 2.4) * witsSpeed;
+      const rate = (container.isBodyLoot ? 1 / 0.65 : fast ? 1 / 0.95 : 1 / 2.4) * witsSpeed;
       const prevProg = container.searchProgress;
       container.searchProgress = Math.min(1, container.searchProgress + dt * rate);
 
@@ -364,11 +378,18 @@ export class ScavengeSystem {
       if (this.searchAudioTimer <= 0) {
         this.searchAudioTimer = fast ? 0.22 : 0.42;
         sound.playSearchTick(fast);
-        noise.emit(player.pos, Math.round((fast ? 115 : 42) * witsNoise), 'player', zombies, segments, nowSeconds);
+        noise.emit(
+          player.pos,
+          Math.round((container.isBodyLoot ? 24 : fast ? 115 : 42) * witsNoise),
+          'player',
+          zombies,
+          segments,
+          nowSeconds,
+        );
       }
 
-      // Fast search crash roll once past 45%
-      if (fast && !container.crashed && prevProg < 0.45 && container.searchProgress >= 0.45) {
+      // Fast search crash roll once past 45% (building containers only)
+      if (!container.isBodyLoot && fast && !container.crashed && prevProg < 0.45 && container.searchProgress >= 0.45) {
         if (Math.random() < getWitsCrashChance(player.skills)) {
           container.crashed = true;
           container.searchProgress = Math.max(0.18, container.searchProgress - 0.22);
@@ -382,7 +403,7 @@ export class ScavengeSystem {
 
       if (container.searchProgress >= 1) {
         this.completeSearch(container, containers, player, buildings, particles, sound);
-        onSkillXp?.('wits', 14);
+        onSkillXp?.('wits', container.isBodyLoot ? 6 : 14);
         onProgressChanged?.();
       }
     }
@@ -460,7 +481,7 @@ export class ScavengeSystem {
       } else if (item.kind === 'ammo') {
         const qty = item.count ?? 8;
         player.ammoReserve += qty;
-        lootMessages.push(`+${qty} Ammo`);
+        lootMessages.push(item.label || `+${qty} Ammo`);
       } else if (item.kind === 'melee' && item.weaponId) {
         const w = cloneMelee(item.weaponId);
         if (w.damage > player.meleeWeapon.damage) {
@@ -473,9 +494,14 @@ export class ScavengeSystem {
         }
       } else if (item.kind === 'ranged' && item.weaponId) {
         const w = cloneRanged(item.weaponId);
-        player.stashedRanged.push(player.rangedWeapon);
-        player.rangedWeapon = w;
-        lootMessages.push(`Equipped ${w.name}!`);
+        if (w.damage > player.rangedWeapon.damage && player.rangedWeapon.id !== w.id) {
+          player.stashedRanged.push(player.rangedWeapon);
+          player.rangedWeapon = w;
+          lootMessages.push(`Equipped ${w.name}!`);
+        } else {
+          player.stashedRanged.push(w);
+          lootMessages.push(`Found ${w.name} [Tab]`);
+        }
       }
     }
 

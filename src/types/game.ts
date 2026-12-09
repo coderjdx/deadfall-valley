@@ -248,6 +248,7 @@ export interface Container {
   containsRucksack: Rucksack | null;
   items: ContainerLootItem[];
   isSupplyLocker?: boolean;
+  isBodyLoot?: boolean;
 }
 
 export interface Door {
@@ -526,6 +527,8 @@ export interface NPCSurvivor {
   questId?: string;
   recruited: boolean;
   followingPlayer: boolean;
+  friendlyFireHits: number;
+  hostileToPlayer: boolean;
   alive: boolean;
   visibleAlpha: number;
   hurtFlashTimer: number;

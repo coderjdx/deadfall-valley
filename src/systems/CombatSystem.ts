@@ -35,6 +35,7 @@ export interface CombatCallbacks {
   onZombieKilled: (z: Zombie, stealth: boolean) => void;
   onPlagueHeartDamaged: (ph: PlagueHeart, damage: number) => void;
   onHostileNpcKilled?: (npc: NPCSurvivor) => void;
+  onNpcShot?: (npc: NPCSurvivor, wasHostile: boolean) => void;
   onSkillXp?: (skill: SkillId, xp: number) => void;
 }
 
@@ -579,7 +580,7 @@ export class CombatSystem {
     camera: Camera,
     callbacks: CombatCallbacks,
     nowSeconds: number,
-    hostileNpcs: NPCSurvivor[] = [],
+    shootableNpcs: NPCSurvivor[] = [],
     damageMult = 1,
   ): boolean {
     if (player.attackCooldown > 0 || player.reloadTimer > 0 || player.actionLockTimer > 0 || this.activeFinisher !== null) {
@@ -628,6 +629,7 @@ export class CombatSystem {
     const headshotChance = player.isAiming
       ? Math.min(0.85, 0.22 + player.aimSteadyTimer * 0.48 + getShootingHeadshotBonus(player.skills))
       : 0.08 + getShootingHeadshotBonus(player.skills) * 0.5;
+    const friendlyStruckThisShot = new Set<string>();
 
     for (let p = 0; p < rw.pellets; p++) {
       const shotAngle = player.angle + (Math.random() - 0.5) * spread;
@@ -661,7 +663,7 @@ export class CombatSystem {
         }
       }
 
-      for (const npc of hostileNpcs) {
+      for (const npc of shootableNpcs) {
         if (!npc.alive) continue;
         const t = lineCircleIntersect(muzzlePos, endPos, npc.pos, npc.radius + 3);
         if (t !== null && t < bestT) {
@@ -748,11 +750,15 @@ export class CombatSystem {
           isHeadshot ? '#facc15' : '#f8fafc',
         );
       } else if (hitNpc) {
+        const wasHostile =
+          hitNpc.faction === 'militia' || Boolean(hitNpc.hostileToPlayer) || friendlyStruckThisShot.has(hitNpc.id);
         const isHeadshot = Math.random() < headshotChance;
         const gunMult = getShootingDamageMult(player.skills);
         const dmg = Math.round(rw.damage * damageMult * gunMult * (isHeadshot ? 1.5 : 1));
         hitNpc.hp -= dmg;
-        callbacks.onSkillXp?.('shooting', hitNpc.hp <= 0 ? 15 : 6);
+        if (wasHostile && !friendlyStruckThisShot.has(hitNpc.id)) {
+          callbacks.onSkillXp?.('shooting', hitNpc.hp <= 0 ? 15 : 6);
+        }
         hitNpc.hurtFlashTimer = 0.16;
         hitNpc.staggerTimer = 0.28;
         hitNpc.telegraphTimer = 0;
@@ -767,6 +773,9 @@ export class CombatSystem {
         );
         if (hitNpc.hp <= 0) {
           callbacks.onHostileNpcKilled?.(hitNpc);
+        } else if (!wasHostile) {
+          friendlyStruckThisShot.add(hitNpc.id);
+          callbacks.onNpcShot?.(hitNpc, false);
         }
       } else if (hitHeart) {
         const dmg = Math.round(rw.damage * damageMult * getShootingDamageMult(player.skills));

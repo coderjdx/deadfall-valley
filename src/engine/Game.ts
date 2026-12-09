@@ -37,13 +37,15 @@ import {
   type UserSettings,
 } from '../systems/SaveSystem';
 import { ScavengeSystem, type InteractionPrompt } from '../systems/ScavengeSystem';
-import { SurvivorSystem } from '../systems/SurvivorSystem';
+import { isNpcHostile, SurvivorSystem } from '../systems/SurvivorSystem';
 import { ZombieAI } from '../systems/ZombieAI';
 import type {
   BaseFacilityId,
   Building,
   CommunityState,
   ConsumableType,
+  Container,
+  ContainerLootItem,
   NPCSurvivor,
   Rect,
   Segment,
@@ -752,8 +754,21 @@ export class Game {
     if (!this.started || !this.player || !this.player.alive) return;
 
     const containers: Record<string, SavedContainerState> = {};
+    const dynamicContainers: Container[] = [];
     for (const c of this.world.containers) {
       if (c.isSupplyLocker) continue;
+      if (c.isBodyLoot) {
+        if (!c.searched || c.containsRucksack !== null) {
+          dynamicContainers.push({
+            ...c,
+            pos: { ...c.pos },
+            size: { ...c.size },
+            containsRucksack: c.containsRucksack ? { ...c.containsRucksack } : null,
+            items: c.items.map((item) => ({ ...item })),
+          });
+        }
+        continue;
+      }
       if (c.searched || c.searchProgress > 0 || c.crashed) {
         containers[c.id] = {
           searched: c.searched,
@@ -839,6 +854,7 @@ export class Game {
       world: {
         buildingsCleared: this.world.buildings.filter((b) => b.cleared).map((b) => b.id),
         containers,
+        dynamicContainers,
         doors,
         vantagePoints,
         plagueHearts,
@@ -915,6 +931,20 @@ export class Game {
         c.containsRucksack = scState.containsRucksack ? { ...scState.containsRucksack } : null;
         if (Array.isArray(scState.items)) {
           c.items = scState.items.map((item) => ({ ...item }));
+        }
+      }
+
+      if (Array.isArray(save.world.dynamicContainers)) {
+        for (const dc of save.world.dynamicContainers) {
+          if (!dc || !dc.id || this.world.containers.some((c) => c.id === dc.id)) continue;
+          this.world.containers.push({
+            ...dc,
+            pos: { ...dc.pos },
+            size: { ...dc.size },
+            containsRucksack: dc.containsRucksack ? { ...dc.containsRucksack } : null,
+            items: Array.isArray(dc.items) ? dc.items.map((item) => ({ ...item })) : [],
+            isBodyLoot: true,
+          });
         }
       }
 
@@ -1001,7 +1031,25 @@ export class Game {
           onZombieKilled: () => {},
           onMilitiaKilled: () => this.saveProgress(false),
           onPlayerDamaged: () => {},
+          onCommunityAllyKilled: (deadNpc) => {
+            this.community.survivorsKilled += 1;
+            this.particles.addFloatingText(deadNpc.pos, `${deadNpc.name.toUpperCase()} KILLED`, '#ef4444');
+            this.saveProgress(false);
+          },
+          onSpawnNpcLoot: (deadNpc) => this.spawnNpcLootDrop(deadNpc),
         });
+      },
+      onNpcShot: (npc, wasHostile) => {
+        if (wasHostile) return;
+        const turnedHostile = this.survivors.registerPlayerFirearmHit(npc, this.particles);
+        if (turnedHostile) {
+          this.hud.showSectorBanner(
+            `${npc.name.toUpperCase()} TURNED HOSTILE`,
+            'Friendly fire crossed the line — defend yourself!',
+          );
+          this.sound.playHurt();
+        }
+        this.saveProgress(false);
       },
       onPlagueHeartDamaged: (ph, damage) => {
         if (ph.destroyed) return;
@@ -1046,6 +1094,61 @@ export class Game {
         }
       },
     };
+  }
+
+  private spawnNpcLootDrop(npc: NPCSurvivor): void {
+    const id = `body_${npc.id}`;
+    if (this.world.containers.some((c) => c.id === id)) return;
+
+    const items: ContainerLootItem[] = [];
+    if (npc.isRanged) {
+      const rw = cloneRanged(npc.rangedWeapon.id);
+      items.push({ kind: 'ranged', weaponId: rw.id, label: rw.name });
+
+      let ammoCount = 8 + Math.floor(Math.random() * 7);
+      if (rw.id === 'pump_shotgun') ammoCount = 5 + Math.floor(Math.random() * 5);
+      else if (rw.id === 'revolver_357') ammoCount = 6 + Math.floor(Math.random() * 6);
+      else if (rw.id === 'smg_9mm') ammoCount = 14 + Math.floor(Math.random() * 11);
+      else if (rw.id === 'service_rifle') ammoCount = 10 + Math.floor(Math.random() * 9);
+      else if (rw.id === 'carbine_22') ammoCount = 10 + Math.floor(Math.random() * 8);
+
+      items.push({
+        kind: 'ammo',
+        count: ammoCount,
+        label: `+${ammoCount}x ${rw.ammoType} Ammo`,
+      });
+    } else {
+      const mw = cloneMelee(npc.meleeWeapon.id);
+      items.push({ kind: 'melee', weaponId: mw.id, label: mw.name });
+      items.push({ kind: 'consumable', consumable: 'snacks', count: 1, label: 'Stamina Snack' });
+    }
+
+    if (npc.role.includes('Nurse') || npc.role.includes('Medic')) {
+      items.push({ kind: 'consumable', consumable: 'bandage', count: 2, label: '2x Field Bandages' });
+    } else if (Math.random() < 0.45) {
+      items.push({ kind: 'consumable', consumable: 'bandage', count: 1, label: 'Field Bandage' });
+    }
+
+    const drop: Container = {
+      id,
+      buildingId: '',
+      label: `${npc.name}'s Gear`,
+      pos: { x: npc.pos.x, y: npc.pos.y },
+      size: { x: 24, y: 20 },
+      lootKind: npc.isRanged ? 'weapons' : 'mixed',
+      searched: false,
+      searchProgress: 0,
+      crashed: false,
+      containsRucksack: npc.rucksack ? { ...npc.rucksack } : null,
+      items,
+      isBodyLoot: true,
+    };
+
+    this.world.containers.push(drop);
+    const dropText = npc.isRanged
+      ? `DROPPED ${npc.rangedWeapon.name.toUpperCase()}`
+      : `DROPPED ${npc.meleeWeapon.name.toUpperCase()}`;
+    this.particles.addFloatingText(npc.pos, dropText, '#fde047');
   }
 
   private updateDynamicMusic(dt: number): void {
@@ -1381,7 +1484,7 @@ export class Game {
       this.world.walls,
       this.world.fences,
       this.world.doors,
-      this.wallSegments,
+      this.solidSegments,
       this.noise,
       this.particles,
       this.sound,
@@ -1404,6 +1507,7 @@ export class Game {
           this.particles.addFloatingText(npc.pos, `${npc.name.toUpperCase()} KILLED`, '#ef4444');
           this.saveProgress(false);
         },
+        onSpawnNpcLoot: (npc) => this.spawnNpcLootDrop(npc),
       },
       this.community.baseUpgrades.infirmary ?? 0,
     );
@@ -1942,7 +2046,7 @@ export class Game {
       if (gpActive) gp.rumble(150, 0.4, 0.75);
     }
 
-    const hostileNpcs = this.survivors.getHostileNPCs();
+    const shootableNpcs = this.survivors.getShootableNPCs();
     const damageMult = getBaseDamageMult(this.community.baseUpgrades);
 
     if (touchActive) {
@@ -1958,7 +2062,7 @@ export class Game {
           this.camera,
           callbacks,
           this.elapsedSeconds,
-          hostileNpcs,
+          shootableNpcs,
           damageMult,
         );
       } else if (tc.meleePressed && p.stunTimer <= 0) {
@@ -1987,7 +2091,7 @@ export class Game {
           this.camera,
           callbacks,
           this.elapsedSeconds,
-          hostileNpcs,
+          shootableNpcs,
           damageMult,
         );
         const isShotgun = p.rangedWeapon.pellets > 1;
@@ -2023,7 +2127,7 @@ export class Game {
           this.camera,
           callbacks,
           this.elapsedSeconds,
-          hostileNpcs,
+          shootableNpcs,
           damageMult,
         );
       } else {
@@ -2307,10 +2411,41 @@ export class Game {
       ctx.restore();
     }
 
-    // 3. Containers & Supply Locker
+    // 3. Containers, Supply Locker & Fallen Human Gear Drops
     for (const c of this.world.containers) {
+      if (c.isBodyLoot && c.searched && !c.containsRucksack) continue;
+      if (c.isBodyLoot && !this.fog.isRevealed(c.pos.x, c.pos.y)) continue;
+
       const halfW = c.size.x * 0.5;
       const halfH = c.size.y * 0.5;
+
+      if (c.isBodyLoot) {
+        ctx.save();
+        ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        ctx.beginPath();
+        ctx.ellipse(c.pos.x + 2, c.pos.y + 3, halfW + 2, halfH + 1, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Tactical duffle / dropped weapon pack
+        ctx.fillStyle = c.searched ? '#334155' : '#3f2e21';
+        ctx.strokeStyle = !c.searched
+          ? '#facc15'
+          : c.containsRucksack
+            ? RESOURCE_META[c.containsRucksack.resource].color
+            : '#64748b';
+        ctx.lineWidth = 1.8;
+        ctx.fillRect(c.pos.x - halfW, c.pos.y - halfH, c.size.x, c.size.y);
+        ctx.strokeRect(c.pos.x - halfW, c.pos.y - halfH, c.size.x, c.size.y);
+
+        // Weapon barrel / strap accent across pack
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(c.pos.x - halfW + 3, c.pos.y - 2, c.size.x - 6, 3);
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(c.pos.x - 3, c.pos.y - halfH + 3, 6, c.size.y - 6);
+        ctx.restore();
+        continue;
+      }
+
       const spriteKey = c.isSupplyLocker ? 'supply_locker' : 'crate_loot';
       const spr = this.assets.getSprite(spriteKey);
 
@@ -2740,7 +2875,7 @@ export class Game {
     // Hostile Militia Laser Sight Telegraphs & NPC Quest/Nameplate Overlays ABOVE darkness
     for (const npc of this.survivors.npcs) {
       if (!npc.alive || npc.controlledByPlayer || npc.visibleAlpha <= 0.2) continue;
-      if (npc.faction === 'militia' && npc.telegraphTimer > 0 && npc.aimTargetPos) {
+      if (isNpcHostile(npc) && npc.telegraphTimer > 0 && npc.aimTargetPos) {
         const pulse = 0.45 + 0.55 * Math.abs(Math.sin(this.elapsedSeconds * 24));
         ctx.save();
         ctx.strokeStyle = `rgba(239, 68, 68, ${pulse.toFixed(2)})`;
@@ -3636,7 +3771,7 @@ export class Game {
     ctx.rotate(npc.angle);
 
     const ringCol =
-      npc.faction === 'militia'
+      isNpcHostile(npc)
         ? '#ef4444'
         : npc.faction === 'military'
           ? '#38bdf8'
@@ -3687,11 +3822,11 @@ export class Game {
     ctx.save();
     ctx.globalAlpha = npc.visibleAlpha;
 
-    if (npc.hp < npc.maxHp || npc.faction === 'militia') {
+    if (npc.hp < npc.maxHp || isNpcHostile(npc)) {
       const bw = 30;
       ctx.fillStyle = 'rgba(0,0,0,0.75)';
       ctx.fillRect(npc.pos.x - bw * 0.5, npc.pos.y - npc.radius - 13, bw, 4);
-      ctx.fillStyle = npc.faction === 'militia' ? '#ef4444' : '#34d399';
+      ctx.fillStyle = isNpcHostile(npc) ? '#ef4444' : '#34d399';
       ctx.fillRect(
         npc.pos.x - bw * 0.5,
         npc.pos.y - npc.radius - 13,
@@ -3703,7 +3838,7 @@ export class Game {
     const q = this.survivors.getQuestForNpc(npc);
     let badgeText = '';
     let badgeCol = '#e2e8f0';
-    if (npc.faction === 'militia') {
+    if (isNpcHostile(npc)) {
       badgeText = 'HOSTILE';
       badgeCol = '#fca5a5';
     } else if (npc.faction === 'community') {
