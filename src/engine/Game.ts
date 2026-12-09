@@ -1,4 +1,4 @@
-import { SoundEngine } from '../audio/SoundEngine';
+import { SoundEngine, type MusicMood } from '../audio/SoundEngine';
 import {
   BASE_CRAFT_RECIPES,
   BASE_FACILITIES,
@@ -97,6 +97,7 @@ export class Game {
 
   private currentPrompt: InteractionPrompt | null = null;
   private nearestNpcTarget: NPCSurvivor | null = null;
+  private combatMusicTimer = 0;
   private stealthTarget: Zombie | null = null;
   private ghostSpawnTimer = 0;
   private watchtowerCooldown = 0;
@@ -115,7 +116,8 @@ export class Game {
     this.input.setControlMode(this.settings.controlMode);
     this.camera = new Camera();
     this.sound = new SoundEngine();
-    this.sound.muted = this.settings.muted;
+    this.sound.setSfxMuted(this.settings.muted);
+    this.sound.setMusicMuted(this.settings.musicMuted);
     this.lighting = new Lighting();
     this.noise = new NoiseSystem();
     this.particles = new ParticleSystem();
@@ -137,6 +139,7 @@ export class Game {
       },
       onReturnToTitle: () => this.returnToMainMenu(),
       onToggleMute: () => this.toggleMuteSetting(),
+      onToggleMusicMute: () => this.toggleMusicSetting(),
       onChangeControlMode: (mode) => this.setControlModeSetting(mode),
       onDeleteSave: () => {
         SaveSystem.clear();
@@ -172,6 +175,7 @@ export class Game {
         }
       },
       onToggleMute: () => this.toggleMuteSetting(),
+      onToggleMusicMute: () => this.toggleMusicSetting(),
       onChangeControlMode: (mode) => this.setControlModeSetting(mode),
       onManualSave: () => this.saveProgress(false),
       onReturnToMainMenu: () => this.returnToMainMenu(),
@@ -203,6 +207,7 @@ export class Game {
     window.addEventListener('beforeunload', this.onPageHideSave);
     window.addEventListener('pagehide', this.onPageHideSave);
     document.addEventListener('visibilitychange', this.onVisibilityChange);
+    window.addEventListener('touchstart', this.onUserGestureUnlockAudio, { passive: true });
     window.addEventListener('pointerdown', this.onUserGestureUnlockAudio, { passive: true });
     window.addEventListener('keydown', this.onUserGestureUnlockAudio, { passive: true });
   }
@@ -218,9 +223,7 @@ export class Game {
   };
 
   private onUserGestureUnlockAudio = (): void => {
-    if (this.started) {
-      this.sound.unlock();
-    }
+    this.sound.unlock();
   };
 
   private handleResize = (): void => {
@@ -355,6 +358,20 @@ export class Game {
     this.settings.muted = muted;
     SaveSystem.saveSettings(this.settings);
     this.refreshMainMenu();
+    if (this.pauseModal.isOpen) {
+      this.pauseModal.render(this.getPauseMenuState());
+    }
+    if (this.started) this.saveProgress(true);
+  }
+
+  private toggleMusicSetting(): void {
+    const musicMuted = this.sound.toggleMusicMute();
+    this.settings.musicMuted = musicMuted;
+    SaveSystem.saveSettings(this.settings);
+    this.refreshMainMenu();
+    if (this.pauseModal.isOpen) {
+      this.pauseModal.render(this.getPauseMenuState());
+    }
     if (this.started) this.saveProgress(true);
   }
 
@@ -375,7 +392,8 @@ export class Game {
       return;
     }
     this.sound.unlock();
-    this.sound.muted = this.settings.muted;
+    this.sound.setSfxMuted(this.settings.muted);
+    this.sound.setMusicMuted(this.settings.musicMuted);
     this.started = true;
     this.paused = false;
     SaveSystem.setSessionActive(true);
@@ -389,7 +407,8 @@ export class Game {
     this.sound.unlock();
     SaveSystem.clear();
     this.initNewRun();
-    this.sound.muted = this.settings.muted;
+    this.sound.setSfxMuted(this.settings.muted);
+    this.sound.setMusicMuted(this.settings.musicMuted);
     this.started = true;
     this.paused = false;
     SaveSystem.setSessionActive(true);
@@ -429,6 +448,7 @@ export class Game {
       npcs: this.survivors.npcs,
       quests: this.survivors.quests,
       muted: this.sound.muted,
+      musicMuted: this.sound.musicMuted,
       isTouchMode: this.input.isTouchMode,
       controlMode: this.settings.controlMode,
     };
@@ -709,7 +729,8 @@ export class Game {
 
       this.elapsedSeconds = Math.max(0, Number(save.elapsedSeconds) || 0);
       this.victoryDismissed = Boolean(save.victoryDismissed);
-      this.sound.muted = this.settings.muted;
+      this.sound.setSfxMuted(this.settings.muted);
+      this.sound.setMusicMuted(this.settings.musicMuted);
 
       const clearedSet = new Set(save.world.buildingsCleared || []);
       for (const b of this.world.buildings) {
@@ -786,6 +807,7 @@ export class Game {
     window.removeEventListener('beforeunload', this.onPageHideSave);
     window.removeEventListener('pagehide', this.onPageHideSave);
     document.removeEventListener('visibilitychange', this.onVisibilityChange);
+    window.removeEventListener('touchstart', this.onUserGestureUnlockAudio);
     window.removeEventListener('pointerdown', this.onUserGestureUnlockAudio);
     window.removeEventListener('keydown', this.onUserGestureUnlockAudio);
     this.unsubTouchMode();
@@ -851,12 +873,65 @@ export class Game {
     };
   }
 
+  private updateDynamicMusic(dt: number): void {
+    let mood: MusicMood = 'menu';
+
+    if (this.started && this.player.alive) {
+      const daylight = this.lighting.getDaylightFactor(this.community.dayTime);
+      const ambientMood: MusicMood = daylight >= 0.45 ? 'day' : 'night';
+
+      if (this.paused) {
+        mood = ambientMood;
+      } else {
+        let inCombat =
+          this.combat.activeFinisher !== null ||
+          this.player.hurtFlashTimer > 0 ||
+          this.player.swingAnimTimer > 0;
+
+        if (!inCombat) {
+          for (const z of this.zombieAI.zombies) {
+            if (z.hp <= 0 || z.state === 'executed') continue;
+            if (
+              (z.state === 'chase' || z.state === 'attack' || z.state === 'windup' || z.state === 'staggered') &&
+              dist(this.player.pos, z.pos) <= 360
+            ) {
+              inCombat = true;
+              break;
+            }
+          }
+        }
+
+        if (!inCombat) {
+          for (const npc of this.survivors.getHostileNPCs()) {
+            if (npc.alive && dist(this.player.pos, npc.pos) <= 380) {
+              inCombat = true;
+              break;
+            }
+          }
+        }
+
+        if (inCombat) {
+          this.combatMusicTimer = 3.2;
+        } else {
+          this.combatMusicTimer = Math.max(0, this.combatMusicTimer - dt);
+        }
+
+        mood = this.combatMusicTimer > 0 ? 'combat' : ambientMood;
+      }
+    } else {
+      this.combatMusicTimer = 0;
+    }
+
+    this.sound.updateMusic(dt, mood);
+  }
+
   private update(dt: number): void {
     // Global hotkeys
     if (this.input.wasPressed('KeyU')) {
-      this.sound.toggleMute();
-      this.saveProgress(true);
+      this.toggleMuteSetting();
     }
+
+    this.updateDynamicMusic(dt);
 
     if (this.input.wasPressed('KeyM')) {
       this.toggleMap();
@@ -1354,7 +1429,7 @@ export class Game {
         : { x: Math.cos(p.angle), y: Math.sin(p.angle) };
       this.ghostSpawnTimer = 0;
       this.particles.spawnDust(p.pos, Math.atan2(p.dodgeDir.y, p.dodgeDir.x), 5);
-      this.sound.playMeleeSwing(false);
+      this.sound.playDodgeRoll();
     }
 
     // Sprint

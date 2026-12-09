@@ -10,6 +10,16 @@ if (!canvas || !hudRoot) {
   throw new Error('Missing #game-canvas or #hud-root element');
 }
 
+// Prevent mobile double-tap zoom, pinch-zoom gestures, and accidental canvas touch scrolling
+const preventZoom = (e: Event): void => {
+  e.preventDefault();
+};
+document.addEventListener('gesturestart', preventZoom, { passive: false });
+document.addEventListener('gesturechange', preventZoom, { passive: false });
+document.addEventListener('gestureend', preventZoom, { passive: false });
+document.addEventListener('dblclick', preventZoom, { passive: false });
+canvas.addEventListener('touchstart', preventZoom, { passive: false });
+
 const game = new Game(canvas, hudRoot);
 game.startLoop();
 

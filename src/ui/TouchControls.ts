@@ -208,8 +208,9 @@ export class TouchControls {
     this.fastBtn.addEventListener('pointercancel', this.onFastUp);
     this.fastBtn.addEventListener('lostpointercapture', this.onFastUp);
 
-    // Prevent context menu / scrolling on touch UI
+    // Prevent context menu / scrolling / double-tap zoom on touch UI
     this.container.addEventListener('contextmenu', this.preventDefaultHandler);
+    this.container.addEventListener('touchstart', this.preventDefaultHandler, { passive: false });
     window.addEventListener('blur', this.onWindowBlur);
   }
 
@@ -534,6 +535,7 @@ export class TouchControls {
   public destroy(): void {
     this.reset();
     this.container.removeEventListener('contextmenu', this.preventDefaultHandler);
+    this.container.removeEventListener('touchstart', this.preventDefaultHandler);
     window.removeEventListener('blur', this.onWindowBlur);
     this.container.remove();
   }

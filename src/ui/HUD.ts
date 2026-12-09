@@ -24,6 +24,7 @@ export interface HUDActions {
   onContinueAfterVictory: () => void;
   onReturnToTitle: () => void;
   onToggleMute: () => void;
+  onToggleMusicMute: () => void;
   onChangeControlMode: (mode: ControlMode) => void;
   onDeleteSave: () => void;
   onOpenMenu: () => void;
@@ -76,6 +77,7 @@ export class HUD {
   private loadGameBtn!: HTMLButtonElement;
   private newGameBtn!: HTMLButtonElement;
   private menuMuteBtn!: HTMLButtonElement;
+  private menuMusicBtn!: HTMLButtonElement;
   private menuDelSaveBtn!: HTMLButtonElement;
   private menuSaveStatusEl!: HTMLElement;
   private menuInstallWrap!: HTMLElement;
@@ -274,7 +276,10 @@ export class HUD {
                   <strong>Sound Effects</strong>
                   <small>Web Audio gunfire, melee, search & alert cues</small>
                 </div>
-                <button id="btn-menu-mute" class="hud-btn" type="button">Audio: ON</button>
+                <div style="display:flex;gap:6px;">
+                  <button id="btn-menu-mute" class="hud-btn" type="button">SFX: ON</button>
+                  <button id="btn-menu-music" class="hud-btn" type="button">Music: ON</button>
+                </div>
               </div>
               <div class="inv-row">
                 <div>
@@ -367,6 +372,7 @@ export class HUD {
     this.loadGameBtn = this.root.querySelector('#btn-load-game')!;
     this.newGameBtn = this.root.querySelector('#btn-new-game')!;
     this.menuMuteBtn = this.root.querySelector('#btn-menu-mute')!;
+    this.menuMusicBtn = this.root.querySelector('#btn-menu-music')!;
     this.menuDelSaveBtn = this.root.querySelector('#btn-menu-delsave')!;
     this.menuSaveStatusEl = this.root.querySelector('#menu-save-status')!;
     this.menuInstallWrap = this.root.querySelector('#menu-install-wrap')!;
@@ -414,6 +420,7 @@ export class HUD {
     });
 
     this.menuMuteBtn.addEventListener('click', () => this.actions.onToggleMute());
+    this.menuMusicBtn.addEventListener('click', () => this.actions.onToggleMusicMute());
 
     this.root.querySelectorAll('#menu-ctrl-seg [data-ctrl-mode]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -545,7 +552,8 @@ export class HUD {
       this.menuDelSaveBtn.disabled = true;
     }
 
-    this.menuMuteBtn.textContent = settings.muted ? 'Audio: OFF' : 'Audio: ON';
+    this.menuMuteBtn.textContent = settings.muted ? 'SFX: OFF' : 'SFX: ON';
+    this.menuMusicBtn.textContent = settings.musicMuted ? 'Music: OFF' : 'Music: ON';
     this.root.querySelectorAll('#menu-ctrl-seg [data-ctrl-mode]').forEach((btn) => {
       const el = btn as HTMLElement;
       el.classList.toggle('active', el.dataset.ctrlMode === settings.controlMode);

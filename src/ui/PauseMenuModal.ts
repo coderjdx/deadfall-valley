@@ -30,6 +30,7 @@ export interface PauseMenuActions {
   onCraftRecipe: (recipeId: 'plague_cure' | 'ammo_pack' | 'molotov_pack' | 'bandages') => void;
   onToggleFollower: (npcId: string) => void;
   onToggleMute: () => void;
+  onToggleMusicMute: () => void;
   onChangeControlMode: (mode: ControlMode) => void;
   onManualSave: () => void;
   onReturnToMainMenu: () => void;
@@ -43,6 +44,7 @@ export interface PauseMenuRenderState {
   npcs: NPCSurvivor[];
   quests: SurvivorQuest[];
   muted: boolean;
+  musicMuted: boolean;
   isTouchMode: boolean;
   controlMode: ControlMode;
 }
@@ -572,7 +574,8 @@ export class PauseMenuModal {
             <strong>Sound Effects</strong>
             <small>Web Audio gunfire, melee, search, and alert cues</small>
           </div>
-          <button id="btn-set-mute" class="hud-btn">${state.muted ? 'Audio: OFF' : 'Audio: ON'}</button>
+          <button id="btn-set-mute" class="hud-btn">${state.muted ? 'SFX: OFF' : 'SFX: ON'}</button>
+          <button id="btn-set-music" class="hud-btn">${state.musicMuted ? 'Music: OFF' : 'Music: ON'}</button>
         </div>
         <div class="inv-row">
           <div>
@@ -620,6 +623,13 @@ export class PauseMenuModal {
       this.actions.onToggleMute();
       if (this.lastState) {
         this.lastState.muted = !this.lastState.muted;
+        this.render(this.lastState);
+      }
+    });
+    this.body.querySelector('#btn-set-music')?.addEventListener('click', () => {
+      this.actions.onToggleMusicMute();
+      if (this.lastState) {
+        this.lastState.musicMuted = !this.lastState.musicMuted;
         this.render(this.lastState);
       }
     });

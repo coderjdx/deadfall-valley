@@ -19,6 +19,7 @@ export type ControlMode = 'auto' | 'touch' | 'desktop';
 
 export interface UserSettings {
   muted: boolean;
+  musicMuted: boolean;
   controlMode: ControlMode;
 }
 
@@ -163,7 +164,7 @@ export const SaveSystem = {
   loadSettings(): UserSettings {
     try {
       const raw = window.localStorage.getItem(SETTINGS_KEY);
-      if (!raw) return { muted: false, controlMode: 'auto' };
+      if (!raw) return { muted: false, musicMuted: false, controlMode: 'auto' };
       const parsed = JSON.parse(raw) as Partial<UserSettings> | null;
       const mode: ControlMode =
         parsed?.controlMode === 'touch' || parsed?.controlMode === 'desktop'
@@ -171,10 +172,11 @@ export const SaveSystem = {
           : 'auto';
       return {
         muted: Boolean(parsed?.muted),
+        musicMuted: Boolean(parsed?.musicMuted),
         controlMode: mode,
       };
     } catch {
-      return { muted: false, controlMode: 'auto' };
+      return { muted: false, musicMuted: false, controlMode: 'auto' };
     }
   },
 
