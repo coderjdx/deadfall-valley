@@ -21,7 +21,6 @@ import { ZombieAI } from '../systems/ZombieAI';
 import type {
   Building,
   CommunityState,
-  ConsumableType,
   Container,
   ContainerLootItem,
   FirearmSlot,
@@ -30,6 +29,7 @@ import type {
   Segment,
   Survivor,
   VantagePoint,
+  Vec2,
   Zombie,
 } from '../types/game';
 import { HUD } from '../ui/HUD';
@@ -148,17 +148,13 @@ export class Game {
       },
       onOpenMenu: () => this.togglePauseMenu(),
       onOpenMap: () => this.toggleMap(),
-      onSelectQuickSlot: (slot) => this.handleQuickSlot(slot),
+      onUseHealSlot: () => this.handleUseHealSlot(),
+      onUseStaminaSlot: () => this.handleUseStaminaSlot(),
+      onSelectThrowableSlot: () => this.handleSelectThrowableSlot(),
       onSelectFirearmSlot: (slot) => this.toggleFirearmSlot(slot),
-      onToggleFirearmSlot: () => this.toggleFirearmSlot(),
     });
 
     this.pauseModal = new PauseMenuModal(hudRoot, {
-      onSelectFirearmSlot: (slot) => this.toggleFirearmSlot(slot),
-      onUseItem: (type) => {
-        this.combat.useConsumable(this.player, type, this.particles, this.sound);
-        this.saveProgress(true);
-      },
       onToggleFollower: (npcId) => {
         this.survivors.toggleFollower(npcId);
         this.saveProgress(true);
@@ -296,6 +292,14 @@ export class Game {
       ammoReserve: charDef.ammoReserve,
       consumables: { ...charDef.consumables },
       equippedThrowable: charDef.throwable,
+      throwableCount: charDef.throwable ? 2 : 0,
+      throwableSelected: false,
+      equippedHeal:
+        charDef.consumables.medkit > 0
+          ? 'medkit'
+          : charDef.consumables.bandage > 0
+            ? 'bandage'
+            : null,
       bandageTimer: 0,
       bandageDuration: 2.4,
       pendingHealAmount: 38,
@@ -545,6 +549,14 @@ export class Game {
       this.sound.playEmptyClick();
       return;
     }
+
+    if (this.player.throwableSelected && this.player.activeFirearmSlot === targetSlot) {
+      this.player.throwableSelected = false;
+      this.sound.playEmptyClick();
+      return;
+    }
+
+    this.player.throwableSelected = false;
     if (this.player.activeFirearmSlot === targetSlot) return;
 
     this.player.activeFirearmSlot = targetSlot;
@@ -556,9 +568,71 @@ export class Game {
     this.saveProgress(true);
   }
 
-  private handleQuickSlot(slot: ConsumableType): void {
-    this.combat.useConsumable(this.player, slot, this.particles, this.sound);
+  private handleUseHealSlot(): void {
+    if (!this.started || !this.player?.alive) return;
+    const p = this.player;
+    const slot =
+      p.equippedHeal && p.consumables[p.equippedHeal] > 0
+        ? p.equippedHeal
+        : p.consumables.medkit > 0
+          ? 'medkit'
+          : p.consumables.bandage > 0
+            ? 'bandage'
+            : null;
+    if (!slot) {
+      this.particles.addFloatingText(p.pos, 'NO HEAL ITEM', '#94a3b8');
+      return;
+    }
+    p.equippedHeal = slot;
+    this.combat.useConsumable(p, slot, this.particles, this.sound);
     this.saveProgress(true);
+  }
+
+  private handleUseStaminaSlot(): void {
+    if (!this.started || !this.player?.alive) return;
+    this.combat.useConsumable(this.player, 'snacks', this.particles, this.sound);
+    this.saveProgress(true);
+  }
+
+  private handleSelectThrowableSlot(): void {
+    if (!this.started || !this.player?.alive) return;
+    const p = this.player;
+    if (!p.equippedThrowable || p.throwableCount <= 0) {
+      p.throwableSelected = false;
+      this.particles.addFloatingText(p.pos, 'NO THROWABLE', '#94a3b8');
+      return;
+    }
+    p.throwableSelected = !p.throwableSelected;
+    this.sound.playEmptyClick();
+  }
+
+  private fireOrThrow(
+    targetWorld: Vec2,
+    callbacks: CombatCallbacks,
+    shootableNpcs: NPCSurvivor[],
+    damageMult: number,
+  ): void {
+    const p = this.player;
+    if (p.throwableSelected && p.equippedThrowable && p.throwableCount > 0) {
+      this.combat.throwSelectedItem(p, targetWorld, this.particles, this.solidSegments);
+      this.saveProgress(true);
+      return;
+    }
+    p.throwableSelected = false;
+    this.combat.performShoot(
+      p,
+      this.zombieAI.zombies,
+      this.world.plagueHearts,
+      this.solidSegments,
+      this.noise,
+      this.particles,
+      this.sound,
+      this.camera,
+      callbacks,
+      this.elapsedSeconds,
+      shootableNpcs,
+      damageMult,
+    );
   }
 
   public startLoop(): void {
@@ -662,6 +736,8 @@ export class Game {
         flashlightOn: p.flashlightOn,
         ammoReserve: p.ammoReserve,
         equippedThrowable: p.equippedThrowable,
+        throwableCount: p.throwableCount,
+        equippedHeal: p.equippedHeal,
         alive: p.alive,
         armor: p.armor ? { ...p.armor } : null,
         meleeWeapon: { ...p.meleeWeapon },
@@ -725,6 +801,13 @@ export class Game {
       p.flashlightOn = sp.flashlightOn !== undefined ? Boolean(sp.flashlightOn) : true;
       p.ammoReserve = Math.max(0, Number(sp.ammoReserve) || 0);
       p.equippedThrowable = sp.equippedThrowable ?? null;
+      p.throwableCount =
+        typeof sp.throwableCount === 'number'
+          ? Math.max(0, sp.throwableCount)
+          : p.equippedThrowable
+            ? 1
+            : 0;
+      p.throwableSelected = false;
       p.alive = Boolean(sp.alive);
       if (sp.meleeWeapon) p.meleeWeapon = { ...sp.meleeWeapon };
       p.primaryWeapon = sp.primaryWeapon ? { ...sp.primaryWeapon } : null;
@@ -735,6 +818,14 @@ export class Game {
       p.pendingHealCuresPlague = 0;
       p.reloadDuration = 1.35;
       if (sp.consumables) p.consumables = { ...p.consumables, ...sp.consumables };
+      p.equippedHeal =
+        sp.equippedHeal !== undefined
+          ? sp.equippedHeal
+          : p.consumables.medkit > 0
+            ? 'medkit'
+            : p.consumables.bandage > 0
+              ? 'bandage'
+              : null;
 
       const sc = save.community;
       this.community = {
@@ -920,9 +1011,16 @@ export class Game {
           this.particles.spawnBlood(ph.pos, 0, 26, true);
           this.particles.addDecal(ph.pos, 'plague', 54);
           this.particles.addFloatingText(ph.pos, 'PLAGUE HEART PURGED!', '#6ee7b7');
-          this.player.consumables.plague_cure += 1;
-          this.player.consumables.bandage += 1;
-          this.player.equippedThrowable = 'molotov';
+          this.player.plagueInfection = 0;
+          const rewardHeal = this.player.equippedHeal ?? 'medkit';
+          this.player.equippedHeal = rewardHeal;
+          this.player.consumables[rewardHeal] = Math.min(5, (this.player.consumables[rewardHeal] ?? 0) + 1);
+          if (!this.player.equippedThrowable || this.player.throwableCount <= 0) {
+            this.player.equippedThrowable = 'molotov';
+            this.player.throwableCount = 2;
+          } else if (this.player.equippedThrowable === 'molotov') {
+            this.player.throwableCount = Math.min(5, this.player.throwableCount + 2);
+          }
           this.player.ammoReserve += 16;
           // Stun/kill nearby plague guards
           for (const z of this.zombieAI.zombies) {
@@ -1638,10 +1736,8 @@ export class Game {
     }
 
     // Quick item & firearm slot hotkeys
-    if (this.input.wasPressed('Digit1') || (gpActive && gp.wasPressed(GP.UP))) this.handleQuickSlot('bandage');
-    if (this.input.wasPressed('Digit2') || (gpActive && gp.wasPressed(GP.RIGHT))) this.handleQuickSlot('snacks');
-    if (this.input.wasPressed('Digit3')) this.handleQuickSlot('medkit');
-    if (this.input.wasPressed('Digit4')) this.handleQuickSlot('plague_cure');
+    if (this.input.wasPressed('Digit1') || (gpActive && gp.wasPressed(GP.UP))) this.handleUseHealSlot();
+    if (this.input.wasPressed('Digit2') || (gpActive && gp.wasPressed(GP.RIGHT))) this.handleUseStaminaSlot();
     if (!isBandaging && (this.input.wasPressed('KeyX') || (gpActive && gp.wasPressed(GP.LEFT)))) {
       this.toggleFirearmSlot();
     }
@@ -1883,13 +1979,16 @@ export class Game {
       );
     }
 
-    // Actions: Throwables (Q / RB), Finisher (F / Y), Attack / Combo / Shoot
-    if (
+    // Actions: Throwables (touch arms Aim-to-Throw; Q / RB throws immediately), Finisher (F / Y), Attack / Combo / Shoot
+    if (touchActive && tc.throwPressed && p.bandageTimer <= 0 && p.stunTimer <= 0) {
+      this.handleSelectThrowableSlot();
+    } else if (
       p.bandageTimer <= 0 &&
-      (this.input.wasPressed('KeyQ') || (touchActive && tc.throwPressed) || (gpActive && gp.wasPressed(GP.RB))) &&
+      (this.input.wasPressed('KeyQ') || (gpActive && gp.wasPressed(GP.RB))) &&
       p.stunTimer <= 0
     ) {
       this.combat.throwSelectedItem(p, cursorWorld, this.particles, this.solidSegments);
+      this.saveProgress(true);
     }
 
     this.stealthTarget =
@@ -1915,20 +2014,12 @@ export class Game {
       p.meleeBuffered = false;
     } else if (touchActive) {
       if (tc.shootPressed && p.stunTimer <= 0) {
-        this.combat.performShoot(
-          p,
-          this.zombieAI.zombies,
-          this.world.plagueHearts,
-          this.solidSegments,
-          this.noise,
-          this.particles,
-          this.sound,
-          this.camera,
-          callbacks,
-          this.elapsedSeconds,
-          shootableNpcs,
-          damageMult,
-        );
+        const throwDist = Math.max(120, Math.min(280, (tc.aimMag || 0.78) * 290));
+        const throwTarget = {
+          x: p.pos.x + Math.cos(p.angle) * throwDist,
+          y: p.pos.y + Math.sin(p.angle) * throwDist,
+        };
+        this.fireOrThrow(throwTarget, callbacks, shootableNpcs, damageMult);
       } else if (tc.meleePressed && p.stunTimer <= 0) {
         this.applyTouchMeleeAutoAim();
         this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
@@ -1944,21 +2035,9 @@ export class Game {
       }
     } else if (gpActive) {
       if (gp.wasPressed(GP.RT) && (p.isAiming || gp.aimActive) && p.stunTimer <= 0) {
-        this.combat.performShoot(
-          p,
-          this.zombieAI.zombies,
-          this.world.plagueHearts,
-          this.solidSegments,
-          this.noise,
-          this.particles,
-          this.sound,
-          this.camera,
-          callbacks,
-          this.elapsedSeconds,
-          shootableNpcs,
-          damageMult,
-        );
-        const isShotgun = getActiveFirearm(p).pellets > 1;
+        const wasThrow = Boolean(p.throwableSelected && p.equippedThrowable && p.throwableCount > 0);
+        this.fireOrThrow(cursorWorld, callbacks, shootableNpcs, damageMult);
+        const isShotgun = !wasThrow && getActiveFirearm(p).pellets > 1;
         gp.rumble(isShotgun ? 130 : 70, isShotgun ? 0.5 : 0.25, isShotgun ? 0.85 : 0.45);
       } else if (
         ((gp.wasPressed(GP.X) && !gp.isDown(GP.LT)) ||
@@ -1980,20 +2059,7 @@ export class Game {
       }
     } else if (this.input.wasMousePressed(0) && p.stunTimer <= 0) {
       if (p.isAiming) {
-        this.combat.performShoot(
-          p,
-          this.zombieAI.zombies,
-          this.world.plagueHearts,
-          this.solidSegments,
-          this.noise,
-          this.particles,
-          this.sound,
-          this.camera,
-          callbacks,
-          this.elapsedSeconds,
-          shootableNpcs,
-          damageMult,
-        );
+        this.fireOrThrow(cursorWorld, callbacks, shootableNpcs, damageMult);
       } else {
         this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
       }
@@ -2180,6 +2246,7 @@ export class Game {
         isReloading: false,
         selectedThrowable: null,
         throwableCount: 0,
+        throwableArmed: false,
         finisherKind: null,
         promptKind: null,
         promptProgress: 0,
@@ -2224,7 +2291,8 @@ export class Game {
       ammoReserve: p.ammoReserve,
       isReloading: p.reloadTimer > 0,
       selectedThrowable,
-      throwableCount: selectedThrowable ? 1 : 0,
+      throwableCount: selectedThrowable ? p.throwableCount : 0,
+      throwableArmed: Boolean(p.throwableSelected && selectedThrowable && p.throwableCount > 0),
       finisherKind,
       promptKind: this.currentPrompt ? this.currentPrompt.kind : null,
       promptProgress: this.currentPrompt?.progress ?? 0,
@@ -2611,16 +2679,41 @@ export class Game {
 
     if (this.player.isAiming && this.player.alive) {
       ctx.save();
-      ctx.strokeStyle = `rgba(250, 204, 21, ${0.28 + this.player.aimSteadyTimer * 0.35})`;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([7, 7]);
-      ctx.beginPath();
-      ctx.moveTo(this.player.pos.x, this.player.pos.y);
-      ctx.lineTo(
-        this.player.pos.x + Math.cos(this.player.angle) * 320,
-        this.player.pos.y + Math.sin(this.player.angle) * 320,
-      );
-      ctx.stroke();
+      if (this.player.throwableSelected && this.player.equippedThrowable && this.player.throwableCount > 0) {
+        const previewDist = this.input.isTouchMode
+          ? Math.max(120, Math.min(280, (this.touchControls.aimMag || 0.78) * 290))
+          : 220;
+        const tx = this.player.pos.x + Math.cos(this.player.angle) * previewDist;
+        const ty = this.player.pos.y + Math.sin(this.player.angle) * previewDist;
+        ctx.strokeStyle = 'rgba(245, 158, 11, 0.72)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([6, 6]);
+        ctx.beginPath();
+        ctx.moveTo(this.player.pos.x, this.player.pos.y);
+        ctx.lineTo(tx, ty);
+        ctx.stroke();
+
+        const blastR = this.player.equippedThrowable === 'molotov' ? 92 : 65;
+        ctx.fillStyle =
+          this.player.equippedThrowable === 'molotov'
+            ? 'rgba(249, 115, 22, 0.14)'
+            : 'rgba(250, 204, 21, 0.14)';
+        ctx.beginPath();
+        ctx.arc(tx, ty, blastR, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = `rgba(250, 204, 21, ${0.28 + this.player.aimSteadyTimer * 0.35})`;
+        ctx.lineWidth = 1.5;
+        ctx.setLineDash([7, 7]);
+        ctx.beginPath();
+        ctx.moveTo(this.player.pos.x, this.player.pos.y);
+        ctx.lineTo(
+          this.player.pos.x + Math.cos(this.player.angle) * 320,
+          this.player.pos.y + Math.sin(this.player.angle) * 320,
+        );
+        ctx.stroke();
+      }
       ctx.restore();
     }
 

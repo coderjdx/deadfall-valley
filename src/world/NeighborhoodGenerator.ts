@@ -505,7 +505,7 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_start_2', 'start_safehouse', 'Locker Rack', 390, 175, 54, 32, 'weapons', [
       { kind: 'armor', armorId: 'leather_jacket', label: 'Padded Jacket' },
-      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
+      { kind: 'throwable', throwable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
     makeContainer('c_start_3', 'start_safehouse', 'Entry Bench', 390, 315, 56, 32, 'weapons', [
       { kind: 'melee', weaponId: 'crowbar', label: 'Heavy Crowbar' },
@@ -530,7 +530,7 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_mart_2', 'valley_mart', 'Snack Aisle', 555, 570, 58, 32, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
-      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
+      { kind: 'throwable', throwable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
     makeContainer('c_mart_3', 'valley_mart', 'Manager Counter', 565, 760, 52, 36, 'weapons', [
       { kind: 'ranged', weaponId: 'revolver_357', label: '.357 Magnum Revolver' },
@@ -543,7 +543,7 @@ export function generateNeighborhood(): WorldData {
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
     ]),
     makeContainer('c_clinic_2', 'pine_clinic', 'Trauma Locker', 1365, 415, 54, 34, 'meds', [
-      { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
+      { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' },
       { kind: 'armor', armorId: 'light_vest', label: 'Light Kevlar Vest' },
     ]),
     makeContainer('c_clinic_3', 'pine_clinic', 'Reception Desk', 1150, 595, 58, 32, 'weapons', [
@@ -558,7 +558,7 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_hw_2', 'millers_hardware', 'Tool Chest', 1625, 610, 54, 34, 'weapons', [
       { kind: 'melee', weaponId: 'fire_axe', label: 'Firefighter Axe' },
-      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
+      { kind: 'throwable', throwable: 'molotov', count: 2, label: 'Molotov Cocktail x2' },
     ]),
     makeContainer('c_hw_3', 'millers_hardware', 'Work Bench', 1780, 775, 58, 34, 'weapons', [
       { kind: 'armor', armorId: 'leather_jacket', label: 'Padded Jacket' },
@@ -578,7 +578,7 @@ export function generateNeighborhood(): WorldData {
 
     // 7. Red Star Fuel
     makeContainer('c_gas_1', 'red_star_fuel', 'Fuel Drum Rack', 1775, 1395, 52, 38, 'fuel', [
-      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
+      { kind: 'throwable', throwable: 'molotov', count: 2, label: 'Molotov Cocktail x2' },
       { kind: 'melee', weaponId: 'crowbar', label: 'Heavy Crowbar' },
     ]),
     makeContainer('c_gas_2', 'red_star_fuel', 'Checkout Counter', 1610, 1525, 64, 34, 'mixed', [
@@ -594,7 +594,7 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_mill_2', 'old_mill', 'Medical Drop', 2495, 640, 58, 34, 'meds', [
       { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' },
-      { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
+      { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' },
     ]),
 
     // 9. Sheriff Substation
@@ -611,13 +611,13 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_pol_3', 'sheriff_substation', 'Duty Desk', 2485, 1345, 56, 34, 'meds', [
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
-      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
+      { kind: 'throwable', throwable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
 
     // 10. Cedar Auto Shop
     makeContainer('c_auto_1', 'cedar_auto', 'Oil Drum Bay', 4135, 445, 56, 36, 'weapons', [
       { kind: 'melee', weaponId: 'baseball_bat', label: 'Spiked Bat' },
-      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
+      { kind: 'throwable', throwable: 'molotov', count: 2, label: 'Molotov Cocktail x2' },
     ]),
     makeContainer('c_auto_2', 'cedar_auto', 'Parts Rack', 3890, 620, 58, 34, 'weapons', [
       { kind: 'ranged', weaponId: 'hunting_rifle', label: '.308 Hunting Rifle' },
@@ -628,7 +628,7 @@ export function generateNeighborhood(): WorldData {
     // 11. Riverside Pharmacy
     makeContainer('c_pharm_1', 'riverside_pharmacy', 'Dispensary Safe', 4145, 1390, 56, 36, 'meds', [
       { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' },
-      { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
+      { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' },
     ]),
     makeContainer('c_pharm_2', 'riverside_pharmacy', 'Front Shelf', 3930, 1555, 58, 32, 'meds', [
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
@@ -659,7 +659,7 @@ export function generateNeighborhood(): WorldData {
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
     ]),
     makeContainer('c_jude_2', 'st_jude_clinic', 'Quarantine Fridge', 1485, 2890, 54, 36, 'meds', [
-      { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
+      { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' },
       { kind: 'armor', armorId: 'tactical_vest', label: 'Tactical Plate Vest' },
     ]),
 
@@ -680,7 +680,7 @@ export function generateNeighborhood(): WorldData {
       { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
     ]),
     makeContainer('c_diner_2', 'southside_diner', 'Kitchen Counter', 3055, 2890, 58, 32, 'weapons', [
-      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
+      { kind: 'throwable', throwable: 'molotov', count: 2, label: 'Molotov Cocktail x2' },
       { kind: 'melee', weaponId: 'machete', label: 'Sawback Machete' },
     ]),
 
@@ -692,7 +692,7 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_depot_2', 'harbor_depot', 'Hazmat Locker', 3890, 2965, 58, 34, 'meds', [
       { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' },
-      { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
+      { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' },
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
     ]),
   ];

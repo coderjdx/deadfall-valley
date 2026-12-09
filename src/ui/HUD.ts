@@ -1,7 +1,6 @@
 import {
   ARMOR_TYPES,
   CONSUMABLE_META,
-  getActiveFirearm,
   MELEE_WEAPONS,
   RANGED_WEAPONS,
   THROWABLE_META,
@@ -14,7 +13,6 @@ import type { ControlMode, SaveSummary, UserSettings } from '../systems/SaveSyst
 import type {
   Building,
   CommunityState,
-  ConsumableType,
   FirearmSlot,
   NPCSurvivor,
   PlagueHeart,
@@ -40,9 +38,10 @@ export interface HUDActions {
   onDeleteSave: () => void;
   onOpenMenu: () => void;
   onOpenMap: () => void;
-  onSelectQuickSlot: (slot: ConsumableType) => void;
+  onUseHealSlot: () => void;
+  onUseStaminaSlot: () => void;
+  onSelectThrowableSlot: () => void;
   onSelectFirearmSlot: (slot: FirearmSlot) => void;
-  onToggleFirearmSlot: () => void;
 }
 
 export class HUD {
@@ -64,7 +63,6 @@ export class HUD {
   private timeEl!: HTMLElement;
   private killsEl!: HTMLElement;
   private mobilePhaseEl!: HTMLElement;
-  private mobileWeaponEl!: HTMLElement;
   private sectorBanner!: HTMLElement;
   private sectorBannerTimer = 0;
   private autosavePill!: HTMLElement;
@@ -85,13 +83,13 @@ export class HUD {
   private stealthPill!: HTMLElement;
   private flashPill!: HTMLElement;
   private locationBadge!: HTMLElement;
-  private weaponMeleeEl!: HTMLElement;
-  private weaponPrimaryEl!: HTMLElement;
-  private weaponSidearmEl!: HTMLElement;
+  private eqPrimaryBtn!: HTMLButtonElement;
+  private eqSidearmBtn!: HTMLButtonElement;
+  private eqMeleeEl!: HTMLElement;
+  private eqThrowBtn!: HTMLButtonElement;
+  private eqHealBtn!: HTMLButtonElement;
+  private eqStamBtn!: HTMLButtonElement;
   private reloadBanner!: HTMLElement;
-  private throwSlotEl!: HTMLElement;
-  private throwNameEl!: HTMLElement;
-  private throwCountEl!: HTMLElement;
   private comboMeter!: HTMLElement;
   private controlsMiniEl!: HTMLElement;
   private lastControlsMode: ActiveInputMode = 'desktop';
@@ -117,10 +115,6 @@ export class HUD {
   private delSaveConfirmArmed = false;
   private delSaveConfirmTimer: number | null = null;
   private deferredInstallPrompt: BeforeInstallPromptEvent | null = null;
-  private quickSlotEls: Record<ConsumableType, { el: HTMLElement; count: HTMLElement }> = {} as Record<
-    ConsumableType,
-    { el: HTMLElement; count: HTMLElement }
-  >;
 
   constructor(root: HTMLElement, actions: HUDActions) {
     this.root = root;
@@ -213,29 +207,13 @@ export class HUD {
             <span class="cpip" data-step="3">3</span>
             <span class="cfin" data-step="4">FINISHER</span>
           </div>
-          <div id="mobile-weapon-pill" class="mobile-weapon-pill panel">Lead Pipe • [SIDE] 12/12 (+8)</div>
-          <div class="weapon-bar panel">
-            <div id="weapon-primary" class="weapon-box selectable"></div>
-            <div id="weapon-sidearm" class="weapon-box selectable"></div>
-            <div id="weapon-melee" class="weapon-box"></div>
-          </div>
-          <div class="quick-slots">
-            ${(['bandage', 'snacks', 'medkit'] as Array<'bandage' | 'snacks' | 'medkit'>)
-              .map(
-                (k) => `
-              <button class="qslot panel" data-slot="${k}" type="button">
-                <span class="qkey">${CONSUMABLE_META[k].keyHint}</span>
-                <span class="qname">${CONSUMABLE_META[k].short}</span>
-                <strong id="qcount-${k}">0</strong>
-              </button>
-            `,
-              )
-              .join('')}
-            <div id="qslot-throwable" class="qslot panel selected">
-              <span class="qkey">Q</span>
-              <span class="qname" id="qname-throwable">Empty</span>
-              <strong id="qcount-throwable">0</strong>
-            </div>
+          <div class="equip-bar panel" role="toolbar" aria-label="Equipment Bar">
+            <button id="eq-primary" class="eq-slot eq-gun" type="button"></button>
+            <button id="eq-sidearm" class="eq-slot eq-gun" type="button"></button>
+            <div id="eq-melee" class="eq-slot eq-melee"></div>
+            <button id="eq-throwable" class="eq-slot eq-item" type="button"></button>
+            <button id="eq-heal" class="eq-slot eq-item eq-heal" type="button"></button>
+            <button id="eq-stamina" class="eq-slot eq-item eq-stam" type="button"></button>
           </div>
         </div>
 
@@ -343,23 +321,23 @@ export class HUD {
               <div><strong>RMB + LMB / R</strong><span>Aim Firearm / Reload</span></div>
               <div><strong>Space / C / T</strong><span>Dodge / Crouch / Flashlight</span></div>
               <div><strong>E / Q / X</strong><span>Loot & Talk / Throw / Swap Gun</span></div>
-              <div><strong>M / Tab / 1-4</strong><span>Map / Bag & Squad / Quick Items</span></div>
+              <div><strong>M / Tab / 1-2</strong><span>Map / Squad / Heal & Stamina</span></div>
             </div>
             <div class="controls-grid gamepad-only compact-grid">
               <div><strong>Left Stick / L3</strong><span>Move & Sprint Toggle</span></div>
               <div><strong>Right Stick / LT + RT</strong><span>Aim & Shoot Firearm</span></div>
               <div><strong>X / LB / B</strong><span>3-Hit Combo / Parry / Dodge Roll</span></div>
               <div><strong>Y / A / RB</strong><span>Finish & Reload / Loot & Talk / Throw</span></div>
-              <div><strong>D-Pad</strong><span>Bandage / Snacks / Gun / Light</span></div>
+              <div><strong>D-Pad</strong><span>Heal / Snacks / Switch Gun / Light</span></div>
               <div><strong>Start / View / R3</strong><span>Pause Menu / Map / Crouch</span></div>
             </div>
             <div class="controls-grid touch-only compact-grid">
               <div><strong>Left Stick + Outer Ring</strong><span>Move & Auto-Sprint</span></div>
               <div><strong>HIT / PARRY / DODGE</strong><span>3-Hit Finisher, Deflect & Roll</span></div>
-              <div><strong>Right AIM Stick</strong><span>Drag to Aim • Release or Tap FIRE</span></div>
-              <div><strong>CROUCH / LIGHT / RLD / THROW</strong><span>Stealth, Vision, Reload & Grenades</span></div>
+              <div><strong>Right AIM Stick</strong><span>Drag to Aim • FIRE Above Move Stick</span></div>
+              <div><strong>CROUCH / LIGHT / RLD / THROW</strong><span>Stealth, Vision, Reload & Throw</span></div>
               <div><strong>CLIMB / LOOT / TALK / EXEC</strong><span>Contextual Action Button</span></div>
-              <div><strong>Menu / Radar / Quick Slots</strong><span>Squad, Bag, Quests & Map</span></div>
+              <div><strong>Equip Bar</strong><span>Tap Gun / Arm Throw / Tap Heal</span></div>
             </div>
           </div>
 
@@ -410,7 +388,6 @@ export class HUD {
     this.timeEl = this.root.querySelector('#hud-time')!;
     this.killsEl = this.root.querySelector('#hud-kills')!;
     this.mobilePhaseEl = this.root.querySelector('#mobile-phase-pill')!;
-    this.mobileWeaponEl = this.root.querySelector('#mobile-weapon-pill')!;
     this.sectorBanner = this.root.querySelector('#sector-banner')!;
     this.autosavePill = this.root.querySelector('#autosave-pill')!;
     this.hpFill = this.root.querySelector('#hp-fill')!;
@@ -429,13 +406,13 @@ export class HUD {
     this.stealthPill = this.root.querySelector('#pill-stealth')!;
     this.flashPill = this.root.querySelector('#pill-flash')!;
     this.locationBadge = this.root.querySelector('#hud-location')!;
-    this.weaponMeleeEl = this.root.querySelector('#weapon-melee')!;
-    this.weaponPrimaryEl = this.root.querySelector('#weapon-primary')!;
-    this.weaponSidearmEl = this.root.querySelector('#weapon-sidearm')!;
+    this.eqPrimaryBtn = this.root.querySelector('#eq-primary')!;
+    this.eqSidearmBtn = this.root.querySelector('#eq-sidearm')!;
+    this.eqMeleeEl = this.root.querySelector('#eq-melee')!;
+    this.eqThrowBtn = this.root.querySelector('#eq-throwable')!;
+    this.eqHealBtn = this.root.querySelector('#eq-heal')!;
+    this.eqStamBtn = this.root.querySelector('#eq-stamina')!;
     this.reloadBanner = this.root.querySelector('#reload-banner')!;
-    this.throwSlotEl = this.root.querySelector('#qslot-throwable')!;
-    this.throwNameEl = this.root.querySelector('#qname-throwable')!;
-    this.throwCountEl = this.root.querySelector('#qcount-throwable')!;
     this.comboMeter = this.root.querySelector('#combo-meter')!;
     this.controlsMiniEl = this.root.querySelector('.controls-mini')!;
     this.menuHomeView = this.root.querySelector('#menu-home-view')!;
@@ -454,15 +431,11 @@ export class HUD {
     this.menuInstallBtn = this.root.querySelector('#btn-install-app')!;
     this.menuIosHint = this.root.querySelector('#ios-install-hint')!;
 
-    for (const k of ['bandage', 'snacks', 'medkit'] as Array<'bandage' | 'snacks' | 'medkit'>) {
-      const el = this.root.querySelector(`.qslot[data-slot="${k}"]`) as HTMLElement;
-      const count = this.root.querySelector(`#qcount-${k}`) as HTMLElement;
-      el.addEventListener('click', () => this.actions.onSelectQuickSlot(k));
-      this.quickSlotEls[k] = { el, count };
-    }
-    this.weaponPrimaryEl.addEventListener('click', () => this.actions.onSelectFirearmSlot('primary'));
-    this.weaponSidearmEl.addEventListener('click', () => this.actions.onSelectFirearmSlot('sidearm'));
-    this.mobileWeaponEl.addEventListener('click', () => this.actions.onToggleFirearmSlot());
+    this.bindFastTap(this.eqPrimaryBtn, () => this.actions.onSelectFirearmSlot('primary'));
+    this.bindFastTap(this.eqSidearmBtn, () => this.actions.onSelectFirearmSlot('sidearm'));
+    this.bindFastTap(this.eqThrowBtn, () => this.actions.onSelectThrowableSlot());
+    this.bindFastTap(this.eqHealBtn, () => this.actions.onUseHealSlot());
+    this.bindFastTap(this.eqStamBtn, () => this.actions.onUseStaminaSlot());
 
     this.loadGameBtn.addEventListener('click', () => {
       this.resetMenuConfirms();
@@ -557,6 +530,14 @@ export class HUD {
       .addEventListener('click', () => this.actions.onOpenMap());
 
     this.setupInstallPrompt();
+  }
+
+  private bindFastTap(btn: HTMLElement, onTap: () => void): void {
+    btn.addEventListener('pointerdown', (e: PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      onTap();
+    });
   }
 
   private setupInstallPrompt(): void {
@@ -862,10 +843,6 @@ export class HUD {
     this.mobilePhaseEl.classList.remove('phase-day', 'phase-dawn', 'phase-dusk', 'phase-night');
     this.mobilePhaseEl.classList.add(phaseCls);
 
-    const activeGun = getActiveFirearm(player);
-    const gunTag = player.activeFirearmSlot === 'primary' && player.primaryWeapon ? 'MAIN' : 'SIDE';
-    this.mobileWeaponEl.textContent = `${player.meleeWeapon.name} • [${gunTag}] ${activeGun.ammoInMag}/${activeGun.magSize} (+${player.ammoReserve})`;
-
     this.locationBadge.textContent = currentBuilding
       ? currentBuilding.name
       : 'Deadfall Valley Streets';
@@ -926,67 +903,100 @@ export class HUD {
     }
 
     const primaryActive = player.activeFirearmSlot === 'primary' && player.primaryWeapon !== null;
+    const hasThrow = Boolean(player.equippedThrowable && player.throwableCount > 0);
+    const throwArmed = Boolean(player.throwableSelected && hasThrow);
     const primaryKey = player.primaryWeapon ? getWeaponSpriteKey(player.primaryWeapon.id) : null;
     const sidearmKey = getWeaponSpriteKey(player.sidearmWeapon.id);
     const meleeKey = getWeaponSpriteKey(player.meleeWeapon.id);
 
-    this.weaponPrimaryEl.classList.toggle('active', primaryActive);
-    this.weaponPrimaryEl.classList.toggle('empty-slot', player.primaryWeapon === null);
-    this.weaponPrimaryEl.innerHTML = player.primaryWeapon
+    this.eqPrimaryBtn.classList.toggle('active', !throwArmed && primaryActive);
+    this.eqPrimaryBtn.classList.toggle('empty-slot', player.primaryWeapon === null);
+    this.eqPrimaryBtn.innerHTML = player.primaryWeapon
       ? `
-      <span class="wlabel">MAIN [X]</span>
-      <div class="weapon-box-row">
-        ${primaryKey ? `<img class="weapon-thumb" src="${getSpriteUrl(primaryKey)}" alt="" />` : ''}
-        <div class="weapon-box-info">
-          <strong>${player.primaryWeapon.name}</strong>
-          <small class="ammo-readout">${player.primaryWeapon.ammoInMag} / ${player.primaryWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
-        </div>
+      <div class="eq-top">
+        <span class="eq-badge">1 • MAIN</span>
+        <span class="eq-count">${player.primaryWeapon.ammoInMag}/${player.primaryWeapon.magSize}</span>
       </div>
+      <div class="eq-media">
+        ${primaryKey ? `<img class="eq-thumb" src="${getSpriteUrl(primaryKey)}" alt="" />` : ''}
+      </div>
+      <strong class="eq-name">${player.primaryWeapon.name}</strong>
+      <small class="eq-sub">+${player.ammoReserve}</small>
     `
       : `
-      <span class="wlabel">MAIN [X]</span>
-      <strong>Empty Slot</strong>
-      <small>Find rifle / shotgun / SMG</small>
+      <div class="eq-top"><span class="eq-badge">1 • MAIN</span></div>
+      <strong class="eq-name">Empty</strong>
+      <small class="eq-sub">No rifle/SMG</small>
     `;
 
-    this.weaponSidearmEl.classList.toggle('active', !primaryActive);
-    this.weaponSidearmEl.innerHTML = `
-      <span class="wlabel">SIDEARM [X]</span>
-      <div class="weapon-box-row">
-        ${sidearmKey ? `<img class="weapon-thumb" src="${getSpriteUrl(sidearmKey)}" alt="" />` : ''}
-        <div class="weapon-box-info">
-          <strong>${player.sidearmWeapon.name}</strong>
-          <small class="ammo-readout">${player.sidearmWeapon.ammoInMag} / ${player.sidearmWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
-        </div>
+    this.eqSidearmBtn.classList.toggle('active', !throwArmed && !primaryActive);
+    this.eqSidearmBtn.innerHTML = `
+      <div class="eq-top">
+        <span class="eq-badge">2 • SIDE</span>
+        <span class="eq-count">${player.sidearmWeapon.ammoInMag}/${player.sidearmWeapon.magSize}</span>
       </div>
-    `;
-
-    this.weaponMeleeEl.innerHTML = `
-      <span class="wlabel">MELEE</span>
-      <div class="weapon-box-row">
-        ${meleeKey ? `<img class="weapon-thumb" src="${getSpriteUrl(meleeKey)}" alt="" />` : ''}
-        <div class="weapon-box-info">
-          <strong>${player.meleeWeapon.name}</strong>
-          <small>DMG ${player.meleeWeapon.damage} • DUR ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
-        </div>
+      <div class="eq-media">
+        ${sidearmKey ? `<img class="eq-thumb" src="${getSpriteUrl(sidearmKey)}" alt="" />` : ''}
       </div>
+      <strong class="eq-name">${player.sidearmWeapon.name}</strong>
+      <small class="eq-sub">+${player.ammoReserve}</small>
     `;
 
-    for (const k of ['bandage', 'snacks', 'medkit'] as Array<'bandage' | 'snacks' | 'medkit'>) {
-      const slot = this.quickSlotEls[k];
-      slot.count.textContent = String(player.consumables[k]);
-      slot.el.classList.toggle('empty', player.consumables[k] <= 0);
-    }
-    if (player.equippedThrowable) {
-      const tMeta = THROWABLE_META[player.equippedThrowable];
-      this.throwNameEl.textContent = tMeta.short;
-      this.throwCountEl.textContent = '1';
-      this.throwSlotEl.classList.remove('empty');
-    } else {
-      this.throwNameEl.textContent = 'Empty';
-      this.throwCountEl.textContent = '0';
-      this.throwSlotEl.classList.add('empty');
-    }
+    this.eqMeleeEl.innerHTML = `
+      <div class="eq-top">
+        <span class="eq-badge">3 • MELEE</span>
+        <span class="eq-count">${player.meleeWeapon.durability}</span>
+      </div>
+      <div class="eq-media">
+        ${meleeKey ? `<img class="eq-thumb" src="${getSpriteUrl(meleeKey)}" alt="" />` : ''}
+      </div>
+      <strong class="eq-name">${player.meleeWeapon.name}</strong>
+      <small class="eq-sub">DMG ${player.meleeWeapon.damage}</small>
+    `;
+
+    const tMeta = player.equippedThrowable ? THROWABLE_META[player.equippedThrowable] : null;
+    this.eqThrowBtn.classList.toggle('empty', !hasThrow);
+    this.eqThrowBtn.classList.toggle('active', throwArmed);
+    this.eqThrowBtn.innerHTML = `
+      <div class="eq-top">
+        <span class="eq-badge">4 • Q</span>
+        <span class="eq-count">x${hasThrow ? player.throwableCount : 0}</span>
+      </div>
+      <strong class="eq-name">${tMeta && hasThrow ? tMeta.short : 'Empty'}</strong>
+      <small class="eq-sub">${throwArmed ? 'AIM to Throw' : hasThrow ? 'Tap to Arm' : 'None'}</small>
+    `;
+
+    const activeHeal =
+      player.equippedHeal && player.consumables[player.equippedHeal] > 0
+        ? player.equippedHeal
+        : player.consumables.medkit > 0
+          ? 'medkit'
+          : player.consumables.bandage > 0
+            ? 'bandage'
+            : null;
+    const healCount = activeHeal ? player.consumables[activeHeal] : 0;
+    const healName = activeHeal ? CONSUMABLE_META[activeHeal].short : 'No Heal';
+    this.eqHealBtn.classList.toggle('empty', healCount <= 0);
+    this.eqHealBtn.classList.toggle('channeling', player.bandageTimer > 0);
+    this.eqHealBtn.innerHTML = `
+      <div class="eq-top">
+        <span class="eq-badge">5 • [1]</span>
+        <span class="eq-count">x${healCount}</span>
+      </div>
+      <strong class="eq-name">${player.bandageTimer > 0 ? 'Using...' : healName}</strong>
+      <small class="eq-sub">${healCount > 0 ? 'Tap to Heal' : 'Empty'}</small>
+    `;
+
+    const stamCount = player.consumables.snacks;
+    this.eqStamBtn.classList.toggle('empty', stamCount <= 0);
+    this.eqStamBtn.innerHTML = `
+      <div class="eq-top">
+        <span class="eq-badge">6 • [2]</span>
+        <span class="eq-count">x${stamCount}</span>
+      </div>
+      <strong class="eq-name">Snacks</strong>
+      <small class="eq-sub">${stamCount > 0 ? 'Tap Stamina' : 'Empty'}</small>
+    `;
 
     this.renderMinimap(world, fog, player, zombies, npcs, plagueHearts, timeSeconds);
   }

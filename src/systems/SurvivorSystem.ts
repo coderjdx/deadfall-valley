@@ -714,7 +714,11 @@ export class SurvivorSystem {
     for (const q of this.quests) {
       if (q.state !== 'active' && q.state !== 'ready') continue;
       if (q.kind === 'deliver_consumable' && q.targetConsumable) {
-        q.progress = Math.min(q.targetCount, player.consumables[q.targetConsumable] ?? 0);
+        if (q.targetConsumable === 'bandage') {
+          q.progress = Math.min(q.targetCount, player.consumables.bandage + player.consumables.medkit);
+        } else {
+          q.progress = Math.min(q.targetCount, player.consumables[q.targetConsumable] ?? 0);
+        }
       } else if (q.kind === 'survey_vantage' && q.targetVantageId) {
         const vp = vantagePoints.find((v) => v.id === q.targetVantageId);
         q.progress = vp?.surveyed ? 1 : 0;
@@ -792,36 +796,64 @@ export class SurvivorSystem {
 
     if (q.state === 'ready') {
       if (q.kind === 'deliver_consumable' && q.targetConsumable) {
-        if ((player.consumables[q.targetConsumable] ?? 0) < q.targetCount) {
-          return { message: 'Need supplies!', color: '#fca5a5', changed: false };
+        if (q.targetConsumable === 'bandage') {
+          if (player.consumables.bandage + player.consumables.medkit < q.targetCount) {
+            return { message: 'Need supplies!', color: '#fca5a5', changed: false };
+          }
+          let rem = q.targetCount;
+          const takeB = Math.min(rem, player.consumables.bandage);
+          player.consumables.bandage -= takeB;
+          rem -= takeB;
+          if (rem > 0) {
+            player.consumables.medkit = Math.max(0, player.consumables.medkit - rem);
+          }
+          if (player.equippedHeal && player.consumables[player.equippedHeal] <= 0) {
+            player.equippedHeal = null;
+          }
+        } else {
+          if ((player.consumables[q.targetConsumable] ?? 0) < q.targetCount) {
+            return { message: 'Need supplies!', color: '#fca5a5', changed: false };
+          }
+          player.consumables[q.targetConsumable] -= q.targetCount;
         }
-        player.consumables[q.targetConsumable] -= q.targetCount;
       }
+
+      const grantHeal = (preferred: 'bandage' | 'medkit', count: number) => {
+        const slot = player.equippedHeal ?? preferred;
+        player.equippedHeal = slot;
+        player.consumables[slot] = Math.min(5, (player.consumables[slot] ?? 0) + count);
+      };
 
       // Grant field supply rewards
       if (q.id === 'q_elena_meds') {
-        player.consumables.plague_cure += 1;
-        player.consumables.medkit += 1;
+        player.plagueInfection = 0;
+        grantHeal('medkit', 1);
       } else if (q.id === 'q_marcus_tower') {
         player.ammoReserve += 10;
         const vest = cloneArmor('light_vest');
         if (!player.armor || vest.armor > player.armor.armor) player.armor = vest;
       } else if (q.id === 'q_sam_tower') {
         player.ammoReserve += 12;
-        player.consumables.snacks += 2;
+        player.consumables.snacks = Math.min(6, player.consumables.snacks + 2);
       } else if (q.id === 'q_nadia_food') {
-        player.consumables.bandage += 2;
-        if (!player.equippedThrowable) player.equippedThrowable = 'molotov';
-        else player.consumables.snacks += 1;
+        grantHeal('bandage', 2);
+        if (!player.equippedThrowable || player.throwableCount <= 0) {
+          player.equippedThrowable = 'molotov';
+          player.throwableCount = 2;
+        } else if (player.equippedThrowable === 'molotov') {
+          player.throwableCount = Math.min(5, player.throwableCount + 2);
+        } else {
+          player.consumables.snacks = Math.min(6, player.consumables.snacks + 1);
+        }
       } else if (q.id === 'q_ray_militia') {
         player.ammoReserve += 16;
-        player.consumables.medkit += 1;
+        grantHeal('medkit', 1);
       } else if (q.id === 'q_maya_raiders') {
-        player.consumables.medkit += 1;
+        grantHeal('medkit', 1);
         player.ammoReserve += 14;
       } else if (q.id === 'q_andre_heart') {
         player.ammoReserve += 20;
-        player.consumables.medkit += 1;
+        grantHeal('medkit', 1);
       } else if (q.id === 'q_diego_lookout') {
         player.ammoReserve += 16;
         const plate = cloneArmor('tactical_vest');

@@ -1,4 +1,4 @@
-import { cloneArmor, cloneMelee, cloneRanged, THROWABLE_META } from '../data/catalog';
+import { cloneArmor, cloneMelee, cloneRanged, CONSUMABLE_META, THROWABLE_META } from '../data/catalog';
 import type { SoundEngine } from '../audio/SoundEngine';
 import { dist, hasLineOfSight } from '../engine/Physics';
 import type { FogOfWar } from './FogOfWar';
@@ -6,10 +6,12 @@ import type { ParticleSystem } from './ParticleSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type {
   Building,
+  ConsumableType,
   Container,
   ContainerLootItem,
   Door,
   ExtractionZone,
+  HealItemType,
   PlagueHeart,
   Segment,
   Survivor,
@@ -35,9 +37,18 @@ export interface SurveyDiscoveryStats {
 export class ScavengeSystem {
   private searchAudioTimer = 0;
 
+  private isHealConsumable(c?: ConsumableType): c is HealItemType {
+    return c === 'bandage' || c === 'medkit';
+  }
+
   private getSwappableIndex(container: Container): number {
     return container.items.findIndex(
-      (i) => i.kind === 'melee' || i.kind === 'ranged' || i.kind === 'throwable' || i.kind === 'armor',
+      (i) =>
+        i.kind === 'melee' ||
+        i.kind === 'ranged' ||
+        i.kind === 'throwable' ||
+        i.kind === 'armor' ||
+        (i.kind === 'consumable' && this.isHealConsumable(i.consumable)),
     );
   }
 
@@ -209,13 +220,15 @@ export class ScavengeSystem {
         const sub =
           swappable.kind === 'throwable'
             ? 'Replaces equipped throwable'
-            : swappable.kind === 'armor'
-              ? 'Equips Armor (replaces current vest)'
-              : swappable.kind === 'melee'
-                ? 'Replaces melee weapon'
-                : swappable.weaponId && cloneRanged(swappable.weaponId).slot === 'primary'
-                  ? 'Equips in Main Weapon slot'
-                  : 'Equips in Sidearm slot';
+            : swappable.kind === 'consumable'
+              ? 'Replaces recovery item slot'
+              : swappable.kind === 'armor'
+                ? 'Equips Armor (replaces current vest)'
+                : swappable.kind === 'melee'
+                  ? 'Replaces melee weapon'
+                  : swappable.weaponId && cloneRanged(swappable.weaponId).slot === 'primary'
+                    ? 'Equips in Main Weapon slot'
+                    : 'Equips in Sidearm slot';
         return {
           kind: 'swap',
           pos: { x: container.pos.x, y: container.pos.y - 24 },
@@ -427,11 +440,37 @@ export class ScavengeSystem {
       msg = `EQUIPPED ${w.name.toUpperCase()}`;
     } else if (picked.kind === 'throwable' && picked.throwable) {
       const prev = player.equippedThrowable;
+      const prevCount = player.throwableCount;
+      const pickedCount = Math.min(5, Math.max(1, picked.count ?? 1));
       player.equippedThrowable = picked.throwable;
-      if (prev) {
-        container.items.push({ kind: 'throwable', throwable: prev, label: THROWABLE_META[prev].name });
+      player.throwableCount = pickedCount;
+      if (prev && prevCount > 0) {
+        container.items.push({
+          kind: 'throwable',
+          throwable: prev,
+          count: prevCount,
+          label: `${THROWABLE_META[prev].name} x${prevCount}`,
+        });
       }
-      msg = `EQUIPPED ${THROWABLE_META[picked.throwable].name.toUpperCase()}`;
+      msg = `EQUIPPED ${THROWABLE_META[picked.throwable].name.toUpperCase()} x${pickedCount}`;
+    } else if (picked.kind === 'consumable' && this.isHealConsumable(picked.consumable)) {
+      const prev = player.equippedHeal;
+      const prevCount = prev ? player.consumables[prev] : 0;
+      const pickedCount = Math.min(5, Math.max(1, picked.count ?? 1));
+      if (prev && prev !== picked.consumable) {
+        player.consumables[prev] = 0;
+      }
+      player.equippedHeal = picked.consumable;
+      player.consumables[picked.consumable] = pickedCount;
+      if (prev && prev !== picked.consumable && prevCount > 0) {
+        container.items.push({
+          kind: 'consumable',
+          consumable: prev,
+          count: prevCount,
+          label: `${CONSUMABLE_META[prev].short} x${prevCount}`,
+        });
+      }
+      msg = `EQUIPPED ${CONSUMABLE_META[picked.consumable].short.toUpperCase()} x${pickedCount}`;
     } else if (picked.kind === 'armor' && picked.armorId) {
       const arm = cloneArmor(picked.armorId);
       const prev = player.armor;
@@ -514,16 +553,39 @@ export class ScavengeSystem {
     for (const item of container.items) {
       if (item.kind === 'consumable' && item.consumable) {
         const qty = item.count ?? 1;
-        player.consumables[item.consumable] += qty;
-        lootMessages.push(`+${item.label}`);
+        if (item.consumable === 'snacks') {
+          player.consumables.snacks = Math.min(6, player.consumables.snacks + qty);
+          lootMessages.push(`+${item.label}`);
+        } else if (item.consumable === 'plague_cure') {
+          player.plagueInfection = 0;
+          lootMessages.push('Cured Plague!');
+        } else if (this.isHealConsumable(item.consumable)) {
+          const cur = player.equippedHeal;
+          if (!cur || player.consumables[cur] <= 0) {
+            player.equippedHeal = item.consumable;
+            player.consumables[item.consumable] = Math.min(5, qty);
+            lootMessages.push(`Equipped ${CONSUMABLE_META[item.consumable].short} x${player.consumables[item.consumable]}`);
+          } else if (cur === item.consumable) {
+            player.consumables[cur] = Math.min(5, player.consumables[cur] + qty);
+            lootMessages.push(`+${item.label}`);
+          } else {
+            remainingItems.push(item);
+            lootMessages.push(`${item.label} [E]`);
+          }
+        }
       } else if (item.kind === 'ammo') {
         const qty = item.count ?? 8;
         player.ammoReserve += qty;
         lootMessages.push(item.label || `+${qty} Ammo`);
       } else if (item.kind === 'throwable' && item.throwable) {
-        if (!player.equippedThrowable) {
+        const qty = Math.max(1, item.count ?? 1);
+        if (!player.equippedThrowable || player.throwableCount <= 0) {
           player.equippedThrowable = item.throwable;
-          lootMessages.push(`Equipped ${THROWABLE_META[item.throwable].name}`);
+          player.throwableCount = Math.min(5, qty);
+          lootMessages.push(`Equipped ${THROWABLE_META[item.throwable].name} x${player.throwableCount}`);
+        } else if (player.equippedThrowable === item.throwable) {
+          player.throwableCount = Math.min(5, player.throwableCount + qty);
+          lootMessages.push(`+${THROWABLE_META[item.throwable].short} x${qty}`);
         } else {
           remainingItems.push(item);
           lootMessages.push(`${item.label} [E]`);

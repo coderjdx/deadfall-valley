@@ -59,6 +59,8 @@ export interface RangedWeaponDef {
   ammoType: string;
 }
 
+export type HealItemType = 'bandage' | 'medkit';
+
 export type ConsumableType = 'bandage' | 'medkit' | 'snacks' | 'plague_cure';
 
 export interface ArmorDef {
@@ -122,6 +124,9 @@ export interface Survivor {
   ammoReserve: number;
   consumables: Record<ConsumableType, number>;
   equippedThrowable: ThrowableType | null;
+  throwableCount: number;
+  throwableSelected?: boolean;
+  equippedHeal: HealItemType | null;
   bandageTimer: number;
   bandageDuration: number;
   pendingHealAmount: number;

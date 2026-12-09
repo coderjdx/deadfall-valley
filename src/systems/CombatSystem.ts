@@ -900,12 +900,15 @@ export class CombatSystem {
         return false;
       }
       player.consumables[type] -= 1;
+      if (player.consumables[type] <= 0 && player.equippedHeal === type) {
+        player.equippedHeal = null;
+      }
       const baseDur = type === 'medkit' ? 3.0 : 2.4;
       const dur = baseDur / Math.max(0.5, player.stats.bandageSpeedMult);
       player.bandageDuration = dur;
       player.bandageTimer = dur;
       player.pendingHealAmount = type === 'medkit' ? 85 : 38;
-      player.pendingHealCuresPlague = type === 'medkit' ? 25 : 0;
+      player.pendingHealCuresPlague = type === 'medkit' ? 100 : 0;
       player.isAiming = false;
       player.isSprinting = false;
       player.pendingMelee = null;
@@ -951,13 +954,17 @@ export class CombatSystem {
   ): boolean {
     if (player.bandageTimer > 0 || this.activeFinisher !== null) return false;
     const slot = player.equippedThrowable;
-    if (!slot) {
+    if (!slot || player.throwableCount <= 0) {
       particles.addFloatingText(player.pos, 'NO THROWABLE', '#94a3b8');
       return false;
     }
 
     player.isCrouching = false;
-    player.equippedThrowable = null;
+    player.throwableCount = Math.max(0, player.throwableCount - 1);
+    if (player.throwableCount <= 0) {
+      player.equippedThrowable = null;
+      player.throwableSelected = false;
+    }
     const dx = targetWorld.x - player.pos.x;
     const dy = targetWorld.y - player.pos.y;
     const maxThrow = 340;

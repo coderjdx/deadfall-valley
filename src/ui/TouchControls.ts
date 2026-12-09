@@ -11,6 +11,7 @@ export interface TouchStateUpdate {
   isReloading: boolean;
   selectedThrowable: ThrowableType | null;
   throwableCount: number;
+  throwableArmed: boolean;
   finisherKind: 'stealth' | 'ground' | 'stagger' | null;
   promptKind: 'door' | 'container' | 'vantage' | 'npc' | 'extract' | 'swap' | null;
   promptProgress: number;
@@ -63,6 +64,7 @@ export class TouchControls {
   private moveKnob!: HTMLElement;
   private aimPad!: HTMLElement;
   private aimKnob!: HTMLElement;
+  private aimTag!: HTMLElement;
   private atkBtn!: HTMLButtonElement;
   private parryBtn!: HTMLButtonElement;
   private dodgeBtn!: HTMLButtonElement;
@@ -73,6 +75,7 @@ export class TouchControls {
   private lightBtn!: HTMLButtonElement;
   private reloadBtn!: HTMLButtonElement;
   private throwBtn!: HTMLButtonElement;
+  private leftFireBtn!: HTMLButtonElement;
 
   constructor(root: HTMLElement) {
     this.root = root;
@@ -85,6 +88,7 @@ export class TouchControls {
           <button id="tc-crouch" class="tc-pill-btn" type="button">CROUCH</button>
           <button id="tc-light" class="tc-pill-btn active" type="button">LIGHT</button>
         </div>
+        <button id="tc-left-fire" class="tc-left-fire hidden" type="button">FIRE</button>
         <div id="tc-move-pad" class="tc-stick-base tc-move-base">
           <div class="tc-sprint-ring"><span>SPRINT</span></div>
           <div id="tc-move-knob" class="tc-stick-knob"></div>
@@ -128,6 +132,7 @@ export class TouchControls {
     this.moveKnob = this.container.querySelector('#tc-move-knob')!;
     this.aimPad = this.container.querySelector('#tc-aim-pad')!;
     this.aimKnob = this.container.querySelector('#tc-aim-knob')!;
+    this.aimTag = this.aimPad.querySelector('.tc-aim-tag')!;
     this.atkBtn = this.container.querySelector('#tc-atk')!;
     this.parryBtn = this.container.querySelector('#tc-parry')!;
     this.dodgeBtn = this.container.querySelector('#tc-dodge')!;
@@ -138,6 +143,7 @@ export class TouchControls {
     this.lightBtn = this.container.querySelector('#tc-light')!;
     this.reloadBtn = this.container.querySelector('#tc-reload')!;
     this.throwBtn = this.container.querySelector('#tc-throw')!;
+    this.leftFireBtn = this.container.querySelector('#tc-left-fire')!;
 
     this.bindEvents();
   }
@@ -164,6 +170,14 @@ export class TouchControls {
         this.firedWhileAiming = true;
       } else {
         this.meleePressed = true;
+      }
+    });
+
+    // Left-hand FIRE button above movement joystick (visible while aiming)
+    this.bindPressButton(this.leftFireBtn, () => {
+      if (this.aimActive) {
+        this.shootPressed = true;
+        this.firedWhileAiming = true;
       }
     });
 
@@ -306,6 +320,7 @@ export class TouchControls {
     this.aimActive = true;
     this.firedWhileAiming = false;
     this.aimPad.classList.add('active');
+    this.leftFireBtn.classList.remove('hidden');
     this.safeCapture(this.aimPad, e.pointerId);
     this.updateAimStick(e.clientX, e.clientY);
   };
@@ -363,6 +378,7 @@ export class TouchControls {
     this.firedWhileAiming = false;
     this.aimKnob.style.transform = 'translate3d(0px, 0px, 0)';
     this.aimPad.classList.remove('active', 'ready-fire');
+    this.leftFireBtn.classList.add('hidden');
   }
 
   // --- Contextual Hold Handlers ---
@@ -413,11 +429,17 @@ export class TouchControls {
     this.crouchBtn.classList.toggle('active', state.isCrouching);
     this.lightBtn.classList.toggle('active', state.flashlightOn);
 
-    // Primary button mode (Fire / Combo Finisher / Melee Hit)
+    // Primary button mode (Fire / Throw / Combo Finisher / Melee Hit) & Left FIRE button above move stick
+    this.aimTag.textContent = state.throwableArmed ? 'THROW' : 'AIM';
+    this.aimPad.classList.toggle('throw-mode', state.throwableArmed);
+    this.leftFireBtn.classList.toggle('hidden', !this.aimActive);
+    this.leftFireBtn.classList.toggle('throw-mode', state.throwableArmed);
+    this.leftFireBtn.textContent = state.throwableArmed ? 'THROW' : 'FIRE';
     this.atkBtn.classList.toggle('aiming', this.aimActive);
+    this.atkBtn.classList.toggle('throw-mode', this.aimActive && state.throwableArmed);
     this.atkBtn.classList.toggle('finisher-ready', !this.aimActive && state.comboStep === 3);
     if (this.aimActive) {
-      this.atkBtn.textContent = 'FIRE';
+      this.atkBtn.textContent = state.throwableArmed ? 'THROW' : 'FIRE';
     } else if (state.comboStep === 3) {
       this.atkBtn.textContent = 'FINISH';
     } else {
@@ -443,6 +465,7 @@ export class TouchControls {
           : 'THR';
     this.throwBtn.innerHTML = `${throwShort}<b>${state.throwableCount}</b>`;
     this.throwBtn.classList.toggle('dim', state.throwableCount <= 0);
+    this.throwBtn.classList.toggle('active', state.throwableArmed);
     this.throwBtn.classList.toggle('molotov', state.selectedThrowable === 'molotov');
 
     // Contextual Exec / Stealth / Counter Finisher

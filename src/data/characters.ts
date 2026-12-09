@@ -122,7 +122,7 @@ export const CHARACTER_ROSTER: CharacterDef[] = [
     throwable: 'firecracker',
     armorId: 'light_vest',
     ammoReserve: 8,
-    consumables: { bandage: 3, medkit: 1, snacks: 1, plague_cure: 1 },
+    consumables: { bandage: 0, medkit: 2, snacks: 1, plague_cure: 0 },
     npcPos: { x: 1190, y: 1205 },
     npcCampId: 'civ_maple',
     npcSpeed: 130,

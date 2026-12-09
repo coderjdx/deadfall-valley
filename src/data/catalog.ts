@@ -364,9 +364,9 @@ export const CONSUMABLE_META: Record<
   medkit: {
     name: 'Trauma Medkit',
     short: 'Medkit',
-    keyHint: '3',
+    keyHint: '1',
     color: '#34d399',
-    description: 'Takes 3.0s to apply (+85 HP, -25% Plague). Taking damage wastes it.',
+    description: 'Takes 3.0s to apply (+85 HP & cures Blood Plague). Taking damage wastes it.',
   },
   snacks: {
     name: 'Trail Snacks',

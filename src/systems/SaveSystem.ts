@@ -7,6 +7,7 @@ import type {
   ContainerLootItem,
   ExtractionZone,
   FirearmSlot,
+  HealItemType,
   MeleeWeaponDef,
   RangedWeaponDef,
   ThrowableType,
@@ -94,6 +95,8 @@ export interface SaveData {
     sidearmWeapon: RangedWeaponDef;
     activeFirearmSlot: FirearmSlot;
     equippedThrowable: ThrowableType | null;
+    throwableCount?: number;
+    equippedHeal?: HealItemType | null;
     consumables: Record<ConsumableType, number>;
   };
   community: CommunityState;

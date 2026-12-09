@@ -1,20 +1,16 @@
-import { CONSUMABLE_META, getActiveFirearm, THROWABLE_META } from '../data/catalog';
-import { getCharacterSpriteKey, getSpriteUrl, getWeaponSpriteKey } from '../engine/AssetLoader';
+import { getActiveFirearm } from '../data/catalog';
+import { getCharacterSpriteKey, getSpriteUrl } from '../engine/AssetLoader';
 import type { ControlMode } from '../systems/SaveSystem';
 import type {
   CommunityState,
-  ConsumableType,
-  FirearmSlot,
   NPCSurvivor,
   Survivor,
   SurvivorQuest,
 } from '../types/game';
 
-export type PauseTab = 'bag' | 'squad' | 'settings';
+export type PauseTab = 'squad' | 'settings';
 
 export interface PauseMenuActions {
-  onSelectFirearmSlot: (slot: FirearmSlot) => void;
-  onUseItem: (type: ConsumableType) => void;
   onToggleFollower: (npcId: string) => void;
   onToggleMute: () => void;
   onToggleMusicMute: () => void;
@@ -46,7 +42,7 @@ export class PauseMenuModal {
   private actions: PauseMenuActions;
 
   public isOpen = false;
-  public activeTab: PauseTab = 'bag';
+  public activeTab: PauseTab = 'squad';
   private lastState: PauseMenuRenderState | null = null;
   private newRunConfirmArmed = false;
   private newRunConfirmTimer: number | null = null;
@@ -66,8 +62,7 @@ export class PauseMenuModal {
           <button id="btn-pause-close" class="hud-btn" type="button">Resume<span class="key-hint"> [Tab]</span></button>
         </div>
         <div class="pause-tabs" role="tablist">
-          <button class="ptab active" data-tab="bag" type="button">Bag</button>
-          <button class="ptab" data-tab="squad" type="button">Squad</button>
+          <button class="ptab active" data-tab="squad" type="button">Squad</button>
           <button class="ptab" data-tab="settings" type="button">Settings</button>
         </div>
         <div id="pause-body" class="inv-body"></div>
@@ -98,7 +93,7 @@ export class PauseMenuModal {
   }
 
   public cycleTab(delta: -1 | 1): void {
-    const order: PauseTab[] = ['bag', 'squad', 'settings'];
+    const order: PauseTab[] = ['squad', 'settings'];
     const idx = order.indexOf(this.activeTab);
     const nextIdx = (idx + delta + order.length) % order.length;
     this.activeTab = order[nextIdx];
@@ -140,9 +135,7 @@ export class PauseMenuModal {
       title.textContent = `${player.name} • Day ${community.dayNumber}`;
     }
 
-    if (this.activeTab === 'bag') {
-      this.renderBagTab(state);
-    } else if (this.activeTab === 'squad') {
+    if (this.activeTab === 'squad') {
       this.renderSquadTab(state);
     } else {
       this.renderSettingsTab(state);
@@ -161,140 +154,6 @@ export class PauseMenuModal {
     if (stats.moveSpeedMult > 1.01) perks.push(`+${Math.round((stats.moveSpeedMult - 1) * 100)}% Move Speed`);
     if (stats.moveSpeedMult < 0.99) perks.push(`-${Math.round((1 - stats.moveSpeedMult) * 100)}% Move Speed`);
     return perks.length > 0 ? perks.join(' • ') : 'Balanced Survivalist';
-  }
-
-  private renderBagTab(state: PauseMenuRenderState): void {
-    const { player } = state;
-
-    const consumablesHtml = (['bandage', 'medkit', 'snacks', 'plague_cure'] as ConsumableType[])
-      .map((k) => {
-        const meta = CONSUMABLE_META[k];
-        const count = player.consumables[k];
-        const disabled = count <= 0 || ((k === 'bandage' || k === 'medkit') && player.bandageTimer > 0);
-        return `
-          <div class="inv-row">
-            <div>
-              <strong>${meta.name} <span class="qty">x${count}</span></strong>
-              <small>${meta.description}</small>
-            </div>
-            <button class="hud-btn" data-use="${k}" ${disabled ? 'disabled' : ''}>Use</button>
-          </div>
-        `;
-      })
-      .join('');
-
-    const primaryActive = player.activeFirearmSlot === 'primary' && player.primaryWeapon !== null;
-    const throwMeta = player.equippedThrowable ? THROWABLE_META[player.equippedThrowable] : null;
-    const pKey = player.primaryWeapon ? getWeaponSpriteKey(player.primaryWeapon.id) : null;
-    const sKey = getWeaponSpriteKey(player.sidearmWeapon.id);
-    const mKey = getWeaponSpriteKey(player.meleeWeapon.id);
-
-    this.body.innerHTML = `
-      <div class="pause-stat-strip">
-        <div class="pstat"><span>HP</span><strong>${Math.ceil(player.hp)}/${player.maxHp}</strong></div>
-        <div class="pstat"><span>STAMINA</span><strong>${Math.round(player.stamina)}/${Math.round(player.fatigueCap)}</strong></div>
-        <div class="pstat"><span>PLAGUE</span><strong class="${player.plagueInfection > 0 ? 'danger-txt' : ''}">${Math.round(player.plagueInfection)}%</strong></div>
-        <div class="pstat"><span>TO EVAC</span><strong>${state.evacDistanceM}m</strong></div>
-      </div>
-
-      <div class="inv-section">
-        <h3>Equipped Loadout (4 Slots)</h3>
-        <div class="inv-row">
-          <div class="inv-row-media">
-            ${pKey ? `<img class="weapon-thumb sm" src="${getSpriteUrl(pKey)}" alt="" />` : ''}
-            <div>
-              <strong>Main Weapon: ${player.primaryWeapon ? player.primaryWeapon.name : 'Empty'}</strong>
-              <small>${
-                player.primaryWeapon
-                  ? `DMG ${player.primaryWeapon.damage}x${player.primaryWeapon.pellets} • Loaded ${player.primaryWeapon.ammoInMag}/${player.primaryWeapon.magSize} • Reserve ${player.ammoReserve}`
-                  : 'Find rifles, shotguns, or SMGs along the escape route'
-              }</small>
-            </div>
-          </div>
-          ${
-            player.primaryWeapon
-              ? primaryActive
-                ? '<span class="tag active">ACTIVE</span>'
-                : '<button class="hud-btn upgrade-ready" data-slot="primary">Equip</button>'
-              : '<span class="tag">EMPTY</span>'
-          }
-        </div>
-        <div class="inv-row">
-          <div class="inv-row-media">
-            ${sKey ? `<img class="weapon-thumb sm" src="${getSpriteUrl(sKey)}" alt="" />` : ''}
-            <div>
-              <strong>Sidearm: ${player.sidearmWeapon.name}</strong>
-              <small>Loaded ${player.sidearmWeapon.ammoInMag}/${player.sidearmWeapon.magSize} • Reserve ${player.ammoReserve}</small>
-            </div>
-          </div>
-          ${
-            !primaryActive
-              ? '<span class="tag active">ACTIVE</span>'
-              : '<button class="hud-btn upgrade-ready" data-slot="sidearm">Equip</button>'
-          }
-        </div>
-        <div class="inv-row">
-          <div class="inv-row-media">
-            ${mKey ? `<img class="weapon-thumb sm" src="${getSpriteUrl(mKey)}" alt="" />` : ''}
-            <div>
-              <strong>Melee: ${player.meleeWeapon.name}</strong>
-              <small>DMG ${player.meleeWeapon.damage} • Durability ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
-            </div>
-          </div>
-          <span class="tag active">EQUIPPED</span>
-        </div>
-        <div class="inv-row">
-          <div>
-            <strong>Throwable: ${throwMeta ? throwMeta.name : 'Empty'}</strong>
-            <small>${throwMeta ? throwMeta.description : 'Loot firecrackers or molotovs in containers (1 slot)'}</small>
-          </div>
-          <span class="tag ${throwMeta ? 'active' : ''}">${throwMeta ? 'READY [Q]' : 'EMPTY'}</span>
-        </div>
-        <div class="inv-row">
-          <div>
-            <strong>Armor: ${player.armor ? player.armor.name : 'None'}</strong>
-            <small>${
-              player.armor
-                ? `${Math.round(player.armor.armor)}/${player.armor.maxArmor} Durability • Absorbs ${Math.round(player.armor.damageReduction * 100)}% damage`
-                : 'Loot jackets, kevlar vests, or riot plates for protection'
-            }</small>
-          </div>
-          <span class="tag ${player.armor ? 'active' : ''}">${player.armor ? 'EQUIPPED' : 'NONE'}</span>
-        </div>
-      </div>
-
-      <div class="inv-section">
-        <h3>Character Perks (${player.role})</h3>
-        <div class="inv-row">
-          <div>
-            <strong>${player.name}</strong>
-            <small>${this.formatStatPerks(player.stats)}</small>
-          </div>
-        </div>
-      </div>
-
-      <div class="inv-section">
-        <h3>Supplies & Medicine</h3>
-        ${consumablesHtml}
-      </div>
-    `;
-
-    this.body.querySelectorAll('[data-use]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const type = (btn as HTMLElement).dataset.use as ConsumableType;
-        this.actions.onUseItem(type);
-        if (this.lastState && this.isOpen) this.render(this.lastState);
-      });
-    });
-
-    this.body.querySelectorAll('[data-slot]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const slot = (btn as HTMLElement).dataset.slot as FirearmSlot;
-        if (!slot) return;
-        this.actions.onSelectFirearmSlot(slot);
-        if (this.lastState) this.render(this.lastState);
-      });
-    });
   }
 
   private renderSquadTab(state: PauseMenuRenderState): void {
