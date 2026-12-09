@@ -620,7 +620,7 @@ export class CombatSystem {
       },
       player.angle,
     );
-    noise.emit(player.pos, rw.noiseRadius, 'player', zombies, segments, nowSeconds);
+    noise.emit(player.pos, rw.noiseRadius, 'gunfire', zombies, segments, nowSeconds);
 
     const baseSpread = player.isAiming
       ? rw.aimSpreadRad * Math.max(0.35, 1 - player.aimSteadyTimer * 0.7)

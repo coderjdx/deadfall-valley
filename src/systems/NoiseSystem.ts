@@ -5,6 +5,7 @@ export class NoiseSystem {
   private nextId = 1;
   public ripples: NoiseRipple[] = [];
   public playerNoiseLevel = 0; // 0..1 rolling meter for HUD
+  public onGunfire?: (pos: Vec2, radius: number) => void;
 
   public emit(
     pos: Vec2,
@@ -16,6 +17,7 @@ export class NoiseSystem {
   ): void {
     const colorMap: Record<NoiseRipple['source'], string> = {
       player: radius > 300 ? '#f97316' : '#cbd5e1',
+      gunfire: '#ef4444',
       zombie: '#ef4444',
       decoy: '#facc15',
       explosion: '#fb923c',
@@ -31,18 +33,19 @@ export class NoiseSystem {
       source,
     });
 
-    if (source === 'player') {
-      this.playerNoiseLevel = Math.min(1, Math.max(this.playerNoiseLevel, radius / 620));
+    if (source === 'player' || source === 'gunfire') {
+      const denom = source === 'gunfire' ? 520 : 620;
+      this.playerNoiseLevel = Math.min(1, Math.max(this.playerNoiseLevel, radius / denom));
     }
 
-    // Alert zombies within effective radius (walls attenuate hearing by 38%)
+    // Alert zombies within effective radius (gunfire punches through walls much better than footsteps)
     for (const z of zombies) {
-      if (z.state === 'downed') continue;
+      if (z.state === 'downed' || z.state === 'executed') continue;
       const d = dist(z.pos, pos);
       if (d > radius) continue;
 
       const los = hasLineOfSight(pos, z.pos, segments);
-      const effectiveRadius = los ? radius : radius * 0.62;
+      const effectiveRadius = los ? radius : source === 'gunfire' ? radius * 0.88 : radius * 0.62;
       if (d > effectiveRadius) continue;
 
       // Decoys override chasing unless zombie is right on top of player
@@ -51,6 +54,24 @@ export class NoiseSystem {
         z.alertTimer = 5.5;
         z.state = 'investigate';
         z.lastHeardTime = nowSeconds;
+      } else if (source === 'gunfire') {
+        if (d <= effectiveRadius * 0.72) {
+          z.alertTarget = { x: pos.x, y: pos.y };
+          z.alertTimer = 11.0;
+          if (z.state !== 'windup' && z.state !== 'attack' && z.state !== 'staggered') {
+            z.state = 'chase';
+          }
+          z.lastHeardTime = nowSeconds;
+        } else if (z.state === 'idle' || z.state === 'wander' || z.state === 'investigate') {
+          z.alertTarget = { x: pos.x, y: pos.y };
+          z.alertTimer = 11.5;
+          z.state = 'investigate';
+          z.lastHeardTime = nowSeconds;
+        } else if (z.state === 'chase') {
+          z.alertTarget = { x: pos.x, y: pos.y };
+          z.alertTimer = Math.max(z.alertTimer, 9.5);
+          z.lastHeardTime = nowSeconds;
+        }
       } else if (z.state === 'idle' || z.state === 'wander' || z.state === 'investigate') {
         z.alertTarget = { x: pos.x, y: pos.y };
         z.alertTimer = 6.5;
@@ -60,6 +81,10 @@ export class NoiseSystem {
         z.alertTarget = { x: pos.x, y: pos.y };
         z.lastHeardTime = nowSeconds;
       }
+    }
+
+    if (source === 'gunfire') {
+      this.onGunfire?.(pos, radius);
     }
   }
 

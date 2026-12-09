@@ -4,10 +4,12 @@ import {
   angleDiff,
   dist,
   hasLineOfSight,
+  pointInRect,
   resolveCircleCircle,
   resolveCircleRect,
 } from '../engine/Physics';
 import type {
+  Building,
   BushProp,
   Door,
   PlagueHeart,
@@ -36,9 +38,15 @@ export interface SavedZombie {
 export class ZombieAI {
   private nextId = 1;
   public zombies: Zombie[] = [];
+  private densitySpawnTimer = 0;
+  private gunfireHeat = 0;
+  private gunfireSpawnCooldown = 0;
 
   public spawnInitialPopulation(startSpawn: Vec2): void {
     this.zombies = [];
+    this.densitySpawnTimer = 0;
+    this.gunfireHeat = 0;
+    this.gunfireSpawnCooldown = 0;
 
     // Curated spawns around key POIs + roads for tense stealth-first traversal NW -> SE
     const spawns: Array<{ x: number; y: number; type: ZombieType; guard?: boolean }> = [
@@ -177,6 +185,9 @@ export class ZombieAI {
   public restoreZombies(saved: SavedZombie[]): void {
     this.zombies = [];
     this.nextId = 1;
+    this.densitySpawnTimer = 0;
+    this.gunfireHeat = 0;
+    this.gunfireSpawnCooldown = 0;
     for (const s of saved) {
       if (!s || !s.pos || !s.homePos) continue;
       const z = this.createZombie(s.pos.x, s.pos.y, s.type, Boolean(s.isPlagueGuard));
@@ -245,13 +256,225 @@ export class ZombieAI {
     }
   }
 
+  private findOpenSpawnPos(
+    center: Vec2,
+    minR: number,
+    maxR: number,
+    worldW: number,
+    worldH: number,
+    buildings: Building[],
+    walls: Rect[],
+    fences: Rect[],
+    startSpawn: Vec2,
+    preferAngle?: number,
+  ): Vec2 | null {
+    for (let attempt = 0; attempt < 14; attempt++) {
+      const a =
+        preferAngle !== undefined && attempt < 10
+          ? preferAngle + (Math.random() - 0.5) * 2.2
+          : Math.random() * Math.PI * 2;
+      const r = minR + Math.random() * (maxR - minR);
+      const x = Math.max(50, Math.min(worldW - 50, center.x + Math.cos(a) * r));
+      const y = Math.max(50, Math.min(worldH - 50, center.y + Math.sin(a) * r));
+      const candidate = { x, y };
+
+      if (dist(candidate, startSpawn) < 340) continue;
+
+      let blocked = false;
+      for (const b of buildings) {
+        if (
+          pointInRect(candidate, {
+            x: b.bounds.x - 24,
+            y: b.bounds.y - 24,
+            w: b.bounds.w + 48,
+            h: b.bounds.h + 48,
+          })
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      for (const w of walls) {
+        if (
+          pointInRect(candidate, {
+            x: w.x - 18,
+            y: w.y - 18,
+            w: w.w + 36,
+            h: w.h + 36,
+          })
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      for (const f of fences) {
+        if (
+          pointInRect(candidate, {
+            x: f.x - 18,
+            y: f.y - 18,
+            w: f.w + 36,
+            h: f.h + 36,
+          })
+        ) {
+          blocked = true;
+          break;
+        }
+      }
+      if (blocked) continue;
+
+      return candidate;
+    }
+    return null;
+  }
+
+  public maintainCompanionDensity(
+    dt: number,
+    player: Survivor,
+    companionCount: number,
+    buildings: Building[],
+    walls: Rect[],
+    fences: Rect[],
+    startSpawn: Vec2,
+    worldW: number,
+    worldH: number,
+  ): void {
+    this.gunfireHeat = Math.max(0, this.gunfireHeat - dt * 0.14);
+    this.gunfireSpawnCooldown = Math.max(0, this.gunfireSpawnCooldown - dt);
+
+    if (companionCount <= 0 || !player.alive) return;
+
+    const maxWorldZombies = 105 + companionCount * 24;
+    const targetLocal = 5 + companionCount * 3;
+
+    let localCount = 0;
+    for (const z of this.zombies) {
+      if (z.hp <= 0 || z.state === 'executed') continue;
+      if (dist(z.pos, player.pos) <= 950) {
+        localCount += 1;
+      }
+    }
+
+    this.densitySpawnTimer -= dt;
+    if (
+      this.densitySpawnTimer <= 0 &&
+      localCount < targetLocal &&
+      this.zombies.length < maxWorldZombies
+    ) {
+      this.densitySpawnTimer = Math.max(2.6, 5.2 - companionCount * 0.55);
+      const batch = Math.min(
+        2 + Math.floor(companionCount / 2),
+        targetLocal - localCount,
+        maxWorldZombies - this.zombies.length,
+      );
+      const speed = Math.hypot(player.vel.x, player.vel.y);
+      const preferAngle = speed > 25 ? Math.atan2(player.vel.y, player.vel.x) : player.angle;
+
+      for (let i = 0; i < batch; i++) {
+        const pos = this.findOpenSpawnPos(
+          player.pos,
+          540,
+          840,
+          worldW,
+          worldH,
+          buildings,
+          walls,
+          fences,
+          startSpawn,
+          preferAngle,
+        );
+        if (!pos) continue;
+
+        const roll = Math.random();
+        let type: ZombieType = 'walker';
+        if (companionCount >= 3 && roll < 0.06) {
+          type = 'feral';
+        } else if (companionCount >= 2 && roll < 0.14) {
+          type = Math.random() < 0.5 ? 'screamer' : 'bloater';
+        } else if (roll < 0.22 + companionCount * 0.05) {
+          type = 'plague';
+        }
+
+        const z = this.createZombie(pos.x, pos.y, type, false);
+        z.state = 'wander';
+        this.zombies.push(z);
+      }
+    }
+  }
+
+  public handleGunfireAttraction(
+    pos: Vec2,
+    radius: number,
+    player: Survivor,
+    companionCount: number,
+    buildings: Building[],
+    walls: Rect[],
+    fences: Rect[],
+    startSpawn: Vec2,
+    worldW: number,
+    worldH: number,
+  ): void {
+    if (!player.alive || dist(pos, player.pos) > 950) return;
+    this.gunfireHeat = Math.min(6, this.gunfireHeat + radius / 520);
+    if (this.gunfireHeat < 1.35 || this.gunfireSpawnCooldown > 0) return;
+
+    const maxWorldZombies = 115 + companionCount * 26;
+    if (this.zombies.length >= maxWorldZombies) return;
+
+    const count = Math.min(
+      maxWorldZombies - this.zombies.length,
+      4 + companionCount,
+      Math.max(2, Math.round(this.gunfireHeat * 1.15) + Math.floor(companionCount * 0.6)),
+    );
+
+    let spawned = 0;
+    for (let i = 0; i < count; i++) {
+      const spawnPos = this.findOpenSpawnPos(
+        pos,
+        470,
+        760,
+        worldW,
+        worldH,
+        buildings,
+        walls,
+        fences,
+        startSpawn,
+      );
+      if (!spawnPos) continue;
+
+      const roll = Math.random();
+      let type: ZombieType = 'walker';
+      if ((radius >= 900 || companionCount >= 2) && roll < 0.07) {
+        type = 'feral';
+      } else if (roll < 0.28 + companionCount * 0.04) {
+        type = 'plague';
+      }
+
+      const z = this.createZombie(spawnPos.x, spawnPos.y, type, false);
+      z.state = 'chase';
+      z.alertTarget = { x: pos.x, y: pos.y };
+      z.alertTimer = 14;
+      this.zombies.push(z);
+      spawned++;
+    }
+
+    if (spawned > 0) {
+      this.gunfireHeat = Math.max(0, this.gunfireHeat - 1.35);
+      this.gunfireSpawnCooldown = Math.max(3.2, 5.5 - companionCount * 0.45);
+    }
+  }
+
   public spawnExtractionWave(
     center: Vec2,
     worldW: number,
     worldH: number,
     waveIndex: number,
+    companionCount = 0,
   ): void {
-    const count = 4 + (waveIndex >= 2 ? 1 : 0);
+    const count = 4 + (waveIndex >= 2 ? 1 : 0) + Math.round(companionCount * 1.5);
     for (let i = 0; i < count; i++) {
       const t = count > 1 ? i / (count - 1) : 0.5;
       // Approach cleanly from west/north open approaches toward the SE helipad

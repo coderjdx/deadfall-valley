@@ -245,11 +245,35 @@ export class Game {
     this.camera.setViewport(this.viewW, this.viewH);
   };
 
+  private getActiveCompanionCount(): number {
+    return this.survivors.npcs.filter(
+      (n) =>
+        n.alive &&
+        !n.controlledByPlayer &&
+        n.faction === 'community' &&
+        (n.followingPlayer || dist(n.pos, this.player.pos) <= 650),
+    ).length;
+  }
+
   private initNewRun(): void {
     this.world = generateNeighborhood();
     this.fog = new FogOfWar(this.world.width, this.world.height);
     this.fog.reset(this.world.startSpawn);
     this.noise = new NoiseSystem();
+    this.noise.onGunfire = (pos, radius) => {
+      this.zombieAI.handleGunfireAttraction(
+        pos,
+        radius,
+        this.player,
+        this.getActiveCompanionCount(),
+        this.world.buildings,
+        this.world.walls,
+        this.world.fences,
+        this.world.startSpawn,
+        this.world.width,
+        this.world.height,
+      );
+    };
     this.particles = new ParticleSystem();
     this.combat = new CombatSystem();
     this.zombieAI = new ZombieAI();
@@ -983,7 +1007,7 @@ export class Game {
         const ratio = ph.hp / ph.maxHp;
         if (ratio <= ph.nextWaveThreshold && ph.hp > 0) {
           ph.nextWaveThreshold -= 0.32;
-          this.zombieAI.spawnPlagueWave(ph.pos, 4);
+          this.zombieAI.spawnPlagueWave(ph.pos, 4 + this.getActiveCompanionCount());
           this.particles.addFloatingText(ph.pos, 'PLAGUE WAVE!', '#e11d48');
           this.sound.playScreamerShriek();
           this.noise.emit(ph.pos, 500, 'zombie', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
@@ -1373,6 +1397,18 @@ export class Game {
       this.world.height,
       this.elapsedSeconds,
       this.solidSegments,
+    );
+
+    this.zombieAI.maintainCompanionDensity(
+      dt,
+      this.player,
+      this.getActiveCompanionCount(),
+      this.world.buildings,
+      this.world.walls,
+      this.world.fences,
+      this.world.startSpawn,
+      this.world.width,
+      this.world.height,
     );
 
     this.survivors.update(
@@ -2252,6 +2288,7 @@ export class Game {
           this.world.width,
           this.world.height,
           this.extractionWaveIndex,
+          this.getActiveCompanionCount(),
         );
         this.extractionWaveIndex += 1;
         ez.nextWaveTimer = 8.4;

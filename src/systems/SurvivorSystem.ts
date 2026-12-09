@@ -1235,7 +1235,8 @@ export class SurvivorSystem {
       sound.playGunshot(false);
     }
     particles.spawnSparks(muzzle, shotAngle, 4, '#fde047');
-    noise.emit(npc.pos, 320, 'player', zombies, segments, nowSeconds);
+    const gunNoise = Math.round((npc.rangedWeapon?.noiseRadius ?? 680) * 0.85);
+    noise.emit(npc.pos, gunNoise, 'gunfire', zombies, segments, nowSeconds);
 
     if (hitType === 'player') {
       player.hp = Math.max(0, player.hp - npc.damage);

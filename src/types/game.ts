@@ -353,7 +353,7 @@ export interface NoiseRipple {
   maxRadius: number;
   alpha: number;
   color: string;
-  source: 'player' | 'zombie' | 'decoy' | 'explosion';
+  source: 'player' | 'gunfire' | 'zombie' | 'decoy' | 'explosion';
 }
 
 export interface Projectile {
