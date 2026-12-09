@@ -504,12 +504,12 @@ export function generateNeighborhood(): WorldData {
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
     ]),
     makeContainer('c_start_2', 'start_safehouse', 'Wall Rack', 390, 175, 54, 32, 'ammo', [
-      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
       { kind: 'ammo', count: 6, label: '9mm Ammo x6' },
     ]),
     makeContainer('c_start_3', 'start_safehouse', 'Entry Bench', 390, 315, 56, 32, 'weapons', [
       { kind: 'melee', weaponId: 'crowbar', label: 'Heavy Crowbar' },
-      { kind: 'consumable', consumable: 'molotov', count: 1, label: 'Molotov x1' },
+      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
     ]),
 
     // 2. Oakwood House
@@ -519,7 +519,7 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_oak_2', 'oakwood_house', 'Kitchen Pantry', 515, 1385, 52, 34, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
-      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
     ]),
 
     // 3. Valley Mart
@@ -532,7 +532,7 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_mart_3', 'valley_mart', 'Back Counter', 565, 760, 52, 36, 'mixed', [
       { kind: 'ammo', count: 10, label: '9mm Ammo x10' },
-      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
     ]),
 
     // 4. Pine Clinic
@@ -555,7 +555,7 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_hw_2', 'millers_hardware', 'Tool Chest', 1625, 610, 54, 34, 'materials', [
       { kind: 'melee', weaponId: 'fire_axe', label: 'Firefighter Axe' },
-      { kind: 'consumable', consumable: 'molotov', count: 1, label: 'Molotov x1' },
+      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
     ]),
     makeContainer('c_hw_3', 'millers_hardware', 'Work Bench', 1780, 775, 58, 34, 'ammo', [
       { kind: 'ammo', count: 12, label: 'Rounds x12' },
@@ -574,10 +574,10 @@ export function generateNeighborhood(): WorldData {
 
     // 7. Red Star Fuel
     makeContainer('c_gas_1', 'red_star_fuel', 'Fuel Drum Rack', 1775, 1395, 52, 38, 'fuel', [
-      { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
+      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
     ]),
     makeContainer('c_gas_2', 'red_star_fuel', 'Checkout Counter', 1610, 1525, 64, 34, 'mixed', [
-      { kind: 'consumable', consumable: 'firecracker', count: 3, label: 'Firecrackers x3' },
+      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
       { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks x1' },
     ]),
 
@@ -585,7 +585,7 @@ export function generateNeighborhood(): WorldData {
     makeContainer('c_mill_1', 'old_mill', 'Military Crate', 2825, 340, 62, 36, 'ammo', [
       { kind: 'ranged', weaponId: 'service_rifle', label: '5.56 Service Carbine' },
       { kind: 'ammo', count: 20, label: '5.56 Rounds x20' },
-      { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
+      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
     ]),
     makeContainer('c_mill_2', 'old_mill', 'Medical Drop', 2495, 640, 58, 34, 'meds', [
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },
@@ -603,12 +603,12 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_pol_3', 'sheriff_substation', 'Duty Desk', 2485, 1345, 56, 34, 'meds', [
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Bandage x2' },
-      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
     ]),
 
     // 10. Cedar Auto Shop
     makeContainer('c_auto_1', 'cedar_auto', 'Oil Drum Bay', 4135, 445, 56, 36, 'fuel', [
-      { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
+      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
       { kind: 'melee', weaponId: 'crowbar', label: 'Heavy Crowbar' },
     ]),
     makeContainer('c_auto_2', 'cedar_auto', 'Parts Rack', 3890, 620, 58, 34, 'materials', [
@@ -623,13 +623,13 @@ export function generateNeighborhood(): WorldData {
     ]),
     makeContainer('c_pharm_2', 'riverside_pharmacy', 'Front Shelf', 3930, 1555, 58, 32, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
-      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
     ]),
 
     // 12. Ranger Cabin
     makeContainer('c_ranger_1', 'ranger_cabin', 'Gear Locker', 530, 1945, 56, 34, 'materials', [
       { kind: 'melee', weaponId: 'fire_axe', label: 'Firefighter Axe' },
-      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
     ]),
     makeContainer('c_ranger_2', 'ranger_cabin', 'Supply Trunk', 345, 2090, 54, 34, 'mixed', [
       { kind: 'ammo', count: 12, label: 'Rounds x12' },
@@ -665,10 +665,10 @@ export function generateNeighborhood(): WorldData {
     // 16. Southside Diner
     makeContainer('c_diner_1', 'southside_diner', 'Walk-In Cooler', 3240, 2730, 56, 36, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 3, label: 'Trail Snacks x3' },
-      { kind: 'consumable', consumable: 'firecracker', count: 2, label: 'Firecrackers x2' },
+      { kind: 'throwable', throwable: 'firecracker', label: 'Firecrackers' },
     ]),
     makeContainer('c_diner_2', 'southside_diner', 'Kitchen Counter', 3055, 2890, 58, 32, 'fuel', [
-      { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
+      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
       { kind: 'consumable', consumable: 'bandage', count: 1, label: 'Bandage x1' },
     ]),
 
@@ -676,7 +676,7 @@ export function generateNeighborhood(): WorldData {
     makeContainer('c_depot_1', 'harbor_depot', 'Spec-Ops Crate', 4240, 2665, 62, 36, 'ammo', [
       { kind: 'ranged', weaponId: 'service_rifle', label: '5.56 Service Carbine' },
       { kind: 'ammo', count: 24, label: '5.56 Rounds x24' },
-      { kind: 'consumable', consumable: 'molotov', count: 2, label: 'Molotov x2' },
+      { kind: 'throwable', throwable: 'molotov', label: 'Molotov Cocktail' },
     ]),
     makeContainer('c_depot_2', 'harbor_depot', 'Hazmat Locker', 3890, 2965, 58, 34, 'meds', [
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure x1' },

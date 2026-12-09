@@ -21,6 +21,7 @@ import type {
   ZombieType,
 } from '../types/game';
 import type { CombatSystem } from './CombatSystem';
+import { interruptPlayerBandage } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
 
@@ -617,6 +618,7 @@ export class ZombieAI {
             if (dToPlayer < 175 && player.dodgeTimer <= 0) {
               player.stunTimer = Math.max(player.stunTimer, 0.55);
               particles.addFloatingText(player.pos, 'STUNNED!', '#fbbf24');
+              interruptPlayerBandage(player, particles);
             }
             z.state = 'chase';
             z.attackCooldown = 4.5;
@@ -810,6 +812,7 @@ export class ZombieAI {
     player.pendingMelee = null;
     player.meleeBuffered = false;
     player.isCrouching = false;
+    interruptPlayerBandage(player, particles);
     combat.hitStopTimer = Math.max(combat.hitStopTimer, 0.05);
     sound.playHurt();
     camera.addShake(0.36);

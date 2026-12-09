@@ -1,29 +1,24 @@
-import { cloneMelee, cloneRanged } from '../data/catalog';
+import { cloneMelee, cloneRanged, THROWABLE_META } from '../data/catalog';
 import type { SoundEngine } from '../audio/SoundEngine';
 import { dist, hasLineOfSight } from '../engine/Physics';
 import type { FogOfWar } from './FogOfWar';
 import type { ParticleSystem } from './ParticleSystem';
 import type { NoiseSystem } from './NoiseSystem';
-import {
-  getWitsCrashChance,
-  getWitsNoiseMult,
-  getWitsSearchSpeedMult,
-} from '../data/skills';
 import type {
   Building,
   Container,
+  ContainerLootItem,
   Door,
   ExtractionZone,
   PlagueHeart,
   Segment,
-  SkillId,
   Survivor,
   VantagePoint,
   Zombie,
 } from '../types/game';
 
 export interface InteractionPrompt {
-  kind: 'door' | 'container' | 'vantage' | 'npc' | 'extract';
+  kind: 'door' | 'container' | 'vantage' | 'npc' | 'extract' | 'swap';
   pos: { x: number; y: number };
   label: string;
   subLabel?: string;
@@ -39,6 +34,12 @@ export interface SurveyDiscoveryStats {
 
 export class ScavengeSystem {
   private searchAudioTimer = 0;
+
+  private getSwappableIndex(container: Container): number {
+    return container.items.findIndex(
+      (i) => i.kind === 'melee' || i.kind === 'ranged' || i.kind === 'throwable',
+    );
+  }
 
   public getNearestDoor(
     player: Survivor,
@@ -202,6 +203,28 @@ export class ScavengeSystem {
           fastSearch: isFastHeld,
         };
       }
+      const swapIdx = this.getSwappableIndex(container);
+      if (swapIdx >= 0) {
+        const swappable = container.items[swapIdx];
+        const sub =
+          swappable.kind === 'throwable'
+            ? 'Replaces equipped throwable'
+            : swappable.kind === 'melee'
+              ? 'Replaces melee weapon'
+              : swappable.weaponId && cloneRanged(swappable.weaponId).slot === 'primary'
+                ? 'Equips in Main Weapon slot'
+                : 'Equips in Sidearm slot';
+        return {
+          kind: 'swap',
+          pos: { x: container.pos.x, y: container.pos.y - 24 },
+          label: touchMode
+            ? `Tap SWAP for ${swappable.label}`
+            : gpMode
+              ? `[A] Swap for ${swappable.label}`
+              : `[E] Swap for ${swappable.label}`,
+          subLabel: sub,
+        };
+      }
     }
 
     const door = this.getNearestDoor(player, doors, doorLosSegments);
@@ -250,7 +273,6 @@ export class ScavengeSystem {
     onVantageSurveyed: (vp: VantagePoint, stats: SurveyDiscoveryStats) => void,
     onExtractionSignaled?: () => void,
     onProgressChanged?: () => void,
-    onSkillXp?: (skill: SkillId, xp: number) => void,
     doorLosSegments: Segment[] = [],
   ): void {
     player.isSearching = false;
@@ -301,6 +323,16 @@ export class ScavengeSystem {
 
     const container = this.getNearestContainer(player, containers, segments);
 
+    // Swap weapon or throwable from searched container / fallen human pack
+    if (container && container.searched && ePressed) {
+      const swapIdx = this.getSwappableIndex(container);
+      if (swapIdx >= 0) {
+        this.performSwap(player, container, swapIdx, particles, sound);
+        onProgressChanged?.();
+        return;
+      }
+    }
+
     // Door toggle on single E press when not actively starting/finishing a container
     if (ePressed && (!container || container.searched)) {
       const door = this.getNearestDoor(player, doors, doorLosSegments);
@@ -318,9 +350,7 @@ export class ScavengeSystem {
       const fast = !container.isBodyLoot && shiftHeld;
       player.isSearching = true;
       player.isFastSearching = fast;
-      const witsSpeed = getWitsSearchSpeedMult(player.skills);
-      const witsNoise = getWitsNoiseMult(player.skills);
-      const rate = (container.isBodyLoot ? 1 / 0.65 : fast ? 1 / 0.95 : 1 / 2.4) * witsSpeed;
+      const rate = container.isBodyLoot ? 1 / 0.65 : fast ? 1 / 0.95 : 1 / 2.4;
       const prevProg = container.searchProgress;
       container.searchProgress = Math.min(1, container.searchProgress + dt * rate);
 
@@ -330,7 +360,7 @@ export class ScavengeSystem {
         sound.playSearchTick(fast);
         noise.emit(
           player.pos,
-          Math.round((container.isBodyLoot ? 24 : fast ? 115 : 42) * witsNoise),
+          container.isBodyLoot ? 24 : fast ? 115 : 42,
           'player',
           zombies,
           segments,
@@ -340,12 +370,12 @@ export class ScavengeSystem {
 
       // Fast search crash roll once past 45% (building containers only)
       if (!container.isBodyLoot && fast && !container.crashed && prevProg < 0.45 && container.searchProgress >= 0.45) {
-        if (Math.random() < getWitsCrashChance(player.skills)) {
+        if (Math.random() < 0.24) {
           container.crashed = true;
           container.searchProgress = Math.max(0.18, container.searchProgress - 0.22);
           player.stunTimer = 0.35;
           sound.playCrashClatter();
-          noise.emit(container.pos, Math.round(430 * witsNoise), 'player', zombies, segments, nowSeconds);
+          noise.emit(container.pos, 430, 'player', zombies, segments, nowSeconds);
           particles.addFloatingText(container.pos, 'CLATTER!!', '#f97316');
           particles.spawnSparks(container.pos, Math.random() * Math.PI * 2, 10, '#f97316');
         }
@@ -353,10 +383,56 @@ export class ScavengeSystem {
 
       if (container.searchProgress >= 1) {
         this.completeSearch(container, containers, player, buildings, particles, sound);
-        onSkillXp?.('wits', container.isBodyLoot ? 6 : 14);
         onProgressChanged?.();
       }
     }
+  }
+
+  private performSwap(
+    player: Survivor,
+    container: Container,
+    swapIdx: number,
+    particles: ParticleSystem,
+    sound: SoundEngine,
+  ): void {
+    const [picked] = container.items.splice(swapIdx, 1);
+    if (!picked) return;
+
+    let msg = `EQUIPPED ${picked.label.toUpperCase()}`;
+    if (picked.kind === 'melee' && picked.weaponId) {
+      const prev = player.meleeWeapon;
+      player.meleeWeapon = cloneMelee(picked.weaponId);
+      container.items.push({ kind: 'melee', weaponId: prev.id, label: prev.name });
+      msg = `EQUIPPED ${player.meleeWeapon.name.toUpperCase()}`;
+    } else if (picked.kind === 'ranged' && picked.weaponId) {
+      const w = cloneRanged(picked.weaponId);
+      if (w.slot === 'primary') {
+        const prev = player.primaryWeapon;
+        player.primaryWeapon = w;
+        player.activeFirearmSlot = 'primary';
+        player.reloadTimer = 0;
+        if (prev) {
+          container.items.push({ kind: 'ranged', weaponId: prev.id, label: prev.name });
+        }
+      } else {
+        const prev = player.sidearmWeapon;
+        player.sidearmWeapon = w;
+        player.activeFirearmSlot = 'sidearm';
+        player.reloadTimer = 0;
+        container.items.push({ kind: 'ranged', weaponId: prev.id, label: prev.name });
+      }
+      msg = `EQUIPPED ${w.name.toUpperCase()}`;
+    } else if (picked.kind === 'throwable' && picked.throwable) {
+      const prev = player.equippedThrowable;
+      player.equippedThrowable = picked.throwable;
+      if (prev) {
+        container.items.push({ kind: 'throwable', throwable: prev, label: THROWABLE_META[prev].name });
+      }
+      msg = `EQUIPPED ${THROWABLE_META[picked.throwable].name.toUpperCase()}`;
+    }
+
+    particles.addFloatingText(player.pos, msg, '#fde047');
+    sound.playDeposit();
   }
 
   private completeVantageSurvey(
@@ -422,6 +498,7 @@ export class ScavengeSystem {
     container.searchProgress = 1;
 
     const lootMessages: string[] = [];
+    const remainingItems: ContainerLootItem[] = [];
 
     for (const item of container.items) {
       if (item.kind === 'consumable' && item.consumable) {
@@ -432,28 +509,40 @@ export class ScavengeSystem {
         const qty = item.count ?? 8;
         player.ammoReserve += qty;
         lootMessages.push(item.label || `+${qty} Ammo`);
+      } else if (item.kind === 'throwable' && item.throwable) {
+        if (!player.equippedThrowable) {
+          player.equippedThrowable = item.throwable;
+          lootMessages.push(`Equipped ${THROWABLE_META[item.throwable].name}`);
+        } else {
+          remainingItems.push(item);
+          lootMessages.push(`${item.label} [E]`);
+        }
       } else if (item.kind === 'melee' && item.weaponId) {
         const w = cloneMelee(item.weaponId);
         if (w.damage > player.meleeWeapon.damage) {
-          player.stashedMelee.push(player.meleeWeapon);
+          const prev = player.meleeWeapon;
           player.meleeWeapon = w;
+          remainingItems.push({ kind: 'melee', weaponId: prev.id, label: prev.name });
           lootMessages.push(`Equipped ${w.name}!`);
         } else {
-          player.stashedMelee.push(w);
-          lootMessages.push(`Found ${w.name} [Tab]`);
+          remainingItems.push(item);
+          lootMessages.push(`${w.name} [E]`);
         }
       } else if (item.kind === 'ranged' && item.weaponId) {
         const w = cloneRanged(item.weaponId);
-        if (w.damage > player.rangedWeapon.damage && player.rangedWeapon.id !== w.id) {
-          player.stashedRanged.push(player.rangedWeapon);
-          player.rangedWeapon = w;
+        if (w.slot === 'primary' && !player.primaryWeapon) {
+          player.primaryWeapon = w;
+          player.activeFirearmSlot = 'primary';
+          player.reloadTimer = 0;
           lootMessages.push(`Equipped ${w.name}!`);
         } else {
-          player.stashedRanged.push(w);
-          lootMessages.push(`Found ${w.name} [Tab]`);
+          remainingItems.push(item);
+          lootMessages.push(`${w.name} [E]`);
         }
       }
     }
+
+    container.items = remainingItems;
 
     if (lootMessages.length === 0) {
       lootMessages.push('Empty');

@@ -1,4 +1,4 @@
-import type { Vec2 } from '../types/game';
+import type { ThrowableType, Vec2 } from '../types/game';
 
 export interface TouchStateUpdate {
   visible: boolean;
@@ -9,10 +9,10 @@ export interface TouchStateUpdate {
   magSize: number;
   ammoReserve: number;
   isReloading: boolean;
-  selectedThrowable: 'firecracker' | 'molotov';
+  selectedThrowable: ThrowableType | null;
   throwableCount: number;
   finisherKind: 'stealth' | 'ground' | 'stagger' | null;
-  promptKind: 'door' | 'container' | 'vantage' | 'npc' | 'extract' | null;
+  promptKind: 'door' | 'container' | 'vantage' | 'npc' | 'extract' | 'swap' | null;
   promptProgress: number;
   promptNpcAction?: 'talk' | 'recruit' | 'quest' | 'follow';
   enemyWindingUpNearby: boolean;
@@ -435,7 +435,12 @@ export class TouchControls {
     this.reloadBtn.textContent = state.isReloading ? '...' : 'RLD';
 
     // Throwable button state
-    const throwShort = state.selectedThrowable === 'molotov' ? 'MOL' : 'CRK';
+    const throwShort =
+      state.selectedThrowable === 'molotov'
+        ? 'MOL'
+        : state.selectedThrowable === 'firecracker'
+          ? 'CRK'
+          : 'THR';
     this.throwBtn.innerHTML = `${throwShort}<b>${state.throwableCount}</b>`;
     this.throwBtn.classList.toggle('dim', state.throwableCount <= 0);
     this.throwBtn.classList.toggle('molotov', state.selectedThrowable === 'molotov');
@@ -474,7 +479,9 @@ export class TouchControls {
                 ? 'HOLD LOOT'
                 : state.promptKind === 'extract'
                   ? 'HOLD EVAC'
-                  : 'DOOR';
+                  : state.promptKind === 'swap'
+                    ? 'SWAP'
+                    : 'DOOR';
       }
       if (prog) {
         const pct = Math.max(0, Math.min(100, state.promptProgress * 100));

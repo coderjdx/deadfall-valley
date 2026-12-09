@@ -1,26 +1,18 @@
-import { CONSUMABLE_META } from '../data/catalog';
-import {
-  formatSkillStars,
-  getSkillXpRequired,
-  SKILL_IDS,
-  SKILL_MAX_LEVEL,
-  SKILL_META,
-} from '../data/skills';
+import { CONSUMABLE_META, getActiveFirearm, THROWABLE_META } from '../data/catalog';
 import type { ControlMode } from '../systems/SaveSystem';
 import type {
   CommunityState,
   ConsumableType,
+  FirearmSlot,
   NPCSurvivor,
   Survivor,
   SurvivorQuest,
-  SurvivorSkills,
 } from '../types/game';
 
 export type PauseTab = 'bag' | 'squad' | 'settings';
 
 export interface PauseMenuActions {
-  onEquipMelee: (index: number) => void;
-  onEquipRanged: (index: number) => void;
+  onSelectFirearmSlot: (slot: FirearmSlot) => void;
   onUseItem: (type: ConsumableType) => void;
   onToggleFollower: (npcId: string) => void;
   onSwitchSurvivor: (npcId: string) => void;
@@ -160,58 +152,25 @@ export class PauseMenuModal {
   private renderBagTab(state: PauseMenuRenderState): void {
     const { player } = state;
 
-    const consumablesHtml = (['bandage', 'snacks', 'plague_cure', 'firecracker', 'molotov'] as ConsumableType[])
+    const consumablesHtml = (['bandage', 'snacks', 'plague_cure'] as ConsumableType[])
       .map((k) => {
         const meta = CONSUMABLE_META[k];
         const count = player.consumables[k];
-        const canUse = k === 'bandage' || k === 'snacks' || k === 'plague_cure';
+        const disabled = count <= 0 || (k === 'bandage' && player.bandageTimer > 0);
         return `
           <div class="inv-row">
             <div>
               <strong>${meta.name} <span class="qty">x${count}</span></strong>
               <small>${meta.description}</small>
             </div>
-            ${
-              canUse
-                ? `<button class="hud-btn" data-use="${k}" ${count <= 0 ? 'disabled' : ''}>Use</button>`
-                : `<span class="tag">Throw<span class="key-hint"> [Q]</span></span>`
-            }
+            <button class="hud-btn" data-use="${k}" ${disabled ? 'disabled' : ''}>Use</button>
           </div>
         `;
       })
       .join('');
 
-    const meleeHtml = player.stashedMelee.length
-      ? player.stashedMelee
-          .map(
-            (w, i) => `
-          <div class="inv-row">
-            <div>
-              <strong>${w.name}</strong>
-              <small>DMG ${w.damage} • Reach ${w.range} • ${w.style.toUpperCase()}</small>
-            </div>
-            <button class="hud-btn" data-melee="${i}">Equip</button>
-          </div>
-        `,
-          )
-          .join('')
-      : '<div class="empty-note">No extra melee weapons in backpack.</div>';
-
-    const rangedHtml = player.stashedRanged.length
-      ? player.stashedRanged
-          .map(
-            (w, i) => `
-          <div class="inv-row">
-            <div>
-              <strong>${w.name}</strong>
-              <small>DMG ${w.damage}x${w.pellets} • Mag ${w.ammoInMag}/${w.magSize}</small>
-            </div>
-            <button class="hud-btn" data-ranged="${i}">Equip</button>
-          </div>
-        `,
-          )
-          .join('')
-      : '<div class="empty-note">No extra firearms in backpack.</div>';
+    const primaryActive = player.activeFirearmSlot === 'primary' && player.primaryWeapon !== null;
+    const throwMeta = player.equippedThrowable ? THROWABLE_META[player.equippedThrowable] : null;
 
     this.body.innerHTML = `
       <div class="pause-stat-strip">
@@ -222,31 +181,35 @@ export class PauseMenuModal {
       </div>
 
       <div class="inv-section">
-        <h3>Survivor Skills (${player.role})</h3>
-        <div class="skills-grid">
-          ${SKILL_IDS.map((id) => {
-            const meta = SKILL_META[id];
-            const prog = player.skills[id];
-            const req = getSkillXpRequired(prog.level);
-            const pct = prog.level >= SKILL_MAX_LEVEL ? 100 : Math.min(100, Math.round((prog.xp / Math.max(1, req)) * 100));
-            return `
-              <div class="skill-card">
-                <div class="skill-top">
-                  <strong>${meta.name}</strong>
-                  <span class="skill-lvl" style="color:${meta.color}">${prog.level >= SKILL_MAX_LEVEL ? 'MAX Lv 7' : `Lv ${prog.level}/${SKILL_MAX_LEVEL}`}</span>
-                </div>
-                <div class="skill-stars" style="color:${meta.color}">${formatSkillStars(prog.level)}</div>
-                <div class="skill-bar"><div class="skill-bar-fill" style="width:${pct}%;background:${meta.color}"></div></div>
-                <small>${meta.bonusLabel(prog.level)}</small>
-                <small class="skill-src">${prog.level >= SKILL_MAX_LEVEL ? 'Mastered' : `${Math.floor(prog.xp)}/${req} XP • ${meta.xpSource}`}</small>
-              </div>
-            `;
-          }).join('')}
+        <h3>Equipped Loadout (4 Slots)</h3>
+        <div class="inv-row">
+          <div>
+            <strong>Main Weapon: ${player.primaryWeapon ? player.primaryWeapon.name : 'Empty'}</strong>
+            <small>${
+              player.primaryWeapon
+                ? `DMG ${player.primaryWeapon.damage}x${player.primaryWeapon.pellets} • Loaded ${player.primaryWeapon.ammoInMag}/${player.primaryWeapon.magSize} • Reserve ${player.ammoReserve}`
+                : 'Find rifles, shotguns, or SMGs along the escape route'
+            }</small>
+          </div>
+          ${
+            player.primaryWeapon
+              ? primaryActive
+                ? '<span class="tag active">ACTIVE</span>'
+                : '<button class="hud-btn upgrade-ready" data-slot="primary">Equip</button>'
+              : '<span class="tag">EMPTY</span>'
+          }
         </div>
-      </div>
-
-      <div class="inv-section">
-        <h3>Equipped Loadout</h3>
+        <div class="inv-row">
+          <div>
+            <strong>Sidearm: ${player.sidearmWeapon.name}</strong>
+            <small>Loaded ${player.sidearmWeapon.ammoInMag}/${player.sidearmWeapon.magSize} • Reserve ${player.ammoReserve}</small>
+          </div>
+          ${
+            !primaryActive
+              ? '<span class="tag active">ACTIVE</span>'
+              : '<button class="hud-btn upgrade-ready" data-slot="sidearm">Equip</button>'
+          }
+        </div>
         <div class="inv-row">
           <div>
             <strong>Melee: ${player.meleeWeapon.name}</strong>
@@ -256,10 +219,10 @@ export class PauseMenuModal {
         </div>
         <div class="inv-row">
           <div>
-            <strong>Sidearm: ${player.rangedWeapon.name}</strong>
-            <small>Loaded ${player.rangedWeapon.ammoInMag}/${player.rangedWeapon.magSize} • Reserve ${player.ammoReserve}</small>
+            <strong>Throwable: ${throwMeta ? throwMeta.name : 'Empty'}</strong>
+            <small>${throwMeta ? throwMeta.description : 'Loot firecrackers or molotovs in containers (1 slot)'}</small>
           </div>
-          <span class="tag active">EQUIPPED</span>
+          <span class="tag ${throwMeta ? 'active' : ''}">${throwMeta ? 'READY [Q]' : 'EMPTY'}</span>
         </div>
       </div>
 
@@ -267,49 +230,24 @@ export class PauseMenuModal {
         <h3>Supplies & Medicine</h3>
         ${consumablesHtml}
       </div>
-
-      <div class="inv-section">
-        <h3>Stashed Melee</h3>
-        ${meleeHtml}
-      </div>
-
-      <div class="inv-section">
-        <h3>Stashed Firearms</h3>
-        ${rangedHtml}
-      </div>
     `;
 
     this.body.querySelectorAll('[data-use]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const type = (btn as HTMLElement).dataset.use as ConsumableType;
         this.actions.onUseItem(type);
-        if (this.lastState) this.render(this.lastState);
+        if (this.lastState && this.isOpen) this.render(this.lastState);
       });
     });
 
-    this.body.querySelectorAll('[data-melee]').forEach((btn) => {
+    this.body.querySelectorAll('[data-slot]').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const idx = Number((btn as HTMLElement).dataset.melee);
-        this.actions.onEquipMelee(idx);
+        const slot = (btn as HTMLElement).dataset.slot as FirearmSlot;
+        if (!slot) return;
+        this.actions.onSelectFirearmSlot(slot);
         if (this.lastState) this.render(this.lastState);
       });
     });
-
-    this.body.querySelectorAll('[data-ranged]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = Number((btn as HTMLElement).dataset.ranged);
-        this.actions.onEquipRanged(idx);
-        if (this.lastState) this.render(this.lastState);
-      });
-    });
-  }
-
-  private formatSkillChips(skills: SurvivorSkills): string {
-    return `<div class="skill-chips">${SKILL_IDS.map((id) => {
-      const m = SKILL_META[id];
-      const lvl = skills[id]?.level ?? 1;
-      return `<span class="skill-chip" style="border-color:${m.color}44;color:${m.color}">${m.short} ${lvl}</span>`;
-    }).join('')}</div>`;
   }
 
   private renderSquadTab(state: PauseMenuRenderState): void {
@@ -324,8 +262,7 @@ export class PauseMenuModal {
           <div class="inv-row roster-row">
             <div>
               <strong>${n.name} <span class="faction-badge ${n.originFaction}">${n.originFaction.toUpperCase()}</span></strong>
-              <small>${n.role} • ${n.rangedWeapon.name} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${n.followingPlayer ? 'Following Squad' : 'Holding Position'}</small>
-              ${this.formatSkillChips(n.skills)}
+              <small>${n.role} • ${getActiveFirearm(n).name} • HP ${Math.ceil(n.hp)}/${n.maxHp} • ${n.followingPlayer ? 'Following Squad' : 'Holding Position'}</small>
             </div>
             <div class="roster-actions">
               <button class="hud-btn upgrade-ready" data-switch="${n.id}">Switch</button>
@@ -393,7 +330,6 @@ export class PauseMenuModal {
           <div>
             <strong>${player.name} <span class="faction-badge community">ACTIVE</span></strong>
             <small>${player.role} • ${player.traits.join(' • ')}</small>
-            ${this.formatSkillChips(player.skills)}
           </div>
           <span class="tag active">PLAYER</span>
         </div>
@@ -452,7 +388,7 @@ export class PauseMenuModal {
           <div><strong>Right Stick / LT + RT</strong><span>Aim & Shoot Firearm</span></div>
           <div><strong>X / LB / B</strong><span>3-Hit Combo / Parry / Dodge Roll</span></div>
           <div><strong>Y / A / RB</strong><span>Finish & Reload / Loot & Talk / Throw</span></div>
-          <div><strong>D-Pad (U / R / L / D)</strong><span>Bandage / Snacks / Throw Slot / Light</span></div>
+          <div><strong>D-Pad (U / R / L / D)</strong><span>Bandage / Snacks / Swap Gun / Light</span></div>
           <div><strong>Start / View / R3</strong><span>Pause Menu / Map / Crouch</span></div>
         </div>
       `
@@ -462,15 +398,15 @@ export class PauseMenuModal {
           <div><strong>Left Stick + Outer Ring</strong><span>Move & Auto-Sprint</span></div>
           <div><strong>Right AIM Stick</strong><span>Drag to Aim • Release or Tap FIRE</span></div>
           <div><strong>HIT / PARRY / DODGE</strong><span>3-Hit Finisher, Deflect & Roll</span></div>
-          <div><strong>TALK / LOOT / CLIMB</strong><span>Contextual Action Above Combat Cluster</span></div>
+          <div><strong>TALK / LOOT / SWAP</strong><span>Contextual Action Above Combat Cluster</span></div>
         </div>
       `
         : `
         <div class="controls-grid compact-grid">
           <div><strong>WASD / Shift</strong><span>Move & Sprint / Fast Search</span></div>
           <div><strong>LMB / V / F</strong><span>3-Hit Finisher / Parry / Execution</span></div>
-          <div><strong>RMB + LMB / R</strong><span>Aim Firearm / Reload</span></div>
-          <div><strong>E / Q / C / T / M</strong><span>Talk & Loot / Throw / Crouch / Light / Map</span></div>
+          <div><strong>RMB + LMB / 3 / R</strong><span>Aim & Shoot / Swap Gun / Reload</span></div>
+          <div><strong>E / Q / C / T / M</strong><span>Loot & Swap / Throw / Crouch / Light / Map</span></div>
         </div>
       `;
 

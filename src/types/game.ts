@@ -17,7 +17,9 @@ export interface Segment {
   y2: number;
 }
 
-export type ResourceType = 'food' | 'meds' | 'ammo' | 'materials' | 'fuel';
+export type FirearmSlot = 'primary' | 'sidearm';
+
+export type ThrowableType = 'firecracker' | 'molotov';
 
 export interface MeleeWeaponDef {
   id: string;
@@ -39,6 +41,7 @@ export interface MeleeWeaponDef {
 export interface RangedWeaponDef {
   id: string;
   name: string;
+  slot: FirearmSlot;
   damage: number;
   pellets: number;
   spreadRad: number;
@@ -53,18 +56,7 @@ export interface RangedWeaponDef {
   ammoType: string;
 }
 
-export type ConsumableType = 'bandage' | 'snacks' | 'firecracker' | 'molotov' | 'plague_cure';
-
-export interface Rucksack {
-  resource: ResourceType;
-  amount: number;
-  label: string;
-}
-
-export interface InventorySlot {
-  type: 'melee' | 'ranged';
-  itemId: string;
-}
+export type ConsumableType = 'bandage' | 'snacks' | 'plague_cure';
 
 export interface PendingMeleeSwing {
   timer: number;
@@ -75,21 +67,11 @@ export interface PendingMeleeSwing {
   exhausted: boolean;
 }
 
-export type SkillId = 'cardio' | 'wits' | 'fighting' | 'shooting';
-
-export interface SkillProgress {
-  level: number; // 1..7
-  xp: number;
-}
-
-export type SurvivorSkills = Record<SkillId, SkillProgress>;
-
 export interface Survivor {
   id: string;
   name: string;
   role: string;
   traits: string[];
-  skills: SurvivorSkills;
   pos: Vec2;
   vel: Vec2;
   angle: number;
@@ -109,12 +91,14 @@ export interface Survivor {
   dodgeCooldown: number;
   dodgeDir: Vec2;
   meleeWeapon: MeleeWeaponDef;
-  rangedWeapon: RangedWeaponDef;
-  stashedMelee: MeleeWeaponDef[];
-  stashedRanged: RangedWeaponDef[];
+  primaryWeapon: RangedWeaponDef | null;
+  sidearmWeapon: RangedWeaponDef;
+  activeFirearmSlot: FirearmSlot;
   ammoReserve: number;
   consumables: Record<ConsumableType, number>;
-  selectedQuickSlot: ConsumableType;
+  equippedThrowable: ThrowableType | null;
+  bandageTimer: number;
+  bandageDuration: number;
   attackCooldown: number;
   comboStep: number;
   comboResetTimer: number;
@@ -234,8 +218,9 @@ export type ContainerLootKind =
   | 'mixed';
 
 export interface ContainerLootItem {
-  kind: 'consumable' | 'ammo' | 'melee' | 'ranged';
+  kind: 'consumable' | 'throwable' | 'ammo' | 'melee' | 'ranged';
   consumable?: ConsumableType;
+  throwable?: ThrowableType;
   count?: number;
   weaponId?: string;
   label: string;
@@ -517,13 +502,14 @@ export interface NPCSurvivor {
   isRanged: boolean;
   weaponName: string;
   traits: string[];
-  skills: SurvivorSkills;
   stamina: number;
   maxStamina: number;
   fatigueCap: number;
   plagueInfection: number;
   meleeWeapon: MeleeWeaponDef;
-  rangedWeapon: RangedWeaponDef;
+  primaryWeapon: RangedWeaponDef | null;
+  sidearmWeapon: RangedWeaponDef;
+  activeFirearmSlot: FirearmSlot;
   controlledByPlayer?: boolean;
   questId?: string;
   recruited: boolean;

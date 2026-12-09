@@ -1,6 +1,5 @@
 import type { SoundEngine } from '../audio/SoundEngine';
-import { cloneMelee, cloneRanged } from '../data/catalog';
-import { cloneSkills, createSkills } from '../data/skills';
+import { cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
 import type { Camera } from '../engine/Camera';
 import {
   dist,
@@ -12,21 +11,21 @@ import {
 import type {
   CommunityState,
   Door,
+  FirearmSlot,
   MeleeWeaponDef,
   NPCSurvivor,
   PlagueHeart,
   RangedWeaponDef,
   Rect,
   Segment,
-  SkillId,
   Survivor,
   SurvivorFaction,
   SurvivorQuest,
-  SurvivorSkills,
   VantagePoint,
   Vec2,
   Zombie,
 } from '../types/game';
+import { interruptPlayerBandage } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
 
@@ -48,13 +47,14 @@ export interface SavedNPCState {
   recruited: boolean;
   followingPlayer: boolean;
   alive: boolean;
-  skills?: SurvivorSkills;
   stamina?: number;
   maxStamina?: number;
   fatigueCap?: number;
   plagueInfection?: number;
   meleeWeapon?: MeleeWeaponDef;
-  rangedWeapon?: RangedWeaponDef;
+  primaryWeapon?: RangedWeaponDef | null;
+  sidearmWeapon?: RangedWeaponDef;
+  activeFirearmSlot?: FirearmSlot;
   controlledByPlayer?: boolean;
   friendlyFireHits?: number;
   hostileToPlayer?: boolean;
@@ -182,7 +182,6 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: '9mm Sidearm',
         traits: ['Resourceful', 'Night Watch'],
-        skills: { cardio: 2, wits: 2, fighting: 2, shooting: 1 },
         meleeId: 'lead_pipe',
         rangedId: 'pistol_9mm',
         recruited: true,
@@ -204,7 +203,6 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: '9mm Pistol',
         traits: ['Medicine', 'Calm Under Fire'],
-        skills: { cardio: 2, wits: 3, fighting: 1, shooting: 2 },
         meleeId: 'machete',
         rangedId: 'pistol_9mm',
         questId: 'q_elena_meds',
@@ -224,7 +222,6 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: 'Revolver',
         traits: ['Marathoner', 'Eagle Eye'],
-        skills: { cardio: 4, wits: 3, fighting: 2, shooting: 2 },
         meleeId: 'machete',
         rangedId: 'revolver_357',
         questId: 'q_sam_tower',
@@ -244,7 +241,6 @@ export class SurvivorSystem {
         isRanged: false,
         weaponName: 'Aluminum Bat',
         traits: ['Nutrition', 'Scrappy'],
-        skills: { cardio: 2, wits: 2, fighting: 3, shooting: 1 },
         meleeId: 'crowbar',
         rangedId: 'pistol_9mm',
         questId: 'q_nadia_food',
@@ -266,7 +262,6 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: 'Service Carbine',
         traits: ['Marksman', 'Tactical Lead'],
-        skills: { cardio: 3, wits: 2, fighting: 3, shooting: 4 },
         meleeId: 'fire_axe',
         rangedId: 'service_rifle',
         questId: 'q_ray_militia',
@@ -286,7 +281,6 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: 'Tactical Shotgun',
         traits: ['Combat Trauma', 'Resilient'],
-        skills: { cardio: 2, wits: 3, fighting: 2, shooting: 3 },
         meleeId: 'crowbar',
         rangedId: 'pump_shotgun',
       }),
@@ -305,7 +299,6 @@ export class SurvivorSystem {
         isRanged: true,
         weaponName: 'Breacher Rifle',
         traits: ['Fortifications', 'Heavy Arms'],
-        skills: { cardio: 3, wits: 3, fighting: 4, shooting: 4 },
         meleeId: 'fire_axe',
         rangedId: 'service_rifle',
         questId: 'q_andre_heart',
@@ -466,16 +459,18 @@ export class SurvivorSystem {
     isRanged: boolean;
     weaponName: string;
     traits: string[];
-    skills?: Partial<Record<SkillId, number>>;
     meleeId?: string;
     rangedId?: string;
     recruited?: boolean;
     controlledByPlayer?: boolean;
     questId?: string;
   }): NPCSurvivor {
-    const skills = createSkills(cfg.skills);
-    const maxStamina = 100 + (skills.cardio.level - 1) * 8;
-    const maxHp = cfg.hp + (skills.fighting.level - 1) * 10;
+    const maxStamina = 100;
+    const maxHp = cfg.hp;
+    const gun = cloneRanged(cfg.rangedId ?? 'pistol_9mm');
+    const primaryWeapon = gun.slot === 'primary' ? gun : null;
+    const sidearmWeapon = gun.slot === 'sidearm' ? gun : cloneRanged('pistol_9mm');
+    const activeFirearmSlot: FirearmSlot = gun.slot === 'primary' ? 'primary' : 'sidearm';
     return {
       id: cfg.id,
       name: cfg.name,
@@ -501,9 +496,10 @@ export class SurvivorSystem {
       isRanged: cfg.isRanged,
       weaponName: cfg.weaponName,
       traits: cfg.traits,
-      skills,
       meleeWeapon: cloneMelee(cfg.meleeId ?? 'lead_pipe'),
-      rangedWeapon: cloneRanged(cfg.rangedId ?? 'pistol_9mm'),
+      primaryWeapon,
+      sidearmWeapon,
+      activeFirearmSlot,
       controlledByPlayer: Boolean(cfg.controlledByPlayer),
       questId: cfg.questId,
       recruited: Boolean(cfg.recruited),
@@ -587,10 +583,11 @@ export class SurvivorSystem {
         n.maxStamina = player.maxStamina;
         n.fatigueCap = player.fatigueCap;
         n.plagueInfection = player.plagueInfection;
-        n.skills = cloneSkills(player.skills);
         n.meleeWeapon = { ...player.meleeWeapon };
-        n.rangedWeapon = { ...player.rangedWeapon };
-        n.weaponName = player.rangedWeapon.name;
+        n.primaryWeapon = player.primaryWeapon ? { ...player.primaryWeapon } : null;
+        n.sidearmWeapon = { ...player.sidearmWeapon };
+        n.activeFirearmSlot = player.activeFirearmSlot;
+        n.weaponName = getActiveFirearm(player).name;
         n.alive = player.alive;
       } else {
         n.controlledByPlayer = false;
@@ -773,16 +770,19 @@ export class SurvivorSystem {
         player.consumables.snacks += 2;
       } else if (q.id === 'q_sam_tower') {
         player.ammoReserve += 10;
-        player.consumables.firecracker += 2;
+        if (!player.equippedThrowable) player.equippedThrowable = 'firecracker';
+        else player.consumables.bandage += 2;
       } else if (q.id === 'q_nadia_food') {
-        player.consumables.molotov += 2;
         player.consumables.bandage += 2;
+        if (!player.equippedThrowable) player.equippedThrowable = 'molotov';
+        else player.consumables.snacks += 2;
       } else if (q.id === 'q_ray_militia') {
         player.ammoReserve += 18;
         player.consumables.bandage += 2;
       } else if (q.id === 'q_andre_heart') {
         player.ammoReserve += 24;
-        player.consumables.molotov += 2;
+        if (!player.equippedThrowable) player.equippedThrowable = 'molotov';
+        else player.consumables.bandage += 2;
       }
 
       q.state = 'completed';
@@ -1084,6 +1084,7 @@ export class SurvivorSystem {
                 camera.addShake(0.24);
                 particles.spawnBlood(player.pos, ang, 6, false);
                 particles.addFloatingText(player.pos, `-${npc.damage}`, '#ef4444');
+                interruptPlayerBandage(player, particles);
                 callbacks.onPlayerDamaged();
               } else if (targetNpc && targetNpc.alive) {
                 targetNpc.hp -= npc.damage;
@@ -1235,7 +1236,7 @@ export class SurvivorSystem {
       sound.playGunshot(false);
     }
     particles.spawnSparks(muzzle, shotAngle, 4, '#fde047');
-    const gunNoise = Math.round((npc.rangedWeapon?.noiseRadius ?? 680) * 0.85);
+    const gunNoise = Math.round(getActiveFirearm(npc).noiseRadius * 0.85);
     noise.emit(npc.pos, gunNoise, 'gunfire', zombies, segments, nowSeconds);
 
     if (hitType === 'player') {
@@ -1244,6 +1245,7 @@ export class SurvivorSystem {
       camera.addShake(0.26);
       particles.spawnBlood(player.pos, shotAngle, 6, false);
       particles.addFloatingText(player.pos, `-${npc.damage}`, '#ef4444');
+      interruptPlayerBandage(player, particles);
       callbacks.onPlayerDamaged();
     } else if (hitType === 'zombie' && hitZombie) {
       hitZombie.hp -= npc.damage;
@@ -1308,13 +1310,14 @@ export class SurvivorSystem {
         recruited: n.recruited,
         followingPlayer: n.followingPlayer,
         alive: n.alive,
-        skills: cloneSkills(n.skills),
         stamina: Math.max(0, Math.round(n.stamina)),
         maxStamina: Math.round(n.maxStamina),
         fatigueCap: Math.round(n.fatigueCap),
         plagueInfection: Math.round(n.plagueInfection * 10) / 10,
         meleeWeapon: { ...n.meleeWeapon },
-        rangedWeapon: { ...n.rangedWeapon },
+        primaryWeapon: n.primaryWeapon ? { ...n.primaryWeapon } : null,
+        sidearmWeapon: { ...n.sidearmWeapon },
+        activeFirearmSlot: n.activeFirearmSlot,
         controlledByPlayer: Boolean(n.controlledByPlayer),
         friendlyFireHits: n.friendlyFireHits ?? 0,
         hostileToPlayer: Boolean(n.hostileToPlayer),
@@ -1343,16 +1346,21 @@ export class SurvivorSystem {
           npc.homePos.y = s.homePos.y;
         }
         if (typeof s.angle === 'number') npc.angle = s.angle;
-        if (s.skills) npc.skills = cloneSkills(s.skills);
         if (typeof s.maxStamina === 'number') npc.maxStamina = Math.max(60, s.maxStamina);
         if (typeof s.fatigueCap === 'number') npc.fatigueCap = Math.max(45, Math.min(npc.maxStamina, s.fatigueCap));
         if (typeof s.stamina === 'number') npc.stamina = Math.max(0, Math.min(npc.fatigueCap, s.stamina));
         if (typeof s.plagueInfection === 'number') npc.plagueInfection = Math.max(0, Math.min(99, s.plagueInfection));
         if (s.meleeWeapon) npc.meleeWeapon = { ...s.meleeWeapon };
-        if (s.rangedWeapon) {
-          npc.rangedWeapon = { ...s.rangedWeapon };
-          npc.weaponName = s.rangedWeapon.name;
+        if (s.primaryWeapon !== undefined) {
+          npc.primaryWeapon = s.primaryWeapon ? { ...s.primaryWeapon } : null;
         }
+        if (s.sidearmWeapon) {
+          npc.sidearmWeapon = { ...s.sidearmWeapon };
+        }
+        if (s.activeFirearmSlot) {
+          npc.activeFirearmSlot = s.activeFirearmSlot;
+        }
+        npc.weaponName = getActiveFirearm(npc).name;
         npc.controlledByPlayer = Boolean(s.controlledByPlayer);
         npc.friendlyFireHits = Math.max(0, Number(s.friendlyFireHits) || 0);
         npc.hostileToPlayer = Boolean(s.hostileToPlayer);

@@ -427,6 +427,10 @@ body,
   border-radius: 999px;
 }
 
+.reload-banner.bandaging {
+  background: rgba(56, 189, 248, 0.92);
+}
+
 .combo-meter {
   display: flex;
   align-items: center;
@@ -483,7 +487,25 @@ body,
 .weapon-box {
   display: flex;
   flex-direction: column;
-  min-width: 145px;
+  min-width: 130px;
+}
+
+.weapon-box.selectable {
+  cursor: pointer;
+  padding: 2px 7px;
+  margin: -2px -4px;
+  border-radius: 7px;
+  border: 1px solid transparent;
+  transition: border-color 0.14s ease, background 0.14s ease;
+}
+
+.weapon-box.selectable.active {
+  border-color: rgba(250, 204, 21, 0.55);
+  background: rgba(250, 204, 21, 0.1);
+}
+
+.weapon-box.empty-slot strong {
+  color: var(--text-dim);
 }
 
 .wlabel {
@@ -1871,6 +1893,8 @@ body.touch-mode .hud-bottom-center {
 
 body.touch-mode .mobile-weapon-pill {
   display: block;
+  pointer-events: auto;
+  cursor: pointer;
   padding: 3px 9px;
   font-size: 10px;
   font-weight: 800;
@@ -1978,90 +2002,9 @@ body.touch-mode .tc-sm {
   .controls-grid {
     grid-template-columns: 1fr;
   }
-
-  .skills-grid {
-    grid-template-columns: 1fr;
-  }
 }
 
-/* --- Survivor Skills & Roster Switching UI --- */
-.skills-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-
-.skill-card {
-  background: rgba(15, 23, 42, 0.72);
-  border: 1px solid rgba(255, 255, 255, 0.09);
-  border-radius: 8px;
-  padding: 8px 10px;
-}
-
-.skill-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 6px;
-}
-
-.skill-top strong {
-  font-size: 12px;
-}
-
-.skill-lvl {
-  font-size: 10px;
-  font-weight: 800;
-  letter-spacing: 0.04em;
-}
-
-.skill-stars {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  margin-top: 2px;
-}
-
-.skill-bar {
-  height: 5px;
-  background: rgba(15, 23, 42, 0.9);
-  border-radius: 999px;
-  overflow: hidden;
-  margin: 5px 0 4px;
-}
-
-.skill-bar-fill {
-  height: 100%;
-  border-radius: 999px;
-}
-
-.skill-card small {
-  display: block;
-  font-size: 10px;
-  color: #cbd5e1;
-  line-height: 1.3;
-}
-
-.skill-card small.skill-src {
-  color: var(--text-dim);
-  margin-top: 2px;
-}
-
-.skill-chips {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-  margin-top: 5px;
-}
-
-.skill-chip {
-  font-size: 10px;
-  font-weight: 800;
-  padding: 1px 6px;
-  border-radius: 999px;
-  border: 1px solid rgba(148, 163, 184, 0.35);
-  background: rgba(15, 23, 42, 0.75);
-}
-
+/* --- Survivor Roster Switching UI --- */
 .roster-actions {
   display: flex;
   gap: 6px;

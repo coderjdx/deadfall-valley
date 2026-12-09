@@ -1,4 +1,4 @@
-import type { ConsumableType, MeleeWeaponDef, RangedWeaponDef, ResourceType, Rucksack } from '../types/game';
+import type { ConsumableType, FirearmSlot, MeleeWeaponDef, RangedWeaponDef, ThrowableType } from '../types/game';
 
 export const MELEE_WEAPONS: Record<string, MeleeWeaponDef> = {
   lead_pipe: {
@@ -71,6 +71,7 @@ export const RANGED_WEAPONS: Record<string, RangedWeaponDef> = {
   pistol_9mm: {
     id: 'pistol_9mm',
     name: '9mm Sidearm',
+    slot: 'sidearm',
     damage: 36,
     pellets: 1,
     spreadRad: 0.12,
@@ -87,6 +88,7 @@ export const RANGED_WEAPONS: Record<string, RangedWeaponDef> = {
   pump_shotgun: {
     id: 'pump_shotgun',
     name: '12G Pump Shotgun',
+    slot: 'primary',
     damage: 24,
     pellets: 6,
     spreadRad: 0.26,
@@ -103,6 +105,7 @@ export const RANGED_WEAPONS: Record<string, RangedWeaponDef> = {
   carbine_22: {
     id: 'carbine_22',
     name: '.22 Prepper Carbine',
+    slot: 'primary',
     damage: 30,
     pellets: 1,
     spreadRad: 0.09,
@@ -119,6 +122,7 @@ export const RANGED_WEAPONS: Record<string, RangedWeaponDef> = {
   revolver_357: {
     id: 'revolver_357',
     name: '.357 Magnum Revolver',
+    slot: 'sidearm',
     damage: 44,
     pellets: 1,
     spreadRad: 0.08,
@@ -135,6 +139,7 @@ export const RANGED_WEAPONS: Record<string, RangedWeaponDef> = {
   smg_9mm: {
     id: 'smg_9mm',
     name: '9mm Tactical SMG',
+    slot: 'primary',
     damage: 29,
     pellets: 1,
     spreadRad: 0.14,
@@ -151,6 +156,7 @@ export const RANGED_WEAPONS: Record<string, RangedWeaponDef> = {
   service_rifle: {
     id: 'service_rifle',
     name: '5.56 Service Carbine',
+    slot: 'primary',
     damage: 46,
     pellets: 1,
     spreadRad: 0.10,
@@ -176,23 +182,14 @@ export function cloneRanged(id: string): RangedWeaponDef {
   return { ...def };
 }
 
-export const RESOURCE_META: Record<
-  ResourceType,
-  { label: string; short: string; color: string; rucksackLabel: string }
-> = {
-  food: { label: 'Food', short: 'FOOD', color: '#8ac926', rucksackLabel: 'Food Rucksack' },
-  meds: { label: 'Meds', short: 'MEDS', color: '#4cc9f0', rucksackLabel: 'Meds Rucksack' },
-  ammo: { label: 'Ammo', short: 'AMMO', color: '#f9c74f', rucksackLabel: 'Ammo Rucksack' },
-  materials: { label: 'Materials', short: 'MATS', color: '#f3722c', rucksackLabel: 'Materials Rucksack' },
-  fuel: { label: 'Fuel', short: 'FUEL', color: '#f94144', rucksackLabel: 'Fuel Rucksack' },
-};
-
-export function createRucksack(resource: ResourceType, amount = 1): Rucksack {
-  return {
-    resource,
-    amount,
-    label: RESOURCE_META[resource].rucksackLabel,
-  };
+export function getActiveFirearm(actor: {
+  primaryWeapon: RangedWeaponDef | null;
+  sidearmWeapon: RangedWeaponDef;
+  activeFirearmSlot: FirearmSlot;
+}): RangedWeaponDef {
+  return actor.activeFirearmSlot === 'primary' && actor.primaryWeapon
+    ? actor.primaryWeapon
+    : actor.sidearmWeapon;
 }
 
 export const CONSUMABLE_META: Record<
@@ -204,28 +201,14 @@ export const CONSUMABLE_META: Record<
     short: 'Bandage',
     keyHint: '1',
     color: '#4cc9f0',
-    description: 'Restores +45 HP over a brief moment.',
+    description: 'Takes 2.4s to apply (+45 HP). Taking damage wastes it.',
   },
   snacks: {
     name: 'Trail Snacks',
     short: 'Snacks',
     keyHint: '2',
     color: '#90be6d',
-    description: 'Restores +55 Stamina immediately.',
-  },
-  firecracker: {
-    name: 'Firecrackers',
-    short: 'Crackers',
-    keyHint: '3',
-    color: '#f9c74f',
-    description: 'Throw [Q] to lure zombies with loud pops.',
-  },
-  molotov: {
-    name: 'Molotov Cocktail',
-    short: 'Molotov',
-    keyHint: '4',
-    color: '#f3722c',
-    description: 'Throw [Q] to ignite zombies & Plague Hearts.',
+    description: 'Restores +58 Stamina and reduces fatigue.',
   },
   plague_cure: {
     name: 'Blood Plague Cure',
@@ -233,5 +216,23 @@ export const CONSUMABLE_META: Record<
     keyHint: 'Tab',
     color: '#e63946',
     description: 'Completely purges Blood Plague infection.',
+  },
+};
+
+export const THROWABLE_META: Record<
+  ThrowableType,
+  { name: string; short: string; color: string; description: string }
+> = {
+  firecracker: {
+    name: 'Firecrackers',
+    short: 'Crackers',
+    color: '#f9c74f',
+    description: 'Throw [Q] to lure zombies with loud pops (1 slot).',
+  },
+  molotov: {
+    name: 'Molotov Cocktail',
+    short: 'Molotov',
+    color: '#f3722c',
+    description: 'Throw [Q] to ignite zombies & Plague Hearts (1 slot).',
   },
 };

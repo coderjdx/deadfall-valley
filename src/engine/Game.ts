@@ -1,17 +1,6 @@
 import { SoundEngine, type MusicMood } from '../audio/SoundEngine';
-import { cloneMelee, cloneRanged } from '../data/catalog';
-import {
-  cloneSkills,
-  createSkills,
-  getCardioBonusMaxStamina,
-  getCardioFatigueMult,
-  getCardioStaminaCostMult,
-  getFightingBonusMaxHp,
-  getWitsNoiseMult,
-  grantSkillXp,
-  SKILL_META,
-} from '../data/skills';
-import { CombatSystem, type CombatCallbacks } from '../systems/CombatSystem';
+import { cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
+import { CombatSystem, interruptPlayerBandage, type CombatCallbacks } from '../systems/CombatSystem';
 import { FogOfWar } from '../systems/FogOfWar';
 import { NoiseSystem } from '../systems/NoiseSystem';
 import { ParticleSystem } from '../systems/ParticleSystem';
@@ -34,10 +23,10 @@ import type {
   ConsumableType,
   Container,
   ContainerLootItem,
+  FirearmSlot,
   NPCSurvivor,
   Rect,
   Segment,
-  SkillId,
   Survivor,
   VantagePoint,
   Zombie,
@@ -158,11 +147,12 @@ export class Game {
       onOpenMenu: () => this.togglePauseMenu(),
       onOpenMap: () => this.toggleMap(),
       onSelectQuickSlot: (slot) => this.handleQuickSlot(slot),
+      onSelectFirearmSlot: (slot) => this.toggleFirearmSlot(slot),
+      onToggleFirearmSlot: () => this.toggleFirearmSlot(),
     });
 
     this.pauseModal = new PauseMenuModal(hudRoot, {
-      onEquipMelee: (idx) => this.equipStashedMelee(idx),
-      onEquipRanged: (idx) => this.equipStashedRanged(idx),
+      onSelectFirearmSlot: (slot) => this.toggleFirearmSlot(slot),
       onUseItem: (type) => {
         this.combat.useConsumable(this.player, type, this.particles, this.sound);
         this.saveProgress(true);
@@ -287,7 +277,6 @@ export class Game {
       name: 'Marcus Vance',
       role: 'Lead Scavenger',
       traits: ['Resourceful', 'Night Watch'],
-      skills: createSkills({ cardio: 2, wits: 2, fighting: 2, shooting: 1 }),
       pos: { x: this.world.startSpawn.x, y: this.world.startSpawn.y },
       vel: { x: 0, y: 0 },
       angle: Math.PI * 0.25,
@@ -307,18 +296,18 @@ export class Game {
       dodgeCooldown: 0,
       dodgeDir: { x: 0, y: 0 },
       meleeWeapon: cloneMelee('lead_pipe'),
-      rangedWeapon: cloneRanged('pistol_9mm'),
-      stashedMelee: [],
-      stashedRanged: [],
+      primaryWeapon: null,
+      sidearmWeapon: cloneRanged('pistol_9mm'),
+      activeFirearmSlot: 'sidearm',
       ammoReserve: 8,
       consumables: {
         bandage: 1,
         snacks: 1,
-        firecracker: 2,
-        molotov: 0,
         plague_cure: 0,
       },
-      selectedQuickSlot: 'firecracker',
+      equippedThrowable: 'firecracker',
+      bandageTimer: 0,
+      bandageDuration: 2.4,
       attackCooldown: 0,
       comboStep: 0,
       comboResetTimer: 0,
@@ -359,7 +348,6 @@ export class Game {
       dayNumber: 1,
     };
 
-    this.syncPlayerSkillCaps(true);
     this.survivors.syncPlayerToNpc(this.player);
 
     this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
@@ -536,25 +524,6 @@ export class Game {
     this.wallFenceSegments = buildWallSegments(this.world.walls, [], this.world.fences);
   }
 
-  private awardSkillXp(skill: SkillId, amount: number): void {
-    if (!this.player.alive || amount <= 0) return;
-    const { leveledUp, newLevel } = grantSkillXp(this.player.skills, skill, amount);
-    if (leveledUp) {
-      this.syncPlayerSkillCaps(true);
-      const meta = SKILL_META[skill];
-      this.particles.addFloatingText(
-        { x: this.player.pos.x, y: this.player.pos.y - 26 },
-        `${meta.name.toUpperCase()} LV ${newLevel}!`,
-        meta.color,
-      );
-      this.sound.playDeposit();
-      if (this.input.isGamepadMode) {
-        this.gamepad.rumble(90, 0.3, 0.35);
-      }
-      this.saveProgress(true);
-    }
-  }
-
   private switchToSurvivor(targetNpcId: string, forcedAfterDeath = false): boolean {
     const target = this.survivors.npcs.find(
       (n) => n.id === targetNpcId && n.alive && n.faction === 'community' && !n.controlledByPlayer,
@@ -583,7 +552,6 @@ export class Game {
     this.player.name = target.name;
     this.player.role = target.role;
     this.player.traits = [...target.traits];
-    this.player.skills = cloneSkills(target.skills);
     this.player.pos = { x: target.pos.x, y: target.pos.y };
     this.player.vel = { x: 0, y: 0 };
     this.player.angle = target.angle;
@@ -594,7 +562,9 @@ export class Game {
     this.player.stamina = Math.max(0, Math.min(this.player.fatigueCap, target.stamina));
     this.player.plagueInfection = target.plagueInfection;
     this.player.meleeWeapon = { ...target.meleeWeapon };
-    this.player.rangedWeapon = { ...target.rangedWeapon };
+    this.player.primaryWeapon = target.primaryWeapon ? { ...target.primaryWeapon } : null;
+    this.player.sidearmWeapon = { ...target.sidearmWeapon };
+    this.player.activeFirearmSlot = target.activeFirearmSlot;
     this.player.alive = true;
 
     this.player.isCrouching = false;
@@ -605,13 +575,13 @@ export class Game {
     this.player.meleeBuffered = false;
     this.player.swingAnimTimer = 0;
     this.player.reloadTimer = 0;
+    this.player.bandageTimer = 0;
     this.player.actionLockTimer = 0;
     this.player.stunTimer = 0;
     this.player.parryTimer = 0;
     this.player.comboStep = 0;
     this.player.comboTargetId = null;
 
-    this.syncPlayerSkillCaps(false);
     this.camera.snapTo(this.player.pos, this.world.width, this.world.height);
 
     if (!forcedAfterDeath) {
@@ -625,55 +595,36 @@ export class Game {
     return true;
   }
 
-  private syncPlayerSkillCaps(boostCurrent = false): void {
-    const baseHp = 100;
-    const baseStam = 100;
-    const targetHp = baseHp + getFightingBonusMaxHp(this.player.skills);
-    const targetStam = baseStam + getCardioBonusMaxStamina(this.player.skills);
-    if (boostCurrent && targetHp > this.player.maxHp) {
-      this.player.hp += targetHp - this.player.maxHp;
-    }
-    if (boostCurrent && targetStam > this.player.maxStamina) {
-      const diff = targetStam - this.player.maxStamina;
-      this.player.fatigueCap = Math.min(targetStam, this.player.fatigueCap + diff);
-      this.player.stamina = Math.min(this.player.fatigueCap, this.player.stamina + diff);
-    }
-    this.player.maxHp = targetHp;
-    this.player.maxStamina = targetStam;
-    this.player.hp = Math.min(this.player.maxHp, this.player.hp);
-    this.player.fatigueCap = Math.min(this.player.maxStamina, this.player.fatigueCap);
+  private toggleFirearmSlot(slot?: FirearmSlot): void {
+    if (!this.started || !this.player?.alive) return;
+    if (this.player.bandageTimer > 0) return;
 
-    for (const n of this.survivors.npcs) {
-      if (n.faction !== 'community' || n.controlledByPlayer || !n.alive) continue;
-      n.maxHp = Math.max(n.maxHp, baseHp + getFightingBonusMaxHp(n.skills));
-      n.maxStamina = Math.max(100, baseStam + getCardioBonusMaxStamina(n.skills));
-      n.hp = Math.min(n.maxHp, n.hp);
-      n.fatigueCap = Math.min(n.maxStamina, n.fatigueCap);
+    const targetSlot: FirearmSlot =
+      slot ?? (this.player.activeFirearmSlot === 'primary' ? 'sidearm' : 'primary');
+
+    if (targetSlot === 'primary' && !this.player.primaryWeapon) {
+      this.particles.addFloatingText({ x: this.player.pos.x, y: this.player.pos.y - 22 }, 'NO MAIN WEAPON', '#94a3b8');
+      this.sound.playEmptyClick();
+      return;
     }
-  }
+    if (targetSlot === 'sidearm' && !this.player.sidearmWeapon) {
+      this.particles.addFloatingText({ x: this.player.pos.x, y: this.player.pos.y - 22 }, 'NO SIDEARM', '#94a3b8');
+      this.sound.playEmptyClick();
+      return;
+    }
+    if (this.player.activeFirearmSlot === targetSlot) return;
 
-  private equipStashedMelee(idx: number): void {
-    const picked = this.player.stashedMelee[idx];
-    if (!picked) return;
-    this.player.stashedMelee.splice(idx, 1, this.player.meleeWeapon);
-    this.player.meleeWeapon = picked;
-    this.saveProgress(true);
-  }
-
-  private equipStashedRanged(idx: number): void {
-    const picked = this.player.stashedRanged[idx];
-    if (!picked) return;
-    this.player.stashedRanged.splice(idx, 1, this.player.rangedWeapon);
-    this.player.rangedWeapon = picked;
+    this.player.activeFirearmSlot = targetSlot;
+    this.player.reloadTimer = 0;
+    this.sound.playEmptyClick();
+    if (this.pauseModal.isOpen) {
+      this.pauseModal.render(this.getPauseMenuState());
+    }
     this.saveProgress(true);
   }
 
   private handleQuickSlot(slot: ConsumableType): void {
-    if (slot === 'bandage' || slot === 'snacks' || slot === 'plague_cure') {
-      this.combat.useConsumable(this.player, slot, this.particles, this.sound);
-    } else {
-      this.player.selectedQuickSlot = slot;
-    }
+    this.combat.useConsumable(this.player, slot, this.particles, this.sound);
     this.saveProgress(true);
   }
 
@@ -698,7 +649,7 @@ export class Game {
     const dynamicContainers: Container[] = [];
     for (const c of this.world.containers) {
       if (c.isBodyLoot) {
-        if (!c.searched) {
+        if (!c.searched || c.items.length > 0) {
           dynamicContainers.push({
             ...c,
             pos: { ...c.pos },
@@ -764,7 +715,6 @@ export class Game {
         name: p.name,
         role: p.role,
         traits: [...p.traits],
-        skills: cloneSkills(p.skills),
         pos: { x: Math.round(p.pos.x * 10) / 10, y: Math.round(p.pos.y * 10) / 10 },
         angle: Math.round(p.angle * 1000) / 1000,
         hp: Math.round(p.hp * 10) / 10,
@@ -776,12 +726,12 @@ export class Game {
         isCrouching: p.isCrouching,
         flashlightOn: p.flashlightOn,
         ammoReserve: p.ammoReserve,
-        selectedQuickSlot: p.selectedQuickSlot,
+        equippedThrowable: p.equippedThrowable,
         alive: p.alive,
         meleeWeapon: { ...p.meleeWeapon },
-        rangedWeapon: { ...p.rangedWeapon },
-        stashedMelee: p.stashedMelee.map((w) => ({ ...w })),
-        stashedRanged: p.stashedRanged.map((w) => ({ ...w })),
+        primaryWeapon: p.primaryWeapon ? { ...p.primaryWeapon } : null,
+        sidearmWeapon: { ...p.sidearmWeapon },
+        activeFirearmSlot: p.activeFirearmSlot,
         consumables: { ...p.consumables },
       },
       community: {
@@ -823,7 +773,6 @@ export class Game {
       if (sp.name) p.name = sp.name;
       if (sp.role) p.role = sp.role;
       if (Array.isArray(sp.traits)) p.traits = [...sp.traits];
-      if (sp.skills) p.skills = cloneSkills(sp.skills);
       p.pos.x = Math.max(p.radius, Math.min(this.world.width - p.radius, Number(sp.pos.x) || p.pos.x));
       p.pos.y = Math.max(p.radius, Math.min(this.world.height - p.radius, Number(sp.pos.y) || p.pos.y));
       p.angle = typeof sp.angle === 'number' ? sp.angle : p.angle;
@@ -836,12 +785,13 @@ export class Game {
       p.isCrouching = Boolean(sp.isCrouching);
       p.flashlightOn = sp.flashlightOn !== undefined ? Boolean(sp.flashlightOn) : true;
       p.ammoReserve = Math.max(0, Number(sp.ammoReserve) || 0);
-      if (sp.selectedQuickSlot) p.selectedQuickSlot = sp.selectedQuickSlot;
+      p.equippedThrowable = sp.equippedThrowable ?? null;
       p.alive = Boolean(sp.alive);
       if (sp.meleeWeapon) p.meleeWeapon = { ...sp.meleeWeapon };
-      if (sp.rangedWeapon) p.rangedWeapon = { ...sp.rangedWeapon };
-      if (Array.isArray(sp.stashedMelee)) p.stashedMelee = sp.stashedMelee.map((w) => ({ ...w }));
-      if (Array.isArray(sp.stashedRanged)) p.stashedRanged = sp.stashedRanged.map((w) => ({ ...w }));
+      p.primaryWeapon = sp.primaryWeapon ? { ...sp.primaryWeapon } : null;
+      if (sp.sidearmWeapon) p.sidearmWeapon = { ...sp.sidearmWeapon };
+      p.activeFirearmSlot = sp.activeFirearmSlot === 'primary' && p.primaryWeapon ? 'primary' : 'sidearm';
+      p.bandageTimer = 0;
       if (sp.consumables) p.consumables = { ...p.consumables, ...sp.consumables };
 
       const sc = save.community;
@@ -933,7 +883,6 @@ export class Game {
       }
 
       this.survivors.restoreState(save.npcs, save.quests);
-      this.syncPlayerSkillCaps(false);
       this.survivors.syncPlayerToNpc(this.player);
 
       if (!this.fog.deserializeGrid(save.fogGrid)) {
@@ -975,7 +924,6 @@ export class Game {
         }
         this.saveProgress(true);
       },
-      onSkillXp: (skill, xp) => this.awardSkillXp(skill, xp),
       onHostileNpcKilled: (npc) => {
         this.survivors.handleNpcKilled(npc, this.player, this.particles, this.sound, {
           onZombieKilled: () => {},
@@ -1021,7 +969,8 @@ export class Game {
           this.particles.addDecal(ph.pos, 'plague', 54);
           this.particles.addFloatingText(ph.pos, 'PLAGUE HEART PURGED!', '#6ee7b7');
           this.player.consumables.plague_cure += 1;
-          this.player.consumables.molotov += 2;
+          this.player.consumables.bandage += 1;
+          this.player.equippedThrowable = 'molotov';
           this.player.ammoReserve += 16;
           // Stun/kill nearby plague guards
           for (const z of this.zombieAI.zombies) {
@@ -1033,7 +982,7 @@ export class Game {
           }
           this.hud.showSectorBanner(
             'PLAGUE HEART PURGED',
-            'High-value supplies recovered (+16 Ammo, +2 Molotovs, +1 Cure)!',
+            'High-value supplies recovered (+16 Ammo, Molotov, +1 Bandage, +1 Cure)!',
           );
           this.saveProgress(false);
         } else {
@@ -1048,8 +997,9 @@ export class Game {
     if (this.world.containers.some((c) => c.id === id)) return;
 
     const items: ContainerLootItem[] = [];
+    const activeGun = getActiveFirearm(npc);
     if (npc.isRanged) {
-      const rw = cloneRanged(npc.rangedWeapon.id);
+      const rw = cloneRanged(activeGun.id);
       items.push({ kind: 'ranged', weaponId: rw.id, label: rw.name });
 
       let ammoCount = 8 + Math.floor(Math.random() * 7);
@@ -1092,7 +1042,7 @@ export class Game {
 
     this.world.containers.push(drop);
     const dropText = npc.isRanged
-      ? `DROPPED ${npc.rangedWeapon.name.toUpperCase()}`
+      ? `DROPPED ${activeGun.name.toUpperCase()}`
       : `DROPPED ${npc.meleeWeapon.name.toUpperCase()}`;
     this.particles.addFloatingText(npc.pos, dropText, '#fde047');
   }
@@ -1328,8 +1278,6 @@ export class Game {
       this.community.dayNumber += 1;
       this.saveProgress(true);
     }
-
-    this.syncPlayerSkillCaps(false);
 
     // Rebuild wall segments if doors opened/closed
     this.wallSegments = buildWallSegments(this.world.walls, this.world.doors);
@@ -1628,14 +1576,28 @@ export class Game {
       return;
     }
 
+    // Bandaging progress
+    if (p.bandageTimer > 0) {
+      p.bandageTimer -= dt;
+      if (p.bandageTimer <= 0) {
+        p.bandageTimer = 0;
+        p.hp = Math.min(p.maxHp, p.hp + 38);
+        this.particles.addFloatingText({ x: p.pos.x, y: p.pos.y - 24 }, '+38 HP', '#4ade80');
+        this.particles.spawnImpactRing(p.pos, 18, '#4ade80', 1.6);
+        this.sound.playDeposit();
+        this.saveProgress(true);
+      }
+    }
+
     // Reload progress
     if (p.reloadTimer > 0) {
       p.reloadTimer -= dt;
       if (p.reloadTimer <= 0) {
         p.reloadTimer = 0;
-        const needed = p.rangedWeapon.magSize - p.rangedWeapon.ammoInMag;
+        const gun = getActiveFirearm(p);
+        const needed = gun.magSize - gun.ammoInMag;
         const take = Math.min(needed, p.ammoReserve);
-        p.rangedWeapon.ammoInMag += take;
+        gun.ammoInMag += take;
         p.ammoReserve -= take;
       }
     }
@@ -1666,21 +1628,21 @@ export class Game {
     ) {
       p.isCrouching = !p.isCrouching;
     }
+    const isBandaging = p.bandageTimer > 0;
     const gpReload =
       gpActive &&
       ((gp.isDown(GP.LT) && gp.wasPressed(GP.X)) ||
         (gp.wasPressed(GP.Y) && !this.stealthTarget));
-    if (this.input.wasPressed('KeyR') || (touchActive && tc.reloadPressed) || gpReload) {
+    if (!isBandaging && (this.input.wasPressed('KeyR') || (touchActive && tc.reloadPressed) || gpReload)) {
       this.combat.startReload(p, this.sound);
     }
 
-    // Quick item hotkeys
+    // Quick item & firearm slot hotkeys
     if (this.input.wasPressed('Digit1') || (gpActive && gp.wasPressed(GP.UP))) this.handleQuickSlot('bandage');
     if (this.input.wasPressed('Digit2') || (gpActive && gp.wasPressed(GP.RIGHT))) this.handleQuickSlot('snacks');
-    if (this.input.wasPressed('Digit3')) this.handleQuickSlot('firecracker');
-    if (this.input.wasPressed('Digit4')) this.handleQuickSlot('molotov');
-    if (gpActive && gp.wasPressed(GP.LEFT)) {
-      this.handleQuickSlot(p.selectedQuickSlot === 'firecracker' ? 'molotov' : 'firecracker');
+    if (this.input.wasPressed('Digit3')) this.handleQuickSlot('plague_cure');
+    if (!isBandaging && (this.input.wasPressed('KeyX') || (gpActive && gp.wasPressed(GP.LEFT)))) {
+      this.toggleFirearmSlot();
     }
 
     // Movement input (analog touch stick, analog gamepad stick, or WASD/Arrows)
@@ -1729,7 +1691,7 @@ export class Game {
         p.angle = this.lerpAngle(p.angle, Math.atan2(my, mx), Math.min(1, dt * 16));
       }
       const aimHeld = tc.aimActive || (tc.shootPressed && tc.releaseAimAngle !== null);
-      p.isAiming = aimHeld && p.dodgeTimer <= 0 && p.stunTimer <= 0;
+      p.isAiming = aimHeld && p.dodgeTimer <= 0 && p.stunTimer <= 0 && p.bandageTimer <= 0;
     } else if (gpActive) {
       if (gp.aimActive && gp.aimAngle !== null) {
         p.angle = gp.aimAngle;
@@ -1741,12 +1703,12 @@ export class Game {
       ) {
         p.angle = this.lerpAngle(p.angle, Math.atan2(my, mx), Math.min(1, dt * 16));
       }
-      p.isAiming = gp.isDown(GP.LT) && p.dodgeTimer <= 0 && p.stunTimer <= 0;
+      p.isAiming = gp.isDown(GP.LT) && p.dodgeTimer <= 0 && p.stunTimer <= 0 && p.bandageTimer <= 0;
     } else {
       if (this.input.hasMouseMoved) {
         p.angle = Math.atan2(cursorWorld.y - p.pos.y, cursorWorld.x - p.pos.x);
       }
-      p.isAiming = this.input.isMouseDown(2) && p.dodgeTimer <= 0 && p.stunTimer <= 0;
+      p.isAiming = this.input.isMouseDown(2) && p.dodgeTimer <= 0 && p.stunTimer <= 0 && p.bandageTimer <= 0;
     }
 
     if (p.isAiming) {
@@ -1756,8 +1718,8 @@ export class Game {
       p.aimSteadyTimer = 0;
     }
 
-    // Dodge roll (Space / DODGE touch / B button) — can reactively cancel melee windup/recovery
-    const dodgeCost = Math.round(16 * getCardioStaminaCostMult(p.skills));
+    // Dodge roll (Space / DODGE touch / B button) — can reactively cancel melee windup/recovery or bandaging
+    const dodgeCost = 16;
     if (
       (this.input.wasPressed('Space') || (touchActive && tc.dodgePressed) || (gpActive && gp.wasPressed(GP.B))) &&
       p.dodgeCooldown <= 0 &&
@@ -1765,9 +1727,11 @@ export class Game {
       p.stunTimer <= 0 &&
       p.stamina >= dodgeCost
     ) {
+      if (p.bandageTimer > 0) {
+        interruptPlayerBandage(p, this.particles);
+      }
       p.stamina -= dodgeCost;
       p.staminaRegenDelay = 0.52;
-      this.awardSkillXp('cardio', 6);
       p.pendingMelee = null;
       p.meleeBuffered = false;
       p.parryTimer = 0;
@@ -1801,6 +1765,7 @@ export class Game {
       !p.isAiming &&
       !p.isCrouching &&
       !eHeld &&
+      p.bandageTimer <= 0 &&
       p.pendingMelee === null &&
       p.swingAnimTimer <= 0 &&
       p.stamina > 4 &&
@@ -1831,18 +1796,16 @@ export class Game {
       p.vel.y *= Math.exp(-10 * dt);
     } else {
       let speed = 175;
-      if (p.isCrouching) speed = 102;
+      if (p.bandageTimer > 0) speed = 65;
+      else if (p.isCrouching) speed = 102;
       else if (p.isAiming) speed = 112;
       else if (p.isSprinting) speed = 262;
       if (p.pendingMelee !== null || p.swingAnimTimer > 0) speed *= 0.38;
 
       if (p.isSprinting) {
-        const stamMult = getCardioStaminaCostMult(p.skills);
-        const fatMult = getCardioFatigueMult(p.skills);
-        p.stamina = Math.max(0, p.stamina - 22 * stamMult * dt);
+        p.stamina = Math.max(0, p.stamina - 22 * dt);
         p.staminaRegenDelay = Math.max(p.staminaRegenDelay, 0.35);
-        p.fatigueCap = Math.max(45, p.fatigueCap - 0.85 * fatMult * dt);
-        this.awardSkillXp('cardio', 3.5 * dt);
+        p.fatigueCap = Math.max(45, p.fatigueCap - 0.85 * dt);
       } else if (p.staminaRegenDelay <= 0) {
         const regen = moving ? 14 : 24;
         p.stamina = Math.min(p.fatigueCap, p.stamina + regen * dt);
@@ -1879,21 +1842,21 @@ export class Game {
       if (p.stepTimer <= 0) {
         p.stepTimer = p.isSprinting ? 0.24 : p.isCrouching ? 0.48 : 0.34;
         this.sound.playFootstep(p.isCrouching);
-        const stepNoiseMult = getWitsNoiseMult(p.skills);
         if (p.isSprinting) {
           this.particles.spawnDust(p.pos, p.moveAngle, 2);
-          this.noise.emit(p.pos, Math.round(185 * stepNoiseMult), 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+          this.noise.emit(p.pos, 185, 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
         } else if (!p.isCrouching) {
-          this.noise.emit(p.pos, Math.round(72 * stepNoiseMult), 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
+          this.noise.emit(p.pos, 72, 'player', this.zombieAI.zombies, this.wallSegments, this.elapsedSeconds);
         }
       }
     }
 
     // Parry (V / PARRY touch / LB controller button)
     if (
-      this.input.wasPressed('KeyV') ||
-      (touchActive && tc.parryPressed) ||
-      (gpActive && gp.wasPressed(GP.LB) && !gp.isDown(GP.A))
+      p.bandageTimer <= 0 &&
+      (this.input.wasPressed('KeyV') ||
+        (touchActive && tc.parryPressed) ||
+        (gpActive && gp.wasPressed(GP.LB) && !gp.isDown(GP.A)))
     ) {
       this.combat.performParry(
         p,
@@ -1906,12 +1869,18 @@ export class Game {
     }
 
     // Actions: Throwables (Q / RB), Finisher (F / Y), Attack / Combo / Shoot
-    if ((this.input.wasPressed('KeyQ') || (touchActive && tc.throwPressed) || (gpActive && gp.wasPressed(GP.RB))) && p.stunTimer <= 0) {
+    if (
+      p.bandageTimer <= 0 &&
+      (this.input.wasPressed('KeyQ') || (touchActive && tc.throwPressed) || (gpActive && gp.wasPressed(GP.RB))) &&
+      p.stunTimer <= 0
+    ) {
       this.combat.throwSelectedItem(p, cursorWorld, this.particles, this.solidSegments);
     }
 
-    this.stealthTarget = this.combat.findStealthTarget(p, this.zombieAI.zombies, this.solidSegments);
+    this.stealthTarget =
+      p.bandageTimer <= 0 ? this.combat.findStealthTarget(p, this.zombieAI.zombies, this.solidSegments) : null;
     if (
+      p.bandageTimer <= 0 &&
       (this.input.wasPressed('KeyF') || (touchActive && tc.finisherPressed) || (gpActive && gp.wasPressed(GP.Y))) &&
       this.stealthTarget &&
       p.stunTimer <= 0
@@ -1927,7 +1896,9 @@ export class Game {
     const shootableNpcs = this.survivors.getShootableNPCs();
     const damageMult = 1;
 
-    if (touchActive) {
+    if (p.bandageTimer > 0) {
+      p.meleeBuffered = false;
+    } else if (touchActive) {
       if (tc.shootPressed && p.stunTimer <= 0) {
         this.combat.performShoot(
           p,
@@ -1972,7 +1943,7 @@ export class Game {
           shootableNpcs,
           damageMult,
         );
-        const isShotgun = p.rangedWeapon.pellets > 1;
+        const isShotgun = getActiveFirearm(p).pellets > 1;
         gp.rumble(isShotgun ? 130 : 70, isShotgun ? 0.5 : 0.25, isShotgun ? 0.85 : 0.45);
       } else if (
         ((gp.wasPressed(GP.X) && !gp.isDown(GP.LT)) ||
@@ -2022,6 +1993,11 @@ export class Game {
     }
 
     // Scavenging / Doors / Extraction / Vantage Points / Friendly NPCs
+    if (p.bandageTimer > 0) {
+      this.currentPrompt = null;
+      this.nearestNpcTarget = null;
+      return;
+    }
     const ePressed = touchActive ? tc.interactPressed : gpActive ? gp.wasPressed(GP.A) : this.input.wasPressed('KeyE');
     const inputMode = this.input.activeMode;
     const scavengePrompt = this.scavenge.getPrompt(
@@ -2087,8 +2063,6 @@ export class Game {
         (vp, stats) => {
           this.community.vantagePointsSurveyed += 1;
           this.camera.addShake(0.18);
-          this.awardSkillXp('cardio', 18);
-          this.awardSkillXp('wits', 24);
           if (this.input.isGamepadMode) {
             this.gamepad.rumble(200, 0.45, 0.3);
           }
@@ -2102,7 +2076,6 @@ export class Game {
         },
         () => this.handleExtractionSignaled(),
         () => this.saveProgress(false),
-        (skill, xp) => this.awardSkillXp(skill, xp),
         this.wallFenceSegments,
       );
     }
@@ -2190,7 +2163,7 @@ export class Game {
         magSize: 1,
         ammoReserve: 0,
         isReloading: false,
-        selectedThrowable: 'firecracker',
+        selectedThrowable: null,
         throwableCount: 0,
         finisherKind: null,
         promptKind: null,
@@ -2204,7 +2177,7 @@ export class Game {
     const finisherKind = this.stealthTarget
       ? this.combat.getFinisherKind(p, this.stealthTarget, this.solidSegments)
       : null;
-    const selectedThrowable = p.selectedQuickSlot === 'molotov' ? 'molotov' : 'firecracker';
+    const selectedThrowable = p.equippedThrowable;
     const enemyWindingUpNearby = this.zombieAI.zombies.some(
       (z) =>
         z.hp > 0 &&
@@ -2225,17 +2198,18 @@ export class Game {
       else promptNpcAction = 'talk';
     }
 
+    const activeGun = getActiveFirearm(p);
     this.touchControls.updateState({
       visible: true,
       comboStep: p.comboStep,
       isCrouching: p.isCrouching,
       flashlightOn: p.flashlightOn,
-      ammoInMag: p.rangedWeapon.ammoInMag,
-      magSize: p.rangedWeapon.magSize,
+      ammoInMag: activeGun.ammoInMag,
+      magSize: activeGun.magSize,
       ammoReserve: p.ammoReserve,
       isReloading: p.reloadTimer > 0,
       selectedThrowable,
-      throwableCount: p.consumables[selectedThrowable],
+      throwableCount: selectedThrowable ? 1 : 0,
       finisherKind,
       promptKind: this.currentPrompt ? this.currentPrompt.kind : null,
       promptProgress: this.currentPrompt?.progress ?? 0,
@@ -2360,7 +2334,7 @@ export class Game {
 
     // 3. Containers & Fallen Human Gear Drops
     for (const c of this.world.containers) {
-      if (c.isBodyLoot && c.searched) continue;
+      if (c.isBodyLoot && c.searched && c.items.length === 0) continue;
       if (c.isBodyLoot && !this.fog.isRevealed(c.pos.x, c.pos.y)) continue;
 
       const halfW = c.size.x * 0.5;
@@ -3347,13 +3321,26 @@ export class Game {
     ctx.restore();
 
     // Reload progress ring around survivor
-    if (p.reloadTimer > 0 && p.rangedWeapon.reloadTime > 0) {
-      const prog = 1 - p.reloadTimer / p.rangedWeapon.reloadTime;
+    const activeGun = getActiveFirearm(p);
+    if (p.reloadTimer > 0 && activeGun.reloadTime > 0) {
+      const prog = 1 - p.reloadTimer / activeGun.reloadTime;
       ctx.save();
       ctx.strokeStyle = '#f59e0b';
       ctx.lineWidth = 2.5;
       ctx.beginPath();
       ctx.arc(p.pos.x, p.pos.y, p.radius + 8, -Math.PI * 0.5, -Math.PI * 0.5 + prog * Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Bandaging progress ring around survivor
+    if (p.bandageTimer > 0) {
+      const prog = 1 - p.bandageTimer / Math.max(0.1, p.bandageDuration);
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(p.pos.x, p.pos.y, p.radius + 9, -Math.PI * 0.5, -Math.PI * 0.5 + prog * Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }

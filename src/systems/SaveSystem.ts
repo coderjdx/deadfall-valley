@@ -4,18 +4,19 @@ import type {
   Container,
   ContainerLootItem,
   ExtractionZone,
+  FirearmSlot,
   MeleeWeaponDef,
   RangedWeaponDef,
-  SurvivorSkills,
+  ThrowableType,
   Vec2,
 } from '../types/game';
 import type { SavedNPCState, SavedQuestState } from './SurvivorSystem';
 import type { SavedZombie } from './ZombieAI';
 
-const SAVE_KEY = 'deadfall_valley_save_v2';
+const SAVE_KEY = 'deadfall_valley_save_v3';
 const SETTINGS_KEY = 'deadfall_valley_settings_v1';
 const SESSION_ACTIVE_KEY = 'deadfall_session_active';
-const SAVE_VERSION = 2;
+const SAVE_VERSION = 3;
 
 export type ControlMode = 'auto' | 'touch' | 'desktop';
 
@@ -71,7 +72,6 @@ export interface SaveData {
     name?: string;
     role?: string;
     traits?: string[];
-    skills?: SurvivorSkills;
     pos: Vec2;
     angle: number;
     hp: number;
@@ -83,12 +83,12 @@ export interface SaveData {
     isCrouching: boolean;
     flashlightOn: boolean;
     ammoReserve: number;
-    selectedQuickSlot: ConsumableType;
     alive: boolean;
     meleeWeapon: MeleeWeaponDef;
-    rangedWeapon: RangedWeaponDef;
-    stashedMelee: MeleeWeaponDef[];
-    stashedRanged: RangedWeaponDef[];
+    primaryWeapon: RangedWeaponDef | null;
+    sidearmWeapon: RangedWeaponDef;
+    activeFirearmSlot: FirearmSlot;
+    equippedThrowable: ThrowableType | null;
     consumables: Record<ConsumableType, number>;
   };
   community: CommunityState;

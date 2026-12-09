@@ -1,4 +1,4 @@
-import { CONSUMABLE_META } from '../data/catalog';
+import { CONSUMABLE_META, getActiveFirearm, THROWABLE_META } from '../data/catalog';
 import type { ActiveInputMode } from '../engine/Input';
 import type { FogOfWar } from '../systems/FogOfWar';
 import type { ControlMode, SaveSummary, UserSettings } from '../systems/SaveSystem';
@@ -6,6 +6,7 @@ import type {
   Building,
   CommunityState,
   ConsumableType,
+  FirearmSlot,
   NPCSurvivor,
   PlagueHeart,
   Survivor,
@@ -31,6 +32,8 @@ export interface HUDActions {
   onOpenMenu: () => void;
   onOpenMap: () => void;
   onSelectQuickSlot: (slot: ConsumableType) => void;
+  onSelectFirearmSlot: (slot: FirearmSlot) => void;
+  onToggleFirearmSlot: () => void;
 }
 
 export class HUD {
@@ -70,8 +73,12 @@ export class HUD {
   private flashPill!: HTMLElement;
   private locationBadge!: HTMLElement;
   private weaponMeleeEl!: HTMLElement;
-  private weaponRangedEl!: HTMLElement;
+  private weaponPrimaryEl!: HTMLElement;
+  private weaponSidearmEl!: HTMLElement;
   private reloadBanner!: HTMLElement;
+  private throwSlotEl!: HTMLElement;
+  private throwNameEl!: HTMLElement;
+  private throwCountEl!: HTMLElement;
   private comboMeter!: HTMLElement;
   private controlsMiniEl!: HTMLElement;
   private lastControlsMode: ActiveInputMode = 'desktop';
@@ -184,13 +191,14 @@ export class HUD {
             <span class="cpip" data-step="3">3</span>
             <span class="cfin" data-step="4">FINISHER</span>
           </div>
-          <div id="mobile-weapon-pill" class="mobile-weapon-pill panel">Lead Pipe • 15/15 (+24)</div>
+          <div id="mobile-weapon-pill" class="mobile-weapon-pill panel">Lead Pipe • [SIDE] 12/12 (+8)</div>
           <div class="weapon-bar panel">
+            <div id="weapon-primary" class="weapon-box selectable"></div>
+            <div id="weapon-sidearm" class="weapon-box selectable"></div>
             <div id="weapon-melee" class="weapon-box"></div>
-            <div id="weapon-ranged" class="weapon-box"></div>
           </div>
           <div class="quick-slots">
-            ${(['bandage', 'snacks', 'firecracker', 'molotov'] as ConsumableType[])
+            ${(['bandage', 'snacks'] as Array<'bandage' | 'snacks'>)
               .map(
                 (k) => `
               <button class="qslot panel" data-slot="${k}" type="button">
@@ -201,6 +209,11 @@ export class HUD {
             `,
               )
               .join('')}
+            <div id="qslot-throwable" class="qslot panel selected">
+              <span class="qkey">Q</span>
+              <span class="qname" id="qname-throwable">Empty</span>
+              <strong id="qcount-throwable">0</strong>
+            </div>
           </div>
         </div>
 
@@ -308,14 +321,14 @@ export class HUD {
               <div><strong>RMB + LMB / R</strong><span>Aim Firearm / Reload</span></div>
               <div><strong>Space / C / T</strong><span>Dodge / Crouch / Flashlight</span></div>
               <div><strong>E / Q</strong><span>Talk, Loot & Climb / Throw</span></div>
-              <div><strong>M / Tab / 1-4</strong><span>Map / Pause & Base Menu / Items</span></div>
+              <div><strong>M / Tab / 1-3</strong><span>Map / Bag & Squad / Swap Gun</span></div>
             </div>
             <div class="controls-grid gamepad-only compact-grid">
               <div><strong>Left Stick / L3</strong><span>Move & Sprint Toggle</span></div>
               <div><strong>Right Stick / LT + RT</strong><span>Aim & Shoot Firearm</span></div>
               <div><strong>X / LB / B</strong><span>3-Hit Combo / Parry / Dodge Roll</span></div>
               <div><strong>Y / A / RB</strong><span>Finish & Reload / Loot & Talk / Throw</span></div>
-              <div><strong>D-Pad</strong><span>Items (Up/Right/Left) / Light (Down)</span></div>
+              <div><strong>D-Pad</strong><span>Bandage / Snacks / Gun / Light</span></div>
               <div><strong>Start / View / R3</strong><span>Pause Menu / Map / Crouch</span></div>
             </div>
             <div class="controls-grid touch-only compact-grid">
@@ -374,8 +387,12 @@ export class HUD {
     this.flashPill = this.root.querySelector('#pill-flash')!;
     this.locationBadge = this.root.querySelector('#hud-location')!;
     this.weaponMeleeEl = this.root.querySelector('#weapon-melee')!;
-    this.weaponRangedEl = this.root.querySelector('#weapon-ranged')!;
+    this.weaponPrimaryEl = this.root.querySelector('#weapon-primary')!;
+    this.weaponSidearmEl = this.root.querySelector('#weapon-sidearm')!;
     this.reloadBanner = this.root.querySelector('#reload-banner')!;
+    this.throwSlotEl = this.root.querySelector('#qslot-throwable')!;
+    this.throwNameEl = this.root.querySelector('#qname-throwable')!;
+    this.throwCountEl = this.root.querySelector('#qcount-throwable')!;
     this.comboMeter = this.root.querySelector('#combo-meter')!;
     this.controlsMiniEl = this.root.querySelector('.controls-mini')!;
     this.menuHomeView = this.root.querySelector('#menu-home-view')!;
@@ -390,12 +407,15 @@ export class HUD {
     this.menuInstallBtn = this.root.querySelector('#btn-install-app')!;
     this.menuIosHint = this.root.querySelector('#ios-install-hint')!;
 
-    for (const k of ['bandage', 'snacks', 'firecracker', 'molotov'] as ConsumableType[]) {
+    for (const k of ['bandage', 'snacks'] as Array<'bandage' | 'snacks'>) {
       const el = this.root.querySelector(`.qslot[data-slot="${k}"]`) as HTMLElement;
       const count = this.root.querySelector(`#qcount-${k}`) as HTMLElement;
       el.addEventListener('click', () => this.actions.onSelectQuickSlot(k));
       this.quickSlotEls[k] = { el, count };
     }
+    this.weaponPrimaryEl.addEventListener('click', () => this.actions.onSelectFirearmSlot('primary'));
+    this.weaponSidearmEl.addEventListener('click', () => this.actions.onSelectFirearmSlot('sidearm'));
+    this.mobileWeaponEl.addEventListener('click', () => this.actions.onToggleFirearmSlot());
 
     this.loadGameBtn.addEventListener('click', () => {
       this.resetMenuConfirms();
@@ -554,7 +574,7 @@ export class HUD {
         <span><b>B / R3</b> Dodge / Crouch</span>
         <span><b>Y</b> Finish / Reload</span>
         <span><b>A</b> Loot / Climb / Talk</span>
-        <span><b>RB / D-Pad</b> Throw / Items</span>
+        <span><b>RB / D-Pad</b> Throw / Gun & Items</span>
         <span><b>View / Start</b> Map / Menu</span>
       `;
     } else {
@@ -567,10 +587,10 @@ export class HUD {
         <span><b>V</b> Parry</span>
         <span><b>RMB+LMB</b> Aim/Shoot</span>
         <span><b>F</b> Finisher</span>
-        <span><b>E</b> Loot/Tower</span>
+        <span><b>E</b> Loot/Swap</span>
+        <span><b>3</b> Swap Gun</span>
         <span><b>Q</b> Throw</span>
-        <span><b>T</b> Light</span>
-        <span><b>M</b> Map</span>
+        <span><b>T / M</b> Light / Map</span>
       `;
     }
   }
@@ -721,7 +741,9 @@ export class HUD {
     this.mobilePhaseEl.classList.remove('phase-day', 'phase-dawn', 'phase-dusk', 'phase-night');
     this.mobilePhaseEl.classList.add(phaseCls);
 
-    this.mobileWeaponEl.textContent = `${player.meleeWeapon.name} • ${player.rangedWeapon.ammoInMag}/${player.rangedWeapon.magSize} (+${player.ammoReserve})`;
+    const activeGun = getActiveFirearm(player);
+    const gunTag = player.activeFirearmSlot === 'primary' && player.primaryWeapon ? 'MAIN' : 'SIDE';
+    this.mobileWeaponEl.textContent = `${player.meleeWeapon.name} • [${gunTag}] ${activeGun.ammoInMag}/${activeGun.magSize} (+${player.ammoReserve})`;
 
     this.locationBadge.textContent = currentBuilding
       ? currentBuilding.name
@@ -749,7 +771,17 @@ export class HUD {
     this.flashPill.textContent = player.flashlightOn ? 'LIGHT ON' : 'LIGHT OFF';
     this.flashPill.classList.toggle('active', player.flashlightOn);
 
-    this.reloadBanner.classList.toggle('hidden', player.reloadTimer <= 0);
+    if (player.bandageTimer > 0) {
+      this.reloadBanner.textContent = `BANDAGING... (${player.bandageTimer.toFixed(1)}s)`;
+      this.reloadBanner.classList.remove('hidden');
+      this.reloadBanner.classList.add('bandaging');
+    } else if (player.reloadTimer > 0) {
+      this.reloadBanner.textContent = 'RELOADING...';
+      this.reloadBanner.classList.remove('hidden', 'bandaging');
+    } else {
+      this.reloadBanner.classList.add('hidden');
+      this.reloadBanner.classList.remove('bandaging');
+    }
 
     const step = player.comboStep;
     this.comboMeter.classList.toggle('hidden', step === 0);
@@ -762,22 +794,49 @@ export class HUD {
     if (finEl) {
       finEl.classList.toggle('lit', step === 3);
     }
+
+    const primaryActive = player.activeFirearmSlot === 'primary' && player.primaryWeapon !== null;
+    this.weaponPrimaryEl.classList.toggle('active', primaryActive);
+    this.weaponPrimaryEl.classList.toggle('empty-slot', player.primaryWeapon === null);
+    this.weaponPrimaryEl.innerHTML = player.primaryWeapon
+      ? `
+      <span class="wlabel">MAIN [3]</span>
+      <strong>${player.primaryWeapon.name}</strong>
+      <small class="ammo-readout">${player.primaryWeapon.ammoInMag} / ${player.primaryWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
+    `
+      : `
+      <span class="wlabel">MAIN [3]</span>
+      <strong>Empty Slot</strong>
+      <small>Find rifle / shotgun / SMG</small>
+    `;
+
+    this.weaponSidearmEl.classList.toggle('active', !primaryActive);
+    this.weaponSidearmEl.innerHTML = `
+      <span class="wlabel">SIDEARM [3]</span>
+      <strong>${player.sidearmWeapon.name}</strong>
+      <small class="ammo-readout">${player.sidearmWeapon.ammoInMag} / ${player.sidearmWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
+    `;
+
     this.weaponMeleeEl.innerHTML = `
       <span class="wlabel">MELEE</span>
       <strong>${player.meleeWeapon.name}</strong>
       <small>DMG ${player.meleeWeapon.damage} • DUR ${player.meleeWeapon.durability}/${player.meleeWeapon.maxDurability}</small>
     `;
-    this.weaponRangedEl.innerHTML = `
-      <span class="wlabel">SIDEARM<span class="key-hint"> [RMB]</span></span>
-      <strong>${player.rangedWeapon.name}</strong>
-      <small class="ammo-readout">${player.rangedWeapon.ammoInMag} / ${player.rangedWeapon.magSize} <span class="reserve">(+${player.ammoReserve})</span></small>
-    `;
 
-    for (const k of ['bandage', 'snacks', 'firecracker', 'molotov'] as ConsumableType[]) {
+    for (const k of ['bandage', 'snacks'] as Array<'bandage' | 'snacks'>) {
       const slot = this.quickSlotEls[k];
       slot.count.textContent = String(player.consumables[k]);
-      slot.el.classList.toggle('selected', player.selectedQuickSlot === k);
       slot.el.classList.toggle('empty', player.consumables[k] <= 0);
+    }
+    if (player.equippedThrowable) {
+      const tMeta = THROWABLE_META[player.equippedThrowable];
+      this.throwNameEl.textContent = tMeta.short;
+      this.throwCountEl.textContent = '1';
+      this.throwSlotEl.classList.remove('empty');
+    } else {
+      this.throwNameEl.textContent = 'Empty';
+      this.throwCountEl.textContent = '0';
+      this.throwSlotEl.classList.add('empty');
     }
 
     this.renderMinimap(world, fog, player, zombies, npcs, plagueHearts, timeSeconds);
