@@ -68,7 +68,7 @@ const AREA_ZONES: AreaZone[] = [
   { id: 'zone_elm_st', center: { x: 1520, y: 2740 }, radius: 250, baseCount: 5, specials: ['walker', 'spitter'] },
   { id: 'zone_oakwood_clinic', center: { x: 2560, y: 2460 }, radius: 260, baseCount: 5, specials: ['plague', 'bloater'] },
   { id: 'zone_brenner_hw', center: { x: 1840, y: 3880 }, radius: 250, baseCount: 5, specials: ['cinder', 'screamer'] },
-  { id: 'zone_maple_culdesac', center: { x: 3000, y: 3860 }, radius: 270, baseCount: 6, specials: ['feral', 'plague'] },
+  { id: 'zone_maple_culdesac', center: { x: 2770, y: 3880 }, radius: 270, baseCount: 6, specials: ['feral', 'plague'] },
   { id: 'zone_westgate_pd', center: { x: 3740, y: 3360 }, radius: 260, baseCount: 6, specials: ['spitter', 'cinder'] },
   // SW Miller Farmland & Silos
   { id: 'zone_miller_house', center: { x: 1580, y: 4820 }, radius: 260, baseCount: 5, specials: ['walker', 'screamer'] },
@@ -80,7 +80,7 @@ const AREA_ZONES: AreaZone[] = [
   { id: 'zone_lumber_mill', center: { x: 5860, y: 1320 }, radius: 270, baseCount: 6, specials: ['stalker', 'screamer'] },
   { id: 'zone_freight_depot', center: { x: 6920, y: 1120 }, radius: 280, baseCount: 6, specials: ['cinder', 'bloater'] },
   { id: 'zone_guard_post', center: { x: 6760, y: 2040 }, radius: 260, baseCount: 5, specials: ['feral', 'spitter'] },
-  { id: 'zone_ironworks_foundry', center: { x: 8140, y: 1680 }, radius: 290, baseCount: 7, specials: ['juggernaut', 'plague', 'cinder'] },
+  { id: 'zone_ironworks_foundry', center: { x: 8140, y: 1420 }, radius: 290, baseCount: 7, specials: ['juggernaut', 'plague', 'cinder'] },
   { id: 'zone_repair_hangar', center: { x: 8620, y: 2880 }, radius: 270, baseCount: 6, specials: ['feral', 'stalker'] },
   // South-Central Flooded Marsh
   { id: 'zone_marsh_triage', center: { x: 6360, y: 3560 }, radius: 250, baseCount: 5, specials: ['spitter', 'bloater'] },
@@ -113,19 +113,19 @@ export class ZombieAI {
       { x: 1390, y: 1120, type: 'walker' },
 
       // Maple Residence Plague Heart Guards (Oakwood Suburbs)
-      { x: 2940, y: 3820, type: 'plague', guard: true },
-      { x: 3120, y: 3820, type: 'plague', guard: true },
-      { x: 3200, y: 3640, type: 'plague', guard: true },
+      { x: 2640, y: 3870, type: 'plague', guard: true },
+      { x: 2880, y: 3870, type: 'plague', guard: true },
+      { x: 3010, y: 3660, type: 'plague', guard: true },
 
       // Redcrest Barn Plague Heart Guards (Miller Farmland)
-      { x: 2380, y: 5520, type: 'plague', guard: true },
-      { x: 2560, y: 5520, type: 'plague', guard: true },
-      { x: 2740, y: 5340, type: 'plague', guard: true },
+      { x: 2380, y: 5470, type: 'plague', guard: true },
+      { x: 2580, y: 5470, type: 'plague', guard: true },
+      { x: 2790, y: 5300, type: 'plague', guard: true },
 
       // Ironworks Foundry Plague Heart Guards (Industrial)
-      { x: 8060, y: 1620, type: 'plague', guard: true },
-      { x: 8220, y: 1620, type: 'plague', guard: true },
-      { x: 7780, y: 1360, type: 'plague', guard: true },
+      { x: 7980, y: 1400, type: 'plague', guard: true },
+      { x: 8260, y: 1400, type: 'plague', guard: true },
+      { x: 7790, y: 1140, type: 'plague', guard: true },
 
       // Bio-Containment Lab Plague Heart Guards (Quarantine)
       { x: 7580, y: 5680, type: 'plague', guard: true },
@@ -591,6 +591,19 @@ export class ZombieAI {
         sx = Math.max(80, Math.min(worldW - 80, center.x + Math.cos(a) * r));
         sy = Math.max(80, Math.min(worldH - 80, center.y + Math.sin(a) * r));
         if (world && isPointInWater(world, sx, sy, 30)) continue;
+        if (
+          world &&
+          world.buildings.some((b) =>
+            pointInRect({ x: sx, y: sy }, {
+              x: b.bounds.x - 28,
+              y: b.bounds.y - 28,
+              w: b.bounds.w + 56,
+              h: b.bounds.h + 56,
+            }),
+          )
+        ) {
+          continue;
+        }
         if (!camera || !isInPlayerView({ x: sx, y: sy }, camera, 120)) {
           valid = true;
           break;
@@ -922,7 +935,7 @@ export class ZombieAI {
             }
 
             if (
-              dToPlayer <= z.radius + player.radius + 20 &&
+              dToPlayer <= z.radius + player.radius + (z.type === 'juggernaut' ? 24 : 20) &&
               player.dodgeTimer <= 0 &&
               player.alive &&
               hasLineOfSight(z.pos, player.pos, solidSegments)
@@ -1055,7 +1068,7 @@ export class ZombieAI {
         // Start melee windup if close to player
         if (
           player.alive &&
-          dToPlayer <= z.radius + player.radius + 16 &&
+          dToPlayer <= z.radius + player.radius + (z.type === 'juggernaut' ? 22 : 16) &&
           z.attackCooldown <= 0 &&
           z.type !== 'screamer' &&
           hasLineOfSight(z.pos, player.pos, solidSegments)
@@ -1101,23 +1114,43 @@ export class ZombieAI {
         }
       }
 
+      if ((z.slideTimer ?? 0) > 0) {
+        z.slideTimer = Math.max(0, (z.slideTimer ?? 0) - dt);
+      }
+
       if (moveTarget) {
         const dx = moveTarget.x - z.pos.x;
         const dy = moveTarget.y - z.pos.y;
         const d = Math.hypot(dx, dy);
         if (d > 4) {
-          const targetAngle = Math.atan2(dy, dx);
-          const diff = angleDiff(z.angle, targetAngle);
+          let moveAngle = Math.atan2(dy, dx);
+          if ((z.slideTimer ?? 0) > 0) {
+            moveAngle += (z.slideDir ?? 1) * 1.15;
+          }
+          const diff = angleDiff(z.angle, moveAngle);
           z.angle += diff * Math.min(1, dt * 8);
-          z.vel.x = (dx / d) * moveSpeed;
-          z.vel.y = (dy / d) * moveSpeed;
+          z.vel.x = Math.cos(moveAngle) * moveSpeed;
+          z.vel.y = Math.sin(moveAngle) * moveSpeed;
         }
       } else {
         z.vel.x *= Math.exp(-8 * dt);
         z.vel.y *= Math.exp(-8 * dt);
       }
 
+      const preX = z.pos.x;
+      const preY = z.pos.y;
       this.moveAndCollide(z, dt, walls, fences, doors, worldW, worldH, world);
+      if (
+        (z.state === 'chase' || z.state === 'investigate') &&
+        moveTarget &&
+        dist(z.pos, moveTarget) > z.radius + 30
+      ) {
+        const moved = Math.hypot(z.pos.x - preX, z.pos.y - preY);
+        if (moved < moveSpeed * dt * 0.25) {
+          z.slideDir = z.slideDir ? -z.slideDir : (z.id.charCodeAt(z.id.length - 1) % 2 === 0 ? 1 : -1);
+          z.slideTimer = 0.65;
+        }
+      }
 
       const zSpeed = Math.hypot(z.vel.x, z.vel.y);
       if (zSpeed > 15) {

@@ -246,6 +246,8 @@ export interface Zombie {
   isPlagueGuard: boolean;
   bleedTimer?: number;
   bleedDps?: number;
+  slideTimer?: number;
+  slideDir?: number;
   lastHeardTime: number;
   visibleAlpha: number;
   walkCycle: number;
@@ -385,6 +387,8 @@ export interface RockProp {
   pos: Vec2;
   radius: number;
   color: string;
+  kind?: 'boulder' | 'silo';
+  angle?: number;
 }
 
 export interface BiomePatch {
@@ -397,6 +401,7 @@ export interface BiomePatch {
   rot: number;
   color: string;
   accentColor: string;
+  seed?: number;
 }
 
 export interface RoadPath {
@@ -555,6 +560,7 @@ export interface DyingCorpse {
   angle: number;
   spin: number;
   type: ZombieType;
+  variant?: number;
   life: number;
   maxLife: number;
 }

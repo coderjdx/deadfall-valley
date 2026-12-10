@@ -123,7 +123,7 @@ export const CHARACTER_ROSTER: CharacterDef[] = [
     armorId: 'light_vest',
     ammoReserve: 8,
     consumables: { bandage: 0, medkit: 2, snacks: 0, plague_cure: 0 },
-    npcPos: { x: 2640, y: 3560 },
+    npcPos: { x: 2770, y: 3440 },
     npcCampId: 'civ_maple',
     npcSpeed: 130,
     npcDamage: 19,

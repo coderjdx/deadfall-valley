@@ -178,6 +178,7 @@ export class ParticleSystem {
       angle: z.angle,
       spin: (Math.random() < 0.5 ? -1 : 1) * (2.6 + Math.random() * 2.2),
       type: z.type,
+      variant: z.variant,
       life: 0.48,
       maxLife: 0.48,
     });

@@ -1,5 +1,18 @@
 /// <reference types="vite/client" />
-export type TileKey = 'grass' | 'asphalt' | 'wood_floor' | 'clinic_floor' | 'roof';
+export type TileKey =
+  | 'grass'
+  | 'asphalt'
+  | 'wood_floor'
+  | 'clinic_floor'
+  | 'roof'
+  | 'forest_floor'
+  | 'farmland'
+  | 'industrial_concrete'
+  | 'marsh_mud'
+  | 'dirt_road'
+  | 'water'
+  | 'bridge_wood'
+  | 'gravel_ballast';
 
 export type SpriteKey =
   | 'survivor_melee'
@@ -62,7 +75,9 @@ export type SpriteKey =
   | 'tree_canopy'
   | 'bush'
   | 'crate_loot'
-  | 'supply_locker';
+  | 'supply_locker'
+  | 'prop_boulder'
+  | 'prop_silo';
 
 const ASSET_BASE = import.meta.env.BASE_URL;
 
@@ -72,6 +87,14 @@ const TILE_FILES: Record<TileKey, string> = {
   wood_floor: `${ASSET_BASE}assets/tiles/wood_floor.png`,
   clinic_floor: `${ASSET_BASE}assets/tiles/clinic_floor.png`,
   roof: `${ASSET_BASE}assets/tiles/roof.png`,
+  forest_floor: `${ASSET_BASE}assets/tiles/forest_floor.png`,
+  farmland: `${ASSET_BASE}assets/tiles/farmland.png`,
+  industrial_concrete: `${ASSET_BASE}assets/tiles/industrial_concrete.png`,
+  marsh_mud: `${ASSET_BASE}assets/tiles/marsh_mud.png`,
+  dirt_road: `${ASSET_BASE}assets/tiles/dirt_road.png`,
+  water: `${ASSET_BASE}assets/tiles/water.png`,
+  bridge_wood: `${ASSET_BASE}assets/tiles/bridge_wood.png`,
+  gravel_ballast: `${ASSET_BASE}assets/tiles/gravel_ballast.png`,
 };
 
 const SPRITE_FILES: Record<SpriteKey, string> = {
@@ -136,6 +159,8 @@ const SPRITE_FILES: Record<SpriteKey, string> = {
   bush: `${ASSET_BASE}assets/sprites/bush.png`,
   crate_loot: `${ASSET_BASE}assets/sprites/crate_loot.png`,
   supply_locker: `${ASSET_BASE}assets/sprites/supply_locker.png`,
+  prop_boulder: `${ASSET_BASE}assets/sprites/prop_boulder.png`,
+  prop_silo: `${ASSET_BASE}assets/sprites/prop_silo.png`,
 };
 
 const CHAR_SPRITE_SET = new Set<SpriteKey>([

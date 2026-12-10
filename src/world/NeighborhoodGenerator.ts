@@ -168,235 +168,273 @@ function pointInRect(x: number, y: number, r: Rect, pad = 0): boolean {
 }
 
 export function generateNeighborhood(): WorldData {
-  // 1. 7 Organic Biome Regions across 9600 x 7200
+  // 1. 7 Organic Textured Biome Regions across 9600 x 7200
   const biomePatches: BiomePatch[] = [
-    // NW Pinewood Forest & Ranger Woods
     {
       name: 'Pinewood Forest',
       kind: 'forest',
-      x: 1550,
-      y: 1200,
+      x: 1650,
+      y: 1180,
       rx: 1850,
-      ry: 1350,
-      rot: -0.18,
+      ry: 1280,
+      rot: -0.14,
       color: '#253420',
       accentColor: '#1e2b1a',
+      seed: 1.4,
     },
     {
       name: 'Cedar Ridge',
       kind: 'forest',
-      x: 3750,
-      y: 780,
-      rx: 1050,
-      ry: 820,
-      rot: 0.22,
+      x: 3780,
+      y: 880,
+      rx: 980,
+      ry: 860,
+      rot: 0.2,
       color: '#2a3822',
       accentColor: '#364429',
+      seed: 3.1,
     },
-    // West-Central Oakwood Suburbs
     {
       name: 'Oakwood Suburbs',
       kind: 'suburb',
-      x: 2050,
-      y: 3350,
+      x: 2250,
+      y: 3250,
       rx: 1950,
-      ry: 1300,
-      rot: 0.08,
+      ry: 1280,
+      rot: 0.06,
       color: '#38462c',
       accentColor: '#415035',
+      seed: 5.2,
     },
-    // SW Miller Farmland & Silos
     {
       name: 'Miller Farmland',
       kind: 'farmland',
-      x: 2000,
-      y: 5750,
-      rx: 2050,
-      ry: 1380,
-      rot: -0.12,
+      x: 2150,
+      y: 5720,
+      rx: 1950,
+      ry: 1320,
+      rot: -0.08,
       color: '#4b4728',
       accentColor: '#61562d',
+      seed: 7.7,
     },
-    // NE Industrial Rail Yard & Old Mill
     {
       name: 'Industrial Rail Yard',
       kind: 'industrial',
       x: 7350,
-      y: 1550,
-      rx: 2250,
-      ry: 1650,
-      rot: 0.14,
+      y: 1620,
+      rx: 2150,
+      ry: 1580,
+      rot: 0.1,
       color: '#343638',
       accentColor: '#443f38',
+      seed: 9.3,
     },
-    // South-Central Flooded Marsh & Boardwalks
     {
       name: 'Deadfall Marsh',
       kind: 'marsh',
-      x: 5900,
-      y: 5150,
-      rx: 1500,
-      ry: 1450,
-      rot: -0.25,
+      x: 6020,
+      y: 5180,
+      rx: 1220,
+      ry: 1360,
+      rot: -0.18,
       color: '#26382c',
       accentColor: '#2d4537',
+      seed: 11.6,
     },
-    // SE Military Quarantine & Southport Harbor
     {
       name: 'Military Quarantine & Harbor',
       kind: 'quarantine',
-      x: 8200,
-      y: 5550,
-      rx: 1750,
-      ry: 1700,
-      rot: 0.12,
+      x: 8320,
+      y: 5380,
+      rx: 1450,
+      ry: 1580,
+      rot: 0.08,
       color: '#393d37',
       accentColor: '#474b42',
+      seed: 13.9,
     },
   ];
 
-  // 2. Winding Deadfall River + Marsh Ponds + Bridges
+  // 2. Winding Deadfall River + Organic Marsh Ponds + 3 Bridges
   const waterBodies: WaterBody[] = [
     {
       id: 'deadfall_river',
       kind: 'river',
       width: 175,
       points: [
-        { x: 4680, y: -120 },
-        { x: 4760, y: 700 },
-        { x: 4920, y: 1380 },
-        { x: 4640, y: 2150 },
-        { x: 4560, y: 2850 },
-        { x: 4950, y: 3420 },
-        { x: 5280, y: 4120 },
-        { x: 5040, y: 4880 },
-        { x: 4700, y: 5520 },
-        { x: 4520, y: 6350 },
+        { x: 4720, y: -120 },
+        { x: 4780, y: 700 },
+        { x: 4920, y: 1400 },
+        { x: 4680, y: 2150 },
+        { x: 4620, y: 2850 },
+        { x: 4920, y: 3400 },
+        { x: 5220, y: 4150 },
+        { x: 5020, y: 4850 },
+        { x: 4740, y: 5500 },
+        { x: 4560, y: 6350 },
         { x: 4780, y: 7340 },
       ],
     },
-    // Marsh Ponds (South-Central Marsh)
-    { id: 'marsh_pond_1', kind: 'pond', points: [{ x: 5750, y: 4720 }, { x: 185, y: 135 }], width: 185 },
-    { id: 'marsh_pond_2', kind: 'pond', points: [{ x: 6420, y: 5360 }, { x: 215, y: 150 }], width: 215 },
-    { id: 'marsh_pond_3', kind: 'pond', points: [{ x: 5560, y: 5980 }, { x: 170, y: 125 }], width: 170 },
-    // Southport Harbor Edge Water
-    { id: 'harbor_basin', kind: 'pond', points: [{ x: 9420, y: 7020 }, { x: 420, y: 260 }], width: 420 },
+    // Marsh Ponds placed safely away from roads & buildings
+    { id: 'marsh_pond_1', kind: 'pond', points: [{ x: 5980, y: 4460 }, { x: 165, y: 120 }], width: 165 },
+    { id: 'marsh_pond_2', kind: 'pond', points: [{ x: 6440, y: 5620 }, { x: 195, y: 145 }], width: 195 },
+    { id: 'marsh_pond_3', kind: 'pond', points: [{ x: 5560, y: 6120 }, { x: 165, y: 125 }], width: 165 },
+    { id: 'harbor_basin', kind: 'pond', points: [{ x: 9440, y: 7060 }, { x: 380, y: 240 }], width: 380 },
   ];
 
   const bridges: Rect[] = [
-    { x: 4720, y: 1320, w: 400, h: 120 }, // North Timber Bridge
-    { x: 4740, y: 3350, w: 420, h: 140 }, // Central Highway Bridge
-    { x: 4500, y: 5460, w: 400, h: 120 }, // South Drawbridge
-    // Marsh boardwalk bridge over Pond 2 edge
-    { x: 6020, y: 5150, w: 320, h: 72 },
+    { x: 4700, y: 1340, w: 440, h: 120 }, // North Timber Bridge (y_c = 1400)
+    { x: 4700, y: 3330, w: 440, h: 140 }, // Central Highway Bridge (y_c = 3400)
+    { x: 4520, y: 5440, w: 440, h: 120 }, // South Drawbridge (y_c = 5500)
   ];
 
-  // 3. Organic Curved Roads, Dirt Trails, Rail Lines & Boardwalks
+  // 3. Sensible Clean Road Network (zero building overlaps!)
   const roadPaths: RoadPath[] = [
-    // Main Valley Highway crossing Central Bridge (W -> E -> SE Quarantine)
+    // Main Valley Highway: West Suburbs -> Central Bridge -> SE Quarantine & Southport Apron
     {
       kind: 'highway',
-      width: 140,
+      width: 132,
       points: [
-        { x: 180, y: 2980 },
-        { x: 1420, y: 2880 },
-        { x: 2850, y: 3180 },
-        { x: 4180, y: 3410 },
-        { x: 4950, y: 3420 },
-        { x: 5980, y: 3440 },
-        { x: 7050, y: 3820 },
-        { x: 7980, y: 4950 },
-        { x: 8740, y: 6320 },
+        { x: 240, y: 3140 },
+        { x: 1120, y: 3140 },
+        { x: 2200, y: 3180 },
+        { x: 3280, y: 3260 },
+        { x: 4350, y: 3400 },
+        { x: 4920, y: 3400 },
+        { x: 6100, y: 3440 },
+        { x: 7260, y: 3760 },
+        { x: 7960, y: 4880 },
+        { x: 8280, y: 6200 },
       ],
     },
-    // Northern Highway crossing North Timber Bridge (NW Ranger -> Cedar -> NE Rail Yard)
+    // Northern Valley Highway: NW Spine -> North Timber Bridge -> Rail Yard & Foundry
     {
       kind: 'highway',
-      width: 120,
+      width: 114,
       points: [
-        { x: 420, y: 740 },
-        { x: 1620, y: 1020 },
-        { x: 3100, y: 1080 },
-        { x: 4250, y: 1340 },
-        { x: 4920, y: 1380 },
-        { x: 5950, y: 1460 },
-        { x: 7450, y: 1460 },
-        { x: 8920, y: 1750 },
+        { x: 380, y: 1020 },
+        { x: 1120, y: 1160 },
+        { x: 2350, y: 1160 },
+        { x: 3280, y: 1280 },
+        { x: 4300, y: 1400 },
+        { x: 4920, y: 1400 },
+        { x: 5650, y: 1400 },
+        { x: 6550, y: 1440 },
+        { x: 7260, y: 1440 },
+        { x: 8580, y: 1840 },
       ],
     },
-    // West North-South Avenue connecting Pinewood -> Oakwood -> Miller Farm
+    // Southern Valley Road: Miller Farmland -> South Drawbridge -> Marsh North Edge -> Quarantine
     {
       kind: 'street',
-      width: 112,
+      width: 102,
       points: [
-        { x: 960, y: 380 },
-        { x: 1080, y: 1850 },
-        { x: 1140, y: 3150 },
-        { x: 1280, y: 4650 },
-        { x: 1580, y: 6180 },
+        { x: 480, y: 5620 },
+        { x: 1180, y: 5620 },
+        { x: 2150, y: 5620 },
+        { x: 3280, y: 5620 },
+        { x: 4300, y: 5500 },
+        { x: 4740, y: 5500 },
+        { x: 5420, y: 5460 },
+        { x: 6180, y: 5020 },
+        { x: 7260, y: 5020 },
       ],
     },
-    // Southern Farm-to-Marsh Highway crossing South Drawbridge
+    // West Spine Street (x ~ 1120) connecting Ranger Start -> Suburbs -> Farmland
     {
-      kind: 'dirt',
+      kind: 'street',
+      width: 102,
+      points: [
+        { x: 760, y: 740 },
+        { x: 1120, y: 1160 },
+        { x: 1120, y: 2200 },
+        { x: 1120, y: 3140 },
+        { x: 1120, y: 4450 },
+        { x: 1180, y: 5620 },
+        { x: 1180, y: 6540 },
+      ],
+    },
+    // Mid-West Collector (x = 3280) connecting Cedar -> Oakwood East -> South Farmland
+    {
+      kind: 'street',
       width: 96,
       points: [
-        { x: 540, y: 5620 },
-        { x: 2050, y: 5520 },
-        { x: 3550, y: 5640 },
-        { x: 4700, y: 5520 },
-        { x: 5850, y: 5250 },
-        { x: 6950, y: 5360 },
-        { x: 8220, y: 5720 },
+        { x: 3280, y: 580 },
+        { x: 3280, y: 1280 },
+        { x: 3280, y: 2320 },
+        { x: 3280, y: 3260 },
+        { x: 3280, y: 4600 },
+        { x: 3280, y: 5620 },
+        { x: 3280, y: 6520 },
       ],
     },
-    // Forest Logging Dirt Trail
+    // East Industrial Spine (x = 7260) connecting Depot -> Quarantine -> Harbor Control
+    {
+      kind: 'street',
+      width: 104,
+      points: [
+        { x: 7260, y: 520 },
+        { x: 7260, y: 1440 },
+        { x: 7260, y: 2600 },
+        { x: 7260, y: 3760 },
+        { x: 7260, y: 5020 },
+        { x: 7260, y: 6320 },
+        { x: 8180, y: 6320 },
+      ],
+    },
+    // Pinewood Logging Dirt Trail (connects Ranger Station apron -> Cabin -> Fire Lookout -> North Highway)
     {
       kind: 'dirt',
-      width: 68,
+      width: 64,
       points: [
-        { x: 520, y: 560 },
-        { x: 1260, y: 1460 },
-        { x: 2280, y: 720 },
-        { x: 3320, y: 1780 },
+        { x: 520, y: 740 },
+        { x: 920, y: 760 },
+        { x: 1120, y: 920 },
+        { x: 1860, y: 920 },
+        { x: 2440, y: 840 },
+        { x: 2940, y: 1180 },
       ],
     },
-    // NE Rail Freight Line into SE Military Depot
+    // Outer NE Freight Rail Corridor (runs completely outside Depot, Foundry & Hangar)
     {
       kind: 'rail',
       width: 58,
       points: [
-        { x: 6180, y: 120 },
-        { x: 6940, y: 1120 },
-        { x: 7860, y: 2180 },
-        { x: 8480, y: 3680 },
-        { x: 8560, y: 5420 },
+        { x: 6260, y: 240 },
+        { x: 7440, y: 440 },
+        { x: 8820, y: 940 },
+        { x: 9180, y: 1820 },
+        { x: 9180, y: 3260 },
+        { x: 9240, y: 4880 },
       ],
     },
-    // Flooded Marsh Wooden Boardwalk
+    // Flooded Marsh Timber Boardwalk linking Stilt Shacks safely past marsh ponds
     {
       kind: 'boardwalk',
-      width: 54,
+      width: 52,
       points: [
-        { x: 5280, y: 4680 },
-        { x: 5760, y: 5140 },
-        { x: 6350, y: 5180 },
-        { x: 6920, y: 4860 },
+        { x: 5560, y: 4760 },
+        { x: 5760, y: 4760 },
+        { x: 5980, y: 4960 },
+        { x: 6340, y: 4960 },
+        { x: 6680, y: 4760 },
       ],
     },
   ];
 
-  // Minimal clean plaza pads & parking lots under major compounds
+  // Paved aprons & parking pads at key buildings and Southport Evac Helipad
   const roads: Rect[] = [];
   const sidewalks: Rect[] = [];
   const parkingLots: Rect[] = [
-    { x: 640, y: 2380, w: 340, h: 200 },
-    { x: 2420, y: 3180, w: 340, h: 220 },
-    { x: 6480, y: 1220, w: 460, h: 260 },
-    { x: 8160, y: 6180, w: 940, h: 720 }, // Southport Evac Apron & Helipad Tarmac
+    { x: 340, y: 630, w: 360, h: 120 },   // Timberline Ranger apron
+    { x: 520, y: 2930, w: 440, h: 150 },  // Valley Mart lot
+    { x: 2420, y: 2970, w: 420, h: 140 }, // Oakwood Clinic lot
+    { x: 6440, y: 1020, w: 560, h: 350 }, // Freight Depot loading yard
+    { x: 8160, y: 6180, w: 940, h: 720 }, // Southport Evac Helipad Tarmac
   ];
 
-  // 4. 28 Distinct Buildings Across All 7 Biomes
+  // 4. 28 Distinct Buildings Positioned Cleanly Beside Roads
   const specs: BuildingSpec[] = [
     // --- NW PINEWOOD FOREST & RANGER CAMP ---
     {
@@ -419,8 +457,8 @@ export function generateNeighborhood(): WorldData {
       id: 'pine_cabin_west',
       name: "Trapper's Cabin",
       kind: 'cabin',
-      x: 1120,
-      y: 540,
+      x: 1320,
+      y: 520,
       w: 300,
       h: 240,
       floorColor: '#423326',
@@ -435,8 +473,8 @@ export function generateNeighborhood(): WorldData {
       id: 'pine_hunting_lodge',
       name: 'Pinecrest Hunting Lodge',
       kind: 'house',
-      x: 1760,
-      y: 1280,
+      x: 1840,
+      y: 1320,
       w: 420,
       h: 320,
       floorColor: '#3d3127',
@@ -452,7 +490,7 @@ export function generateNeighborhood(): WorldData {
       id: 'cedar_ranger_outpost',
       name: 'Cedar Ridge Store',
       kind: 'grocery',
-      x: 3420,
+      x: 3460,
       y: 660,
       w: 380,
       h: 300,
@@ -461,15 +499,15 @@ export function generateNeighborhood(): WorldData {
       roofLabel: 'CEDAR RIDGE GENERAL',
       doors: [
         { side: 'south', offset: 155, width: 66 },
-        { side: 'east', offset: 115, width: 62 },
+        { side: 'west', offset: 115, width: 62 },
       ],
     },
     {
       id: 'cedar_gas_station',
       name: 'Bridgehead Fuel & Bait',
       kind: 'gas',
-      x: 4040,
-      y: 1460,
+      x: 3980,
+      y: 1560,
       w: 340,
       h: 260,
       floorColor: '#383834',
@@ -486,8 +524,8 @@ export function generateNeighborhood(): WorldData {
       id: 'valley_mart',
       name: 'Oakwood Valley Mart',
       kind: 'grocery',
-      x: 580,
-      y: 2590,
+      x: 520,
+      y: 2580,
       w: 440,
       h: 340,
       floorColor: '#353b40',
@@ -503,8 +541,8 @@ export function generateNeighborhood(): WorldData {
       id: 'oakwood_house_n',
       name: '112 Elm Street',
       kind: 'house',
-      x: 1340,
-      y: 2360,
+      x: 1420,
+      y: 2540,
       w: 360,
       h: 300,
       floorColor: '#3b3228',
@@ -519,8 +557,8 @@ export function generateNeighborhood(): WorldData {
       id: 'pine_clinic',
       name: 'Oakwood Medical Clinic',
       kind: 'clinic',
-      x: 2380,
-      y: 2680,
+      x: 2420,
+      y: 2620,
       w: 420,
       h: 340,
       floorColor: '#3b4548',
@@ -535,8 +573,8 @@ export function generateNeighborhood(): WorldData {
       id: 'maple_residence',
       name: 'Maple Cul-de-Sac Home',
       kind: 'house',
-      x: 2780,
-      y: 3460,
+      x: 2580,
+      y: 3500,
       w: 380,
       h: 320,
       floorColor: '#3b3228',
@@ -551,8 +589,8 @@ export function generateNeighborhood(): WorldData {
       id: 'oakwood_hardware',
       name: "Brenner's Hardware",
       kind: 'hardware',
-      x: 1620,
-      y: 3480,
+      x: 1580,
+      y: 3460,
       w: 360,
       h: 320,
       floorColor: '#383531',
@@ -567,8 +605,8 @@ export function generateNeighborhood(): WorldData {
       id: 'suburb_sheriff',
       name: 'Westgate Sheriff Precinct',
       kind: 'police',
-      x: 3480,
-      y: 2920,
+      x: 3520,
+      y: 2760,
       w: 400,
       h: 340,
       floorColor: '#343942',
@@ -585,8 +623,8 @@ export function generateNeighborhood(): WorldData {
       id: 'miller_farmhouse',
       name: 'Miller Farmhouse',
       kind: 'house',
-      x: 1420,
-      y: 5040,
+      x: 1480,
+      y: 5120,
       w: 380,
       h: 300,
       floorColor: '#423528',
@@ -601,15 +639,15 @@ export function generateNeighborhood(): WorldData {
       id: 'miller_red_barn',
       name: 'Redcrest Cattle Barn',
       kind: 'farm',
-      x: 2180,
-      y: 5120,
-      w: 520,
+      x: 2240,
+      y: 5060,
+      w: 500,
       h: 360,
       floorColor: '#443525',
       roofColor: '#692a24',
       roofLabel: 'REDCREST BARN',
       doors: [
-        { side: 'south', offset: 220, width: 84 },
+        { side: 'south', offset: 210, width: 84 },
         { side: 'west', offset: 145, width: 68 },
         { side: 'east', offset: 145, width: 68 },
       ],
@@ -618,8 +656,8 @@ export function generateNeighborhood(): WorldData {
       id: 'tractor_workshop',
       name: 'Tractor & Feed Shed',
       kind: 'hardware',
-      x: 920,
-      y: 5860,
+      x: 580,
+      y: 5840,
       w: 360,
       h: 280,
       floorColor: '#393732',
@@ -634,8 +672,8 @@ export function generateNeighborhood(): WorldData {
       id: 'southside_diner',
       name: 'Route 9 Farm Diner',
       kind: 'grocery',
-      x: 2840,
-      y: 5880,
+      x: 2520,
+      y: 5860,
       w: 400,
       h: 300,
       floorColor: '#363b3e',
@@ -650,8 +688,8 @@ export function generateNeighborhood(): WorldData {
       id: 'farm_clinic_chapel',
       name: 'St. Jude Aid Chapel',
       kind: 'clinic',
-      x: 3480,
-      y: 6160,
+      x: 3520,
+      y: 5840,
       w: 380,
       h: 320,
       floorColor: '#3b4447',
@@ -669,7 +707,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Deadfall Saw & Lumber Mill',
       kind: 'mill',
       x: 5620,
-      y: 860,
+      y: 840,
       w: 500,
       h: 360,
       floorColor: '#3e352b',
@@ -684,8 +722,8 @@ export function generateNeighborhood(): WorldData {
       id: 'railyard_depot',
       name: 'Northline Freight Depot',
       kind: 'warehouse',
-      x: 6640,
-      y: 640,
+      x: 6440,
+      y: 620,
       w: 560,
       h: 380,
       floorColor: '#33363a',
@@ -700,8 +738,8 @@ export function generateNeighborhood(): WorldData {
       id: 'guard_arsenal',
       name: 'Rail Yard Guard Post',
       kind: 'police',
-      x: 6540,
-      y: 1620,
+      x: 6520,
+      y: 1640,
       w: 380,
       h: 300,
       floorColor: '#333a42',
@@ -716,16 +754,16 @@ export function generateNeighborhood(): WorldData {
       id: 'foundry_plant',
       name: 'Ironworks Foundry',
       kind: 'warehouse',
-      x: 7840,
-      y: 1140,
-      w: 580,
-      h: 440,
+      x: 7860,
+      y: 920,
+      w: 560,
+      h: 420,
       floorColor: '#323438',
       roofColor: '#453632',
       roofLabel: 'IRONWORKS FOUNDRY',
       doors: [
-        { side: 'west', offset: 185, width: 74 },
-        { side: 'south', offset: 250, width: 82 },
+        { side: 'west', offset: 175, width: 74 },
+        { side: 'south', offset: 240, width: 82 },
       ],
     },
     {
@@ -750,31 +788,31 @@ export function generateNeighborhood(): WorldData {
       id: 'marsh_clinic_outpost',
       name: 'Riverside Triage Tent',
       kind: 'military',
-      x: 6180,
-      y: 3820,
+      x: 6220,
+      y: 3740,
       w: 380,
       h: 280,
       floorColor: '#38413a',
       roofColor: '#344738',
       roofLabel: 'TRIAGE OUTPOST',
       doors: [
+        { side: 'north', offset: 155, width: 66 },
         { side: 'south', offset: 155, width: 66 },
-        { side: 'west', offset: 105, width: 62 },
       ],
     },
     {
       id: 'marsh_bait_shack',
       name: 'Bayou Stilt Shack',
       kind: 'cabin',
-      x: 5280,
-      y: 4420,
+      x: 5400,
+      y: 4440,
       w: 300,
       h: 240,
       floorColor: '#42362a',
       roofColor: '#3a4232',
       roofLabel: 'STILT SHACK',
       doors: [
-        { side: 'north', offset: 115, width: 60 },
+        { side: 'south', offset: 115, width: 64 },
         { side: 'east', offset: 90, width: 60 },
       ],
     },
@@ -783,7 +821,7 @@ export function generateNeighborhood(): WorldData {
       name: "Gator's Marsh Cache",
       kind: 'cabin',
       x: 6760,
-      y: 4740,
+      y: 4540,
       w: 320,
       h: 260,
       floorColor: '#3c342a',
@@ -791,7 +829,7 @@ export function generateNeighborhood(): WorldData {
       roofLabel: 'MARSH CACHE',
       doors: [
         { side: 'west', offset: 95, width: 62 },
-        { side: 'south', offset: 125, width: 62 },
+        { side: 'south', offset: 125, width: 64 },
       ],
     },
 
@@ -800,16 +838,16 @@ export function generateNeighborhood(): WorldData {
       id: 'quarantine_checkpoint',
       name: 'FOB Alpha Quarantine Gate',
       kind: 'military',
-      x: 7380,
-      y: 4160,
-      w: 440,
-      h: 320,
+      x: 7740,
+      y: 3680,
+      w: 420,
+      h: 300,
       floorColor: '#363b36',
       roofColor: '#3b4636',
       roofLabel: 'FOB ALPHA GATE',
       doors: [
-        { side: 'west', offset: 125, width: 68 },
-        { side: 'south', offset: 185, width: 72 },
+        { side: 'west', offset: 115, width: 68 },
+        { side: 'south', offset: 175, width: 72 },
       ],
     },
     {
@@ -825,7 +863,7 @@ export function generateNeighborhood(): WorldData {
       roofLabel: 'CONTAINMENT LAB',
       doors: [
         { side: 'north', offset: 205, width: 72 },
-        { side: 'east', offset: 145, width: 68 },
+        { side: 'west', offset: 145, width: 68 },
       ],
     },
     {
@@ -848,8 +886,8 @@ export function generateNeighborhood(): WorldData {
       id: 'harbor_command_post',
       name: 'Harbor Evac Control',
       kind: 'docks',
-      x: 7780,
-      y: 6220,
+      x: 7660,
+      y: 6480,
       w: 360,
       h: 300,
       floorColor: '#343b42',
@@ -886,7 +924,7 @@ export function generateNeighborhood(): WorldData {
     });
   }
 
-  // 5. Containers (~56 rich containers stocking ALL new firearms, melee weapons, throwables & auto-use snacks/cures)
+  // 5. 48 Containers Safely Inside Their Matched Building Interiors
   const containers: Container[] = [
     // NW Forest & Start
     makeContainer('c_start_1', 'start_safehouse', 'Ranger Gear Locker', 430, 440, 'weapons', [
@@ -898,125 +936,125 @@ export function generateNeighborhood(): WorldData {
       { kind: 'throwable', throwable: 'smoke_bomb', count: 2, label: 'Smoke Canister x2' },
       { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' },
     ]),
-    makeContainer('c_cabin_1', 'pine_cabin_west', "Trapper's Gun Rack", 1220, 620, 'weapons', [
+    makeContainer('c_cabin_1', 'pine_cabin_west', "Trapper's Gun Rack", 1420, 600, 'weapons', [
       { kind: 'ranged', weaponId: 'crossbow', label: 'Hunter Crossbow' },
       { kind: 'ammo', count: 16, label: 'Crossbow Bolts x16' },
       { kind: 'throwable', throwable: 'firecracker', count: 2, label: 'Firecrackers x2' },
     ]),
-    makeContainer('c_cabin_2', 'pine_cabin_west', 'Woodsman Bench', 1320, 690, 'food', [
+    makeContainer('c_cabin_2', 'pine_cabin_west', 'Woodsman Bench', 1530, 670, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
       { kind: 'melee', weaponId: 'hatchet', label: 'Camp Hatchet' },
     ]),
-    makeContainer('c_lodge_1', 'pine_hunting_lodge', 'Lodge Mantle Safe', 1860, 1380, 'weapons', [
+    makeContainer('c_lodge_1', 'pine_hunting_lodge', 'Lodge Mantle Safe', 1940, 1420, 'weapons', [
       { kind: 'ranged', weaponId: 'lever_action', label: '.44 Lever Repeater' },
       { kind: 'ammo', count: 18, label: '.44 Ammo x18' },
     ]),
-    makeContainer('c_lodge_2', 'pine_hunting_lodge', 'Hunter First Aid', 2060, 1460, 'meds', [
+    makeContainer('c_lodge_2', 'pine_hunting_lodge', 'Hunter First Aid', 2140, 1500, 'meds', [
       { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit' },
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Field Bandage x2' },
     ]),
-    makeContainer('c_cedar_1', 'cedar_ranger_outpost', 'General Store Counter', 3540, 760, 'mixed', [
+    makeContainer('c_cedar_1', 'cedar_ranger_outpost', 'General Store Counter', 3580, 760, 'mixed', [
       { kind: 'ranged', weaponId: 'sawed_off', label: 'Sawed-Off Double' },
       { kind: 'ammo', count: 12, label: '12g Shells x12' },
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
     ]),
-    makeContainer('c_cedar_2', 'cedar_ranger_outpost', 'Backroom Locker', 3690, 840, 'weapons', [
+    makeContainer('c_cedar_2', 'cedar_ranger_outpost', 'Backroom Locker', 3730, 840, 'weapons', [
       { kind: 'melee', weaponId: 'spear', label: 'Riot Pike Spear' },
       { kind: 'armor', armorId: 'light_vest', label: 'Light Kevlar Vest' },
     ]),
-    makeContainer('c_gas_1', 'cedar_gas_station', 'Garage Tool Chest', 4160, 1550, 'fuel', [
+    makeContainer('c_gas_1', 'cedar_gas_station', 'Garage Tool Chest', 4100, 1650, 'fuel', [
       { kind: 'throwable', throwable: 'molotov', count: 2, label: 'Molotov Cocktail x2' },
       { kind: 'melee', weaponId: 'crowbar', label: 'Pry Crowbar' },
     ]),
-    makeContainer('c_gas_2', 'cedar_gas_station', 'Cashier Safe', 4290, 1620, 'ammo', [
+    makeContainer('c_gas_2', 'cedar_gas_station', 'Cashier Safe', 4220, 1720, 'ammo', [
       { kind: 'ranged', weaponId: 'machine_pistol', label: '9mm Machine Pistol' },
       { kind: 'ammo', count: 24, label: '9mm Ammo x24' },
     ]),
 
     // West-Central Oakwood Suburbs
-    makeContainer('c_vm_1', 'valley_mart', 'Grocery Aisle Pallet', 710, 2680, 'food', [
+    makeContainer('c_vm_1', 'valley_mart', 'Grocery Aisle Pallet', 640, 2680, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
       { kind: 'throwable', throwable: 'firecracker', count: 3, label: 'Firecrackers x3' },
     ]),
-    makeContainer('c_vm_2', 'valley_mart', 'Butcher Counter', 890, 2720, 'weapons', [
+    makeContainer('c_vm_2', 'valley_mart', 'Butcher Counter', 820, 2720, 'weapons', [
       { kind: 'melee', weaponId: 'cleaver', label: 'Butcher Cleaver' },
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Field Bandage x2' },
     ]),
-    makeContainer('c_vm_3', 'valley_mart', "Manager's Lockbox", 810, 2830, 'weapons', [
+    makeContainer('c_vm_3', 'valley_mart', "Manager's Lockbox", 740, 2820, 'weapons', [
       { kind: 'ranged', weaponId: 'smg_9mm', label: '9mm Submachine Gun' },
       { kind: 'ammo', count: 22, label: '9mm Ammo x22' },
     ]),
-    makeContainer('c_elm_1', 'oakwood_house_n', 'Bedroom Closet', 1460, 2460, 'mixed', [
+    makeContainer('c_elm_1', 'oakwood_house_n', 'Bedroom Closet', 1540, 2660, 'mixed', [
       { kind: 'ranged', weaponId: 'revolver_357', label: '.357 Magnum Revolver' },
       { kind: 'armor', armorId: 'leather_jacket', label: 'Padded Jacket' },
       { kind: 'ammo', count: 14, label: '.357 Ammo x14' },
     ]),
-    makeContainer('c_clinic_1', 'pine_clinic', 'Pharmacy Cabinet', 2480, 2770, 'meds', [
+    makeContainer('c_clinic_1', 'pine_clinic', 'Pharmacy Cabinet', 2540, 2720, 'meds', [
       { kind: 'consumable', consumable: 'medkit', count: 2, label: 'Trauma Medkit x2' },
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure Vial' },
     ]),
-    makeContainer('c_clinic_2', 'pine_clinic', 'Quarantine Fridge', 2690, 2880, 'meds', [
+    makeContainer('c_clinic_2', 'pine_clinic', 'Quarantine Fridge', 2720, 2820, 'meds', [
       { kind: 'consumable', consumable: 'bandage', count: 3, label: 'Field Bandage x3' },
       { kind: 'throwable', throwable: 'smoke_bomb', count: 2, label: 'Smoke Canister x2' },
     ]),
-    makeContainer('c_maple_1', 'maple_residence', 'Master Dresser', 2900, 3560, 'mixed', [
+    makeContainer('c_maple_1', 'maple_residence', 'Master Dresser', 2700, 3600, 'mixed', [
       { kind: 'ranged', weaponId: 'crossbow', label: 'Hunter Crossbow' },
       { kind: 'ammo', count: 14, label: 'Crossbow Bolts x14' },
       { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' },
     ]),
-    makeContainer('c_hard_1', 'oakwood_hardware', 'Heavy Tool Rack', 1730, 3580, 'weapons', [
+    makeContainer('c_hard_1', 'oakwood_hardware', 'Heavy Tool Rack', 1690, 3560, 'weapons', [
       { kind: 'melee', weaponId: 'sledgehammer', label: 'Heavy Sledgehammer' },
       { kind: 'throwable', throwable: 'pipe_bomb', count: 2, label: 'Pipe Bomb x2' },
     ]),
-    makeContainer('c_hard_2', 'oakwood_hardware', 'Lumber Counter', 1860, 3690, 'materials', [
+    makeContainer('c_hard_2', 'oakwood_hardware', 'Lumber Counter', 1820, 3660, 'materials', [
       { kind: 'melee', weaponId: 'fire_axe', label: 'Firefighter Axe' },
       { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' },
     ]),
-    makeContainer('c_sher_1', 'suburb_sheriff', 'Precinct Evidence Locker', 3590, 3020, 'weapons', [
+    makeContainer('c_sher_1', 'suburb_sheriff', 'Precinct Evidence Locker', 3630, 2860, 'weapons', [
       { kind: 'ranged', weaponId: 'combat_shotgun', label: 'Semi-Auto Shotgun' },
       { kind: 'ammo', count: 20, label: '12g Shells x20' },
       { kind: 'armor', armorId: 'tactical_vest', label: 'Tactical Plate Vest' },
     ]),
-    makeContainer('c_sher_2', 'suburb_sheriff', 'SWAT Riot Crate', 3760, 3140, 'weapons', [
+    makeContainer('c_sher_2', 'suburb_sheriff', 'SWAT Riot Crate', 3800, 2980, 'weapons', [
       { kind: 'melee', weaponId: 'riot_baton', label: 'Riot Shock Baton' },
       { kind: 'throwable', throwable: 'flashbang', count: 3, label: 'Stun Flashbang x3' },
     ]),
 
     // SW Miller Farmland & Silos
-    makeContainer('c_farm_h1', 'miller_farmhouse', 'Farm Kitchen Pantry', 1530, 5130, 'food', [
+    makeContainer('c_farm_h1', 'miller_farmhouse', 'Farm Kitchen Pantry', 1580, 5220, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
       { kind: 'melee', weaponId: 'cleaver', label: 'Butcher Cleaver' },
     ]),
-    makeContainer('c_farm_h2', 'miller_farmhouse', 'Gun Cabinet', 1680, 5220, 'weapons', [
+    makeContainer('c_farm_h2', 'miller_farmhouse', 'Gun Cabinet', 1740, 5310, 'weapons', [
       { kind: 'ranged', weaponId: 'hunting_rifle', label: '.308 Hunting Rifle' },
       { kind: 'ammo', count: 16, label: '.308 Ammo x16' },
     ]),
-    makeContainer('c_barn_1', 'miller_red_barn', 'Hayloft Armory Trunk', 2340, 5240, 'weapons', [
+    makeContainer('c_barn_1', 'miller_red_barn', 'Hayloft Armory Trunk', 2380, 5180, 'weapons', [
       { kind: 'ranged', weaponId: 'lever_action', label: '.44 Lever Repeater' },
       { kind: 'melee', weaponId: 'spear', label: 'Riot Pike Spear' },
       { kind: 'ammo', count: 20, label: '.44 Ammo x20' },
     ]),
-    makeContainer('c_barn_2', 'miller_red_barn', 'Barn Fertilizer Bin', 2560, 5350, 'fuel', [
+    makeContainer('c_barn_2', 'miller_red_barn', 'Barn Fertilizer Bin', 2580, 5290, 'fuel', [
       { kind: 'throwable', throwable: 'pipe_bomb', count: 3, label: 'Pipe Bomb x3' },
       { kind: 'throwable', throwable: 'molotov', count: 2, label: 'Molotov Cocktail x2' },
     ]),
-    makeContainer('c_tractor_1', 'tractor_workshop', 'Mechanic Bench', 1050, 5970, 'weapons', [
+    makeContainer('c_tractor_1', 'tractor_workshop', 'Mechanic Bench', 720, 5950, 'weapons', [
       { kind: 'melee', weaponId: 'sledgehammer', label: 'Heavy Sledgehammer' },
       { kind: 'ranged', weaponId: 'sawed_off', label: 'Sawed-Off Double' },
       { kind: 'ammo', count: 14, label: '12g Shells x14' },
     ]),
-    makeContainer('c_diner_1', 'southside_diner', 'Diner Walk-In Freezer', 2980, 5980, 'food', [
+    makeContainer('c_diner_1', 'southside_diner', 'Diner Walk-In Freezer', 2680, 5980, 'food', [
       { kind: 'consumable', consumable: 'snacks', count: 2, label: 'Trail Snacks x2' },
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Field Bandage x2' },
       { kind: 'melee', weaponId: 'cleaver', label: 'Butcher Cleaver' },
     ]),
-    makeContainer('c_chapel_1', 'farm_clinic_chapel', 'Aid Station Footlocker', 3620, 6280, 'meds', [
+    makeContainer('c_chapel_1', 'farm_clinic_chapel', 'Aid Station Footlocker', 3680, 5980, 'meds', [
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure Vial' },
       { kind: 'consumable', consumable: 'medkit', count: 2, label: 'Trauma Medkit x2' },
     ]),
 
     // NE Industrial Rail Yard & Old Mill
-    makeContainer('c_mill_1', 'old_timber_mill', 'Sawyer Tool Locker', 5780, 960, 'weapons', [
+    makeContainer('c_mill_1', 'old_timber_mill', 'Sawyer Tool Locker', 5760, 960, 'weapons', [
       { kind: 'melee', weaponId: 'hatchet', label: 'Camp Hatchet' },
       { kind: 'melee', weaponId: 'fire_axe', label: 'Firefighter Axe' },
       { kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' },
@@ -1025,29 +1063,29 @@ export function generateNeighborhood(): WorldData {
       { kind: 'ranged', weaponId: 'crossbow', label: 'Hunter Crossbow' },
       { kind: 'ammo', count: 18, label: 'Crossbow Bolts x18' },
     ]),
-    makeContainer('c_depot_1', 'railyard_depot', 'Manifest Crate', 6820, 760, 'weapons', [
+    makeContainer('c_depot_1', 'railyard_depot', 'Manifest Crate', 6620, 740, 'weapons', [
       { kind: 'ranged', weaponId: 'burst_rifle', label: '5.56 Burst Carbine' },
       { kind: 'ammo', count: 32, label: '5.56 Ammo x32' },
     ]),
-    makeContainer('c_depot_2', 'railyard_depot', 'Freight Hazmat Drum', 7060, 880, 'mixed', [
+    makeContainer('c_depot_2', 'railyard_depot', 'Freight Hazmat Drum', 6860, 860, 'mixed', [
       { kind: 'throwable', throwable: 'frag_grenade', count: 2, label: 'Frag Grenade x2' },
       { kind: 'armor', armorId: 'tactical_vest', label: 'Tactical Plate Vest' },
     ]),
-    makeContainer('c_guard_1', 'guard_arsenal', 'Guard Weapons Rack', 6680, 1730, 'weapons', [
+    makeContainer('c_guard_1', 'guard_arsenal', 'Guard Weapons Rack', 6640, 1750, 'weapons', [
       { kind: 'ranged', weaponId: 'combat_shotgun', label: 'Semi-Auto Shotgun' },
       { kind: 'ranged', weaponId: 'machine_pistol', label: '9mm Machine Pistol' },
       { kind: 'ammo', count: 24, label: 'Mixed Ammo x24' },
     ]),
-    makeContainer('c_guard_2', 'guard_arsenal', 'Tactical Vest Rack', 6810, 1810, 'weapons', [
+    makeContainer('c_guard_2', 'guard_arsenal', 'Tactical Vest Rack', 6780, 1830, 'weapons', [
       { kind: 'armor', armorId: 'riot_armor', label: 'Heavy Riot Armor' },
       { kind: 'throwable', throwable: 'flashbang', count: 3, label: 'Stun Flashbang x3' },
     ]),
-    makeContainer('c_foundry_1', 'foundry_plant', 'Foundry Maintenance Cage', 8040, 1280, 'weapons', [
+    makeContainer('c_foundry_1', 'foundry_plant', 'Foundry Maintenance Cage', 8040, 1050, 'weapons', [
       { kind: 'melee', weaponId: 'sledgehammer', label: 'Heavy Sledgehammer' },
       { kind: 'ranged', weaponId: 'assault_rifle', label: '5.56 Assault Rifle' },
       { kind: 'ammo', count: 30, label: '5.56 Ammo x30' },
     ]),
-    makeContainer('c_foundry_2', 'foundry_plant', 'Demolition Case', 8260, 1420, 'ammo', [
+    makeContainer('c_foundry_2', 'foundry_plant', 'Demolition Case', 8260, 1210, 'ammo', [
       { kind: 'throwable', throwable: 'pipe_bomb', count: 3, label: 'Pipe Bomb x3' },
       { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit' },
     ]),
@@ -1058,27 +1096,27 @@ export function generateNeighborhood(): WorldData {
     ]),
 
     // South-Central Flooded Marsh
-    makeContainer('c_triage_1', 'marsh_clinic_outpost', 'Military Trauma Case', 6320, 3920, 'meds', [
+    makeContainer('c_triage_1', 'marsh_clinic_outpost', 'Military Trauma Case', 6360, 3860, 'meds', [
       { kind: 'consumable', consumable: 'medkit', count: 2, label: 'Trauma Medkit x2' },
       { kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure Vial' },
     ]),
-    makeContainer('c_shack_1', 'marsh_bait_shack', 'Swamp Footlocker', 5400, 4520, 'mixed', [
+    makeContainer('c_shack_1', 'marsh_bait_shack', 'Swamp Footlocker', 5530, 4540, 'mixed', [
       { kind: 'melee', weaponId: 'katana', label: 'Tactical Katana' },
       { kind: 'throwable', throwable: 'molotov', count: 2, label: 'Molotov Cocktail x2' },
     ]),
-    makeContainer('c_smuggler_1', 'marsh_smuggler_dock', "Smuggler's Waterproof Case", 6900, 4850, 'weapons', [
+    makeContainer('c_smuggler_1', 'marsh_smuggler_dock', "Smuggler's Waterproof Case", 6900, 4660, 'weapons', [
       { kind: 'ranged', weaponId: 'suppressed_22', label: 'Suppressed .22 Pistol' },
       { kind: 'ranged', weaponId: 'burst_rifle', label: '5.56 Burst Carbine' },
       { kind: 'ammo', count: 28, label: 'Mixed Ammo x28' },
     ]),
 
     // SE Military Quarantine & Southport Harbor
-    makeContainer('c_fob_1', 'quarantine_checkpoint', 'FOB Ordinance Crate', 7540, 4280, 'weapons', [
+    makeContainer('c_fob_1', 'quarantine_checkpoint', 'FOB Ordinance Crate', 7880, 3800, 'weapons', [
       { kind: 'ranged', weaponId: 'combat_shotgun', label: 'Semi-Auto Shotgun' },
       { kind: 'throwable', throwable: 'frag_grenade', count: 3, label: 'Frag Grenade x3' },
       { kind: 'ammo', count: 22, label: '12g Shells x22' },
     ]),
-    makeContainer('c_fob_2', 'quarantine_checkpoint', 'Checkpoint Riot Locker', 7700, 4360, 'weapons', [
+    makeContainer('c_fob_2', 'quarantine_checkpoint', 'Checkpoint Riot Locker', 8040, 3880, 'weapons', [
       { kind: 'armor', armorId: 'military_plate', label: 'Spec-Ops Plate Rig' },
       { kind: 'melee', weaponId: 'riot_baton', label: 'Riot Shock Baton' },
     ]),
@@ -1101,14 +1139,13 @@ export function generateNeighborhood(): WorldData {
       { kind: 'armor', armorId: 'military_plate', label: 'Spec-Ops Plate Rig' },
       { kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit' },
     ]),
-    makeContainer('c_harbor_1', 'harbor_command_post', 'Evac Helipad Resupply', 7920, 6340, 'ammo', [
+    makeContainer('c_harbor_1', 'harbor_command_post', 'Evac Helipad Resupply', 7820, 6610, 'ammo', [
       { kind: 'ammo', count: 34, label: 'Reserve Ammo x34' },
       { kind: 'throwable', throwable: 'pipe_bomb', count: 2, label: 'Pipe Bomb x2' },
       { kind: 'consumable', consumable: 'bandage', count: 2, label: 'Field Bandage x2' },
     ]),
   ];
 
-  // Link containers to their buildings
   for (const c of containers) {
     const b = buildings.find((bd) => bd.id === c.buildingId);
     if (b) b.containers.push(c.id);
@@ -1147,7 +1184,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Oakwood Water Tower',
       sectorName: 'Oakwood Suburbs',
       kind: 'water_tower',
-      pos: { x: 1860, y: 2640 },
+      pos: { x: 2040, y: 2480 },
       radius: 28,
       interactRadius: 75,
       revealRadius: 1280,
@@ -1160,7 +1197,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Highway Overpass Sign',
       sectorName: 'Oakwood Bridgehead',
       kind: 'billboard',
-      pos: { x: 4080, y: 3120 },
+      pos: { x: 4180, y: 3180 },
       radius: 22,
       interactRadius: 68,
       revealRadius: 1120,
@@ -1173,7 +1210,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Miller Grain Silo Tower',
       sectorName: 'Miller Farmland',
       kind: 'water_tower',
-      pos: { x: 2420, y: 4840 },
+      pos: { x: 2480, y: 4780 },
       radius: 28,
       interactRadius: 75,
       revealRadius: 1280,
@@ -1186,7 +1223,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Southfield Radio Mast',
       sectorName: 'South Farmland',
       kind: 'radio_mast',
-      pos: { x: 2040, y: 6560 },
+      pos: { x: 1960, y: 6520 },
       radius: 22,
       interactRadius: 72,
       revealRadius: 1200,
@@ -1199,7 +1236,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Lumber Mill Smokestack',
       sectorName: 'Old Mill',
       kind: 'water_tower',
-      pos: { x: 5820, y: 1520 },
+      pos: { x: 5820, y: 1620 },
       radius: 26,
       interactRadius: 74,
       revealRadius: 1240,
@@ -1212,7 +1249,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Foundry Crane Tower',
       sectorName: 'Industrial Rail Yard',
       kind: 'cell_tower',
-      pos: { x: 7660, y: 1940 },
+      pos: { x: 7660, y: 1960 },
       radius: 26,
       interactRadius: 74,
       revealRadius: 1320,
@@ -1225,7 +1262,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Rail Switchyard Mast',
       sectorName: 'East Freight Yard',
       kind: 'radio_mast',
-      pos: { x: 8960, y: 1260 },
+      pos: { x: 8960, y: 1340 },
       radius: 24,
       interactRadius: 72,
       revealRadius: 1220,
@@ -1238,7 +1275,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Marsh Heron Watchtower',
       sectorName: 'Deadfall Marsh',
       kind: 'fire_lookout',
-      pos: { x: 6320, y: 5880 },
+      pos: { x: 6120, y: 6160 },
       radius: 24,
       interactRadius: 72,
       revealRadius: 1240,
@@ -1251,7 +1288,7 @@ export function generateNeighborhood(): WorldData {
       name: 'FOB Alpha Comms Dish',
       sectorName: 'Quarantine Zone',
       kind: 'radio_mast',
-      pos: { x: 7680, y: 4720 },
+      pos: { x: 7520, y: 4540 },
       radius: 24,
       interactRadius: 72,
       revealRadius: 1260,
@@ -1264,7 +1301,7 @@ export function generateNeighborhood(): WorldData {
       name: 'Southport Harbor Control',
       sectorName: 'Southport Evac Zone',
       kind: 'cell_tower',
-      pos: { x: 8780, y: 6040 },
+      pos: { x: 8780, y: 5980 },
       radius: 24,
       interactRadius: 72,
       revealRadius: 1250,
@@ -1274,37 +1311,34 @@ export function generateNeighborhood(): WorldData {
     },
   ];
 
-  // 7. Fences (Sandbags, Farm Split-Rail, Rail Yard Security Fences)
+  // 7. Fences (Farm Pastures, Rail Security & Quarantine Perimeter)
   const fences: Rect[] = [
-    // Miller Farmland Pasture Fences
-    { x: 1860, y: 4860, w: 320, h: 12 },
-    { x: 2740, y: 5040, w: 340, h: 12 },
-    { x: 1860, y: 4860, w: 12, h: 240 },
-    // Rail Yard Security Fences
-    { x: 6420, y: 1080, w: 380, h: 12 },
+    { x: 1960, y: 4860, w: 260, h: 12 },
+    { x: 2780, y: 4980, w: 280, h: 12 },
+    { x: 1960, y: 4860, w: 12, h: 180 },
+    { x: 6360, y: 1120, w: 320, h: 12 },
     { x: 7420, y: 1080, w: 320, h: 12 },
-    { x: 7680, y: 1620, w: 12, h: 380 },
-    // Quarantine Zone Perimeter Sandbag/Chainlink Barricades
-    { x: 7180, y: 4540, w: 360, h: 14 },
-    { x: 7920, y: 4540, w: 420, h: 14 },
-    { x: 8060, y: 5980, w: 14, h: 360 },
+    { x: 7680, y: 1680, w: 12, h: 320 },
+    { x: 7420, y: 4160, w: 240, h: 14 },
+    { x: 8220, y: 4160, w: 320, h: 14 },
+    { x: 8060, y: 5980, w: 14, h: 200 },
     { x: 8420, y: 5980, w: 460, h: 14 },
   ];
 
-  // 8. Vehicles
+  // 8. Vehicles Parked Along Roads & Aprons
   const vehicles: VehicleProp[] = [
-    { id: 'v_1', pos: { x: 840, y: 840 }, size: { x: 78, y: 40 }, angle: 0.2, color: '#4c5b5c', kind: 'pickup', fuel: 100, durability: 100, drivable: false },
-    { id: 'v_2', pos: { x: 760, y: 2460 }, size: { x: 76, y: 38 }, angle: 0.05, color: '#64748b', kind: 'sedan', fuel: 100, durability: 100, drivable: false },
-    { id: 'v_3', pos: { x: 3560, y: 3340 }, size: { x: 80, y: 40 }, angle: -0.15, color: '#1e3a5f', kind: 'cruiser', fuel: 100, durability: 100, drivable: false },
-    { id: 'v_4', pos: { x: 4460, y: 3420 }, size: { x: 86, y: 44 }, angle: 0.08, color: '#9a3412', kind: 'van', fuel: 100, durability: 100, drivable: false },
-    { id: 'v_5', pos: { x: 2040, y: 5560 }, size: { x: 82, y: 42 }, angle: 0.35, color: '#78350f', kind: 'pickup', fuel: 100, durability: 100, drivable: false },
-    { id: 'v_6', pos: { x: 6720, y: 1360 }, size: { x: 80, y: 40 }, angle: 0, color: '#1e3a5f', kind: 'cruiser', fuel: 100, durability: 100, drivable: false },
+    { id: 'v_1', pos: { x: 860, y: 860 }, size: { x: 78, y: 40 }, angle: 0.2, color: '#4c5b5c', kind: 'pickup', fuel: 100, durability: 100, drivable: false },
+    { id: 'v_2', pos: { x: 740, y: 3000 }, size: { x: 76, y: 38 }, angle: 0.05, color: '#64748b', kind: 'sedan', fuel: 100, durability: 100, drivable: false },
+    { id: 'v_3', pos: { x: 3420, y: 3140 }, size: { x: 80, y: 40 }, angle: -0.1, color: '#1e3a5f', kind: 'cruiser', fuel: 100, durability: 100, drivable: false },
+    { id: 'v_4', pos: { x: 4460, y: 3280 }, size: { x: 86, y: 44 }, angle: 0.08, color: '#9a3412', kind: 'van', fuel: 100, durability: 100, drivable: false },
+    { id: 'v_5', pos: { x: 2040, y: 5540 }, size: { x: 82, y: 42 }, angle: 0.15, color: '#78350f', kind: 'pickup', fuel: 100, durability: 100, drivable: false },
+    { id: 'v_6', pos: { x: 6720, y: 1240 }, size: { x: 80, y: 40 }, angle: 0, color: '#1e3a5f', kind: 'cruiser', fuel: 100, durability: 100, drivable: false },
     { id: 'v_7', pos: { x: 7620, y: 2460 }, size: { x: 92, y: 46 }, angle: 0.85, color: '#475569', kind: 'van', fuel: 100, durability: 100, drivable: false },
-    { id: 'v_8', pos: { x: 7780, y: 4860 }, size: { x: 86, y: 44 }, angle: 0.45, color: '#3f4a3c', kind: 'pickup', fuel: 100, durability: 100, drivable: false },
+    { id: 'v_8', pos: { x: 7780, y: 4720 }, size: { x: 86, y: 44 }, angle: 0.45, color: '#3f4a3c', kind: 'pickup', fuel: 100, durability: 100, drivable: false },
     { id: 'v_9', pos: { x: 8420, y: 6360 }, size: { x: 88, y: 44 }, angle: -0.2, color: '#3b4a36', kind: 'van', fuel: 100, durability: 100, drivable: false },
   ];
 
-  // 9. Rocks, Trees, Bushes (seeded & biome-tailored across 9600x7200, kept off buildings/bridges/water)
+  // 9. Boulders, Silos, Trees & Bushes (biome-tailored, kept off water/roads/buildings/bridges)
   const rng = makeRng(20261210);
   const rocks: RockProp[] = [];
   const trees: TreeProp[] = [];
@@ -1312,29 +1346,25 @@ export function generateNeighborhood(): WorldData {
 
   const isClearPropPos = (px: number, py: number, rad: number): boolean => {
     if (px < 100 || px > WORLD_WIDTH - 100 || py < 100 || py > WORLD_HEIGHT - 100) return false;
-    if (Math.hypot(px - 520, py - 560) < 180) return false; // Start clear
-    if (Math.hypot(px - 8920, py - 6640) < 260) return false; // Evac clear
+    if (Math.hypot(px - 520, py - 560) < 200) return false;
+    if (Math.hypot(px - 8920, py - 6640) < 280) return false;
     for (const b of buildings) {
-      if (pointInRect(px, py, b.bounds, rad + 36)) return false;
+      if (pointInRect(px, py, b.bounds, rad + 42)) return false;
     }
     for (const br of bridges) {
-      if (pointInRect(px, py, br, rad + 30)) return false;
+      if (pointInRect(px, py, br, rad + 36)) return false;
     }
     for (const lot of parkingLots) {
-      if (pointInRect(px, py, lot, rad + 10)) return false;
+      if (pointInRect(px, py, lot, rad + 18)) return false;
     }
     for (const vp of vantagePoints) {
-      if (Math.hypot(px - vp.pos.x, py - vp.pos.y) < vp.radius + rad + 45) return false;
+      if (Math.hypot(px - vp.pos.x, py - vp.pos.y) < vp.radius + rad + 52) return false;
     }
     for (const v of vehicles) {
-      if (Math.hypot(px - v.pos.x, py - v.pos.y) < rad + 60) return false;
+      if (Math.hypot(px - v.pos.x, py - v.pos.y) < rad + 64) return false;
     }
-    // Check curved road clearances quickly
     for (const rp of roadPaths) {
-      const half = rp.width * 0.55 + rad;
-      for (const pt of rp.points) {
-        if (Math.hypot(px - pt.x, py - pt.y) < half) return false;
-      }
+      const half = rp.width * 0.58 + rad;
       for (let i = 0; i < rp.points.length - 1; i++) {
         const a = rp.points[i];
         const b = rp.points[i + 1];
@@ -1389,30 +1419,32 @@ export function generateNeighborhood(): WorldData {
     },
   } as WorldData;
 
-  // Farm Grain Silos (iconic cylindrical structures along NW & Farm)
+  // Farm Grain Silos beside Redcrest Barn
   rocks.push(
-    { pos: { x: 2740, y: 4920 }, radius: 44, color: '#64748b' },
-    { pos: { x: 2850, y: 4920 }, radius: 44, color: '#64748b' },
+    { pos: { x: 2820, y: 5160 }, radius: 44, color: '#94a3b8', kind: 'silo', angle: 0.2 },
+    { pos: { x: 2930, y: 5160 }, radius: 44, color: '#94a3b8', kind: 'silo', angle: 1.9 },
   );
 
-  // Scatter boulders & granite outcrops (concentrated in Pinewood Forest & Riverbanks)
+  // Granite Boulders
   for (let i = 0; i < 110; i++) {
     const rx = 200 + rng() * (WORLD_WIDTH - 400);
     const ry = 200 + rng() * (WORLD_HEIGHT - 400);
     const inForest = rx < 4400 && ry < 2300;
     if (!inForest && rng() > 0.35) continue;
-    const rad = 18 + rng() * 20;
+    const rad = 20 + rng() * 18;
     if (!isClearPropPos(rx, ry, rad)) continue;
-    if (isPointInWater(dummyWaterCheckWorld, rx, ry, rad + 18)) continue;
+    if (isPointInWater(dummyWaterCheckWorld, rx, ry, rad + 20)) continue;
     rocks.push({
       pos: { x: rx, y: ry },
       radius: rad,
       color: rng() < 0.5 ? '#525860' : '#63686f',
+      kind: 'boulder',
+      angle: rng() * Math.PI * 2,
     });
   }
 
-  // Scatter trees (dense in NW Pinewood Forest & Marsh edges, sparse in Suburbs/Industrial)
-  for (let i = 0; i < 260; i++) {
+  // Trees
+  for (let i = 0; i < 270; i++) {
     const tx = 140 + rng() * (WORLD_WIDTH - 280);
     const ty = 140 + rng() * (WORLD_HEIGHT - 280);
     const inForest = tx < 4500 && ty < 2250;
@@ -1424,7 +1456,7 @@ export function generateNeighborhood(): WorldData {
     const trunkR = 13 + rng() * 6;
     const canopyR = 34 + rng() * 22;
     if (!isClearPropPos(tx, ty, canopyR * 0.7)) continue;
-    if (isPointInWater(dummyWaterCheckWorld, tx, ty, trunkR + 24)) continue;
+    if (isPointInWater(dummyWaterCheckWorld, tx, ty, trunkR + 26)) continue;
     let overlapTree = false;
     for (const ot of trees) {
       if (Math.hypot(tx - ot.pos.x, ty - ot.pos.y) < canopyR + ot.canopyRadius * 0.5) {
@@ -1436,38 +1468,38 @@ export function generateNeighborhood(): WorldData {
     trees.push({ pos: { x: tx, y: ty }, trunkRadius: trunkR, canopyRadius: canopyR });
   }
 
-  // Scatter stealth bushes
+  // Bushes
   for (let i = 0; i < 165; i++) {
     const bx = 140 + rng() * (WORLD_WIDTH - 280);
     const by = 140 + rng() * (WORLD_HEIGHT - 280);
     const rad = 22 + rng() * 14;
     if (!isClearPropPos(bx, by, rad)) continue;
-    if (isPointInWater(dummyWaterCheckWorld, bx, by, rad + 12)) continue;
+    if (isPointInWater(dummyWaterCheckWorld, bx, by, rad + 16)) continue;
     bushes.push({ pos: { x: bx, y: by }, radius: rad });
   }
 
-  // 10. Street Lamps near roads, bridges, suburbs, rail yard & evac
+  // 10. Street Lamps along road junctions & bridges
   const streetLamps: StreetLamp[] = [
-    { pos: { x: 520, y: 660 }, radius: 145, color: '#fbbf24', flickerOffset: 0.2 },
-    { pos: { x: 1020, y: 2940 }, radius: 150, color: '#fbbf24', flickerOffset: 1.4 },
-    { pos: { x: 2450, y: 3120 }, radius: 155, color: '#fbbf24', flickerOffset: 2.3 },
-    { pos: { x: 3820, y: 3320 }, radius: 155, color: '#fbbf24', flickerOffset: 3.1 },
-    { pos: { x: 4920, y: 1320 }, radius: 160, color: '#fbbf24', flickerOffset: 0.7 },
-    { pos: { x: 4950, y: 3350 }, radius: 170, color: '#fbbf24', flickerOffset: 1.9 },
-    { pos: { x: 4700, y: 5460 }, radius: 160, color: '#fbbf24', flickerOffset: 2.8 },
-    { pos: { x: 6760, y: 1460 }, radius: 165, color: '#f59e0b', flickerOffset: 0.5 },
-    { pos: { x: 8080, y: 1640 }, radius: 165, color: '#f59e0b', flickerOffset: 1.1 },
-    { pos: { x: 7560, y: 4540 }, radius: 170, color: '#f97316', flickerOffset: 2.0 },
+    { pos: { x: 520, y: 690 }, radius: 145, color: '#fbbf24', flickerOffset: 0.2 },
+    { pos: { x: 1120, y: 3060 }, radius: 150, color: '#fbbf24', flickerOffset: 1.4 },
+    { pos: { x: 2450, y: 3110 }, radius: 155, color: '#fbbf24', flickerOffset: 2.3 },
+    { pos: { x: 3820, y: 3260 }, radius: 155, color: '#fbbf24', flickerOffset: 3.1 },
+    { pos: { x: 4920, y: 1330 }, radius: 160, color: '#fbbf24', flickerOffset: 0.7 },
+    { pos: { x: 4920, y: 3320 }, radius: 170, color: '#fbbf24', flickerOffset: 1.9 },
+    { pos: { x: 4740, y: 5430 }, radius: 160, color: '#fbbf24', flickerOffset: 2.8 },
+    { pos: { x: 6760, y: 1400 }, radius: 165, color: '#f59e0b', flickerOffset: 0.5 },
+    { pos: { x: 7260, y: 1560 }, radius: 165, color: '#f59e0b', flickerOffset: 1.1 },
+    { pos: { x: 7420, y: 3740 }, radius: 170, color: '#f97316', flickerOffset: 2.0 },
     { pos: { x: 8680, y: 6420 }, radius: 185, color: '#38bdf8', flickerOffset: 0.4 },
     { pos: { x: 9060, y: 6500 }, radius: 185, color: '#38bdf8', flickerOffset: 1.7 },
   ];
 
-  // 11. 4 Plague Hearts across the Valley
+  // 11. 4 Plague Hearts centered cleanly inside their buildings
   const plagueHearts: PlagueHeart[] = [
     {
       id: 'ph_suburbs',
       buildingId: 'maple_residence',
-      pos: { x: 3000, y: 3630 },
+      pos: { x: 2770, y: 3670 },
       radius: 26,
       hp: 250,
       maxHp: 250,
@@ -1479,7 +1511,7 @@ export function generateNeighborhood(): WorldData {
     {
       id: 'ph_farmland',
       buildingId: 'miller_red_barn',
-      pos: { x: 2440, y: 5300 },
+      pos: { x: 2490, y: 5250 },
       radius: 28,
       hp: 280,
       maxHp: 280,
@@ -1491,7 +1523,7 @@ export function generateNeighborhood(): WorldData {
     {
       id: 'ph_industrial',
       buildingId: 'foundry_plant',
-      pos: { x: 8140, y: 1360 },
+      pos: { x: 8140, y: 1130 },
       radius: 28,
       hp: 310,
       maxHp: 310,

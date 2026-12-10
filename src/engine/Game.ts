@@ -2527,7 +2527,7 @@ export class Game {
     // 2.5 Dying zombie corpses (tumbling & fading onto ground)
     for (const c of this.particles.corpses) {
       const t = c.life / c.maxLife;
-      const spr = this.assets.getSprite(getZombieSpriteKey(c.type));
+      const spr = this.assets.getSprite(getZombieSpriteKey(c.type, c.variant));
       if (!spr) continue;
       ctx.save();
       ctx.globalAlpha = Math.min(0.88, t * 1.2);
@@ -2535,7 +2535,7 @@ export class Game {
       ctx.rotate(c.angle);
       const flat = 0.65 + t * 0.35;
       ctx.scale(1.12, flat);
-      const targetH = c.type === 'juggernaut' ? 60 : c.type === 'bloater' ? 48 : c.type === 'cinder' ? 46 : 40;
+      const targetH = c.type === 'juggernaut' ? 74 : c.type === 'bloater' ? 52 : c.type === 'cinder' ? 48 : 44;
       const drawW = targetH * (spr.width / Math.max(1, spr.height));
       ctx.drawImage(spr, -drawW * 0.5, -targetH * 0.5, drawW, targetH);
       ctx.restore();
@@ -2806,7 +2806,9 @@ export class Game {
       ctx.restore();
     }
 
-    // 13.5 Rocks & Cylindrical Grain Silos (viewport culled)
+    // 13.5 Rocks & Cylindrical Grain Silos (textured top-down sprites, viewport culled)
+    const boulderSpr = this.assets.getSprite('prop_boulder');
+    const siloSpr = this.assets.getSprite('prop_silo');
     for (const rk of this.world.rocks) {
       if (
         rk.pos.x + rk.radius < camX - 40 ||
@@ -2816,23 +2818,27 @@ export class Game {
       ) {
         continue;
       }
+      const isSilo = rk.kind === 'silo';
+      const spr = isSilo ? siloSpr : boulderSpr;
       ctx.save();
       ctx.translate(rk.pos.x, rk.pos.y);
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
       ctx.beginPath();
-      ctx.arc(4, 5, rk.radius, 0, Math.PI * 2);
+      ctx.arc(5, 6, rk.radius * 0.96, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = rk.color;
-      ctx.strokeStyle = '#14171a';
-      ctx.lineWidth = 3;
-      ctx.beginPath();
-      ctx.arc(0, 0, rk.radius, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-      ctx.beginPath();
-      ctx.arc(-rk.radius * 0.25, -rk.radius * 0.25, rk.radius * 0.45, 0, Math.PI * 2);
-      ctx.fill();
+      if (spr) {
+        ctx.rotate(rk.angle ?? 0);
+        const s = rk.radius * (isSilo ? 2.18 : 2.25);
+        ctx.drawImage(spr, -s * 0.5, -s * 0.5, s, s);
+      } else {
+        ctx.fillStyle = rk.color;
+        ctx.strokeStyle = '#14171a';
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(0, 0, rk.radius, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
       ctx.restore();
     }
 
@@ -3678,7 +3684,7 @@ export class Game {
         ctx.save();
         ctx.scale(1.08, 0.72);
         ctx.globalAlpha = z.visibleAlpha * 0.85;
-        const targetH = z.type === 'juggernaut' ? 60 : z.type === 'bloater' ? 48 : z.type === 'cinder' ? 46 : 40;
+        const targetH = z.type === 'juggernaut' ? 74 : z.type === 'bloater' ? 52 : z.type === 'cinder' ? 48 : 44;
         const drawW = targetH * (spr.width / Math.max(1, spr.height));
         ctx.drawImage(spr, -drawW * 0.5, -targetH * 0.5, drawW, targetH);
         ctx.restore();
@@ -3709,10 +3715,13 @@ export class Game {
       } else {
         ctx.save();
         ctx.rotate(z.angle);
-        ctx.fillStyle = `rgba(239, 68, 68, ${0.15 + wt * 0.25})`;
+        ctx.fillStyle =
+          z.type === 'spitter'
+            ? `rgba(163, 230, 53, ${0.2 + wt * 0.28})`
+            : `rgba(239, 68, 68, ${0.15 + wt * 0.25})`;
         ctx.beginPath();
         ctx.moveTo(0, 0);
-        ctx.arc(0, 0, z.radius + 20, -0.5, 0.5);
+        ctx.arc(0, 0, z.radius + (z.type === 'juggernaut' ? 26 : 20), -0.5, 0.5);
         ctx.closePath();
         ctx.fill();
         ctx.restore();
@@ -3916,14 +3925,14 @@ export class Game {
     if (spr) {
       const targetH =
         z.type === 'juggernaut'
-          ? 64
+          ? 78
           : z.type === 'bloater'
-            ? 50
+            ? 54
             : z.type === 'cinder'
-              ? 46
-              : z.type === 'feral'
-                ? 44
-                : 42;
+              ? 50
+              : z.type === 'feral' || z.type === 'spitter'
+                ? 46
+                : 44;
       if (z.type === 'cinder') {
         const lowHpBonus = z.hp < z.maxHp * 0.5 ? 0.16 : 0;
         const pulse = 0.35 + lowHpBonus + 0.25 * Math.sin(this.elapsedSeconds * 7 + z.pos.x);

@@ -1,4 +1,4 @@
-import type { AssetLoader } from '../engine/AssetLoader';
+import type { AssetLoader, TileKey } from '../engine/AssetLoader';
 import { distanceToSegmentSq } from '../engine/Physics';
 import type {
   BiomePatch,
@@ -83,7 +83,7 @@ export function resolveWaterAndRockCollisions(
   pos: Vec2,
   radius: number,
 ): void {
-  // Rocks circle collision
+  // Rocks & Silos circle collision
   for (const rock of world.rocks) {
     const dx = pos.x - rock.pos.x;
     const dy = pos.y - rock.pos.y;
@@ -145,6 +145,115 @@ export function resolveWaterAndRockCollisions(
   }
 }
 
+function buildOrganicContour(
+  ctx: CanvasRenderingContext2D,
+  rx: number,
+  ry: number,
+  seed: number,
+  scale = 1,
+  verts = 28,
+): void {
+  const pts: Vec2[] = [];
+  for (let i = 0; i < verts; i++) {
+    const a = (i / verts) * Math.PI * 2;
+    const mod =
+      1 +
+      0.13 * Math.sin(a * 3 + seed * 1.1) +
+      0.08 * Math.cos(a * 5 - seed * 0.7) +
+      0.05 * Math.sin(a * 7 + seed * 2.3);
+    pts.push({
+      x: Math.cos(a) * rx * mod * scale,
+      y: Math.sin(a) * ry * mod * scale,
+    });
+  }
+  ctx.beginPath();
+  const firstMidX = (pts[verts - 1].x + pts[0].x) * 0.5;
+  const firstMidY = (pts[verts - 1].y + pts[0].y) * 0.5;
+  ctx.moveTo(firstMidX, firstMidY);
+  for (let i = 0; i < verts; i++) {
+    const cur = pts[i];
+    const nxt = pts[(i + 1) % verts];
+    ctx.quadraticCurveTo(cur.x, cur.y, (cur.x + nxt.x) * 0.5, (cur.y + nxt.y) * 0.5);
+  }
+  ctx.closePath();
+}
+
+function traceSmoothPolyline(ctx: CanvasRenderingContext2D, points: Vec2[]): void {
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length - 1; i++) {
+    const mx = (points[i].x + points[i + 1].x) * 0.5;
+    const my = (points[i].y + points[i + 1].y) * 0.5;
+    ctx.quadraticCurveTo(points[i].x, points[i].y, mx, my);
+  }
+  const last = points[points.length - 1];
+  ctx.lineTo(last.x, last.y);
+}
+
+function pathInViewport(rp: RoadPath, vl: number, vt: number, vr: number, vb: number): boolean {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+  for (const pt of rp.points) {
+    if (pt.x < minX) minX = pt.x;
+    if (pt.x > maxX) maxX = pt.x;
+    if (pt.y < minY) minY = pt.y;
+    if (pt.y > maxY) maxY = pt.y;
+  }
+  return !(maxX + rp.width < vl || minX - rp.width > vr || maxY + rp.width < vt || minY - rp.width > vb);
+}
+
+function drawRailSleeperTies(ctx: CanvasRenderingContext2D, points: Vec2[], width: number): void {
+  const tieStep = 26;
+  const halfTie = width * 0.44;
+  ctx.save();
+  ctx.strokeStyle = '#3f3024';
+  ctx.lineWidth = 6;
+  ctx.lineCap = 'butt';
+  ctx.beginPath();
+  for (let i = 0; i < points.length - 1; i++) {
+    const a = points[i];
+    const b = points[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const segLen = Math.hypot(dx, dy);
+    if (segLen < 1) continue;
+    const nx = -dy / segLen;
+    const ny = dx / segLen;
+    const count = Math.floor(segLen / tieStep);
+    for (let k = 0; k <= count; k++) {
+      const t = k / Math.max(1, count);
+      const px = a.x + dx * t;
+      const py = a.y + dy * t;
+      ctx.moveTo(px - nx * halfTie, py - ny * halfTie);
+      ctx.lineTo(px + nx * halfTie, py + ny * halfTie);
+    }
+  }
+  ctx.stroke();
+
+  // Twin parallel steel rails
+  const gauge = width * 0.23;
+  for (const offset of [-gauge, gauge]) {
+    ctx.beginPath();
+    for (let i = 0; i < points.length; i++) {
+      const p0 = points[Math.max(0, i - 1)];
+      const p1 = points[Math.min(points.length - 1, i + 1)];
+      const dx = p1.x - p0.x;
+      const dy = p1.y - p0.y;
+      const l = Math.hypot(dx, dy) || 1;
+      const ox = (-dy / l) * offset;
+      const oy = (dx / l) * offset;
+      if (i === 0) ctx.moveTo(points[i].x + ox, points[i].y + oy);
+      else ctx.lineTo(points[i].x + ox, points[i].y + oy);
+    }
+    ctx.strokeStyle = '#1f2328';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.strokeStyle = '#9aa4b2';
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
 export function renderTerrainLayer(
   ctx: CanvasRenderingContext2D,
   world: WorldData,
@@ -158,224 +267,247 @@ export function renderTerrainLayer(
   const viewTop = viewY;
   const viewRight = viewX + viewW;
   const viewBottom = viewY + viewH;
-  const pad = 160;
+  const pad = 220;
   const vl = viewLeft - pad;
   const vt = viewTop - pad;
   const vr = viewRight + pad;
   const vb = viewBottom + pad;
 
-  const grassPat = assets ? assets.getPattern(ctx, 'grass') : null;
-  if (grassPat) {
-    ctx.fillStyle = grassPat;
-  } else {
-    ctx.fillStyle = '#334029';
-  }
+  const pat = (key: TileKey, fallback: string): CanvasPattern | string =>
+    (assets ? assets.getPattern(ctx, key) : null) ?? fallback;
+
+  const grassStyle = pat('grass', '#334029');
+  const forestStyle = pat('forest_floor', '#253420');
+  const farmStyle = pat('farmland', '#4b4428');
+  const concreteStyle = pat('industrial_concrete', '#45484c');
+  const marshStyle = pat('marsh_mud', '#2c3c2f');
+  const dirtStyle = pat('dirt_road', '#6c583f');
+  const asphaltStyle = pat('asphalt', '#2b2f35');
+  const waterStyle = pat('water', '#1d4554');
+  const bridgeWoodStyle = pat('bridge_wood', '#684e34');
+  const ballastStyle = pat('gravel_ballast', '#494744');
+
+  // 1. Seamless grass terrain base across viewport
+  ctx.fillStyle = grassStyle;
   ctx.fillRect(viewLeft, viewTop, viewW, viewH);
 
-  // 1. Organic Biome Patches (viewport culled)
-  for (const bp of world.biomePatches) {
-    const bound = Math.max(bp.rx, bp.ry);
+  // 2. Organic multi-lobe biome ground patches with soft feathered texture transitions
+  const biomeTileMap: Record<BiomePatch['kind'], CanvasPattern | string> = {
+    forest: forestStyle,
+    suburb: grassStyle,
+    farmland: farmStyle,
+    industrial: concreteStyle,
+    marsh: marshStyle,
+    quarantine: concreteStyle,
+    harbor: concreteStyle,
+  };
+
+  for (let idx = 0; idx < world.biomePatches.length; idx++) {
+    const bp = world.biomePatches[idx];
+    if (bp.kind === 'suburb') continue; // Suburbs sit naturally on base grass
+    const bound = Math.max(bp.rx, bp.ry) * 1.25;
     if (bp.x + bound < vl || bp.x - bound > vr || bp.y + bound < vt || bp.y - bound > vb) continue;
+
+    const fill = biomeTileMap[bp.kind];
+    const seed = bp.seed ?? idx * 1.73 + 0.5;
     ctx.save();
     ctx.translate(bp.x, bp.y);
     ctx.rotate(bp.rot);
-    ctx.fillStyle = bp.color;
-    ctx.beginPath();
-    ctx.ellipse(0, 0, bp.rx, bp.ry, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = bp.accentColor;
-    ctx.globalAlpha = 0.34;
-    ctx.beginPath();
-    ctx.ellipse(bp.rx * 0.14, -bp.ry * 0.1, bp.rx * 0.62, bp.ry * 0.56, 0.25, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // 2. Curved Dirt Trails & Rural Roads before paved geometry
-  for (const rp of world.roadPaths) {
-    if (rp.points.length < 2) continue;
-    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-    for (const pt of rp.points) {
-      if (pt.x < minX) minX = pt.x;
-      if (pt.x > maxX) maxX = pt.x;
-      if (pt.y < minY) minY = pt.y;
-      if (pt.y > maxY) maxY = pt.y;
-    }
-    if (maxX + rp.width < vl || minX - rp.width > vr || maxY + rp.width < vt || minY - rp.width > vb) {
-      continue;
-    }
-
-    ctx.save();
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.beginPath();
-    ctx.moveTo(rp.points[0].x, rp.points[0].y);
-    for (let i = 1; i < rp.points.length - 1; i++) {
-      const mx = (rp.points[i].x + rp.points[i + 1].x) * 0.5;
-      const my = (rp.points[i].y + rp.points[i + 1].y) * 0.5;
-      ctx.quadraticCurveTo(rp.points[i].x, rp.points[i].y, mx, my);
-    }
-    const last = rp.points[rp.points.length - 1];
-    ctx.lineTo(last.x, last.y);
-
-    if (rp.kind === 'rail') {
-      ctx.strokeStyle = '#3b322b';
-      ctx.lineWidth = rp.width;
-      ctx.stroke();
-      ctx.setLineDash([12, 14]);
-      ctx.strokeStyle = '#5c4938';
-      ctx.lineWidth = rp.width * 0.72;
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.strokeStyle = '#6e7681';
-      ctx.lineWidth = 4;
-      ctx.stroke();
-    } else if (rp.kind === 'boardwalk') {
-      ctx.strokeStyle = '#473626';
-      ctx.lineWidth = rp.width + 6;
-      ctx.stroke();
-      ctx.strokeStyle = '#73573d';
-      ctx.lineWidth = rp.width;
-      ctx.stroke();
-    } else if (rp.kind === 'dirt') {
-      ctx.strokeStyle = '#594a36';
-      ctx.lineWidth = rp.width + 8;
-      ctx.stroke();
-      ctx.strokeStyle = '#6f5c43';
-      ctx.lineWidth = rp.width;
-      ctx.stroke();
-    } else {
-      // Curved asphalt highway / street
-      ctx.strokeStyle = '#4f555e';
-      ctx.lineWidth = rp.width + 14;
-      ctx.stroke();
-      ctx.strokeStyle = rp.kind === 'highway' ? '#24292f' : '#2b3036';
-      ctx.lineWidth = rp.width;
-      ctx.stroke();
-      if (rp.kind === 'highway') {
-        ctx.setLineDash([24, 22]);
-        ctx.strokeStyle = 'rgba(234, 179, 8, 0.55)';
-        ctx.lineWidth = 3;
-        ctx.stroke();
-        ctx.setLineDash([]);
-      }
+    for (const [scale, alpha] of [
+      [1.08, 0.34],
+      [1.01, 0.72],
+      [0.94, 0.96],
+    ] as const) {
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = fill;
+      buildOrganicContour(ctx, bp.rx, bp.ry, seed, scale, 30);
+      ctx.fill();
     }
     ctx.restore();
   }
 
-  // 3. Water Bodies (Deadfall River & Marsh Ponds)
-  for (const wb of world.waterBodies) {
+  // 3. Textured Water Bodies (winding Deadfall River & organic marsh ponds with muddy banks)
+  for (let wIdx = 0; wIdx < world.waterBodies.length; wIdx++) {
+    const wb = world.waterBodies[wIdx];
     if (wb.kind === 'pond' && wb.points.length >= 1) {
       const c = wb.points[0];
       const rx = wb.width ?? 120;
       const ry = wb.points[1] ? wb.points[1].y : rx * 0.75;
-      if (c.x + rx < vl || c.x - rx > vr || c.y + ry < vt || c.y - ry > vb) continue;
+      if (c.x + rx + 40 < vl || c.x - rx - 40 > vr || c.y + ry + 40 < vt || c.y - ry - 40 > vb) continue;
+
       ctx.save();
-      ctx.fillStyle = '#3f4932';
-      ctx.beginPath();
-      ctx.ellipse(c.x, c.y, rx + 14, ry + 14, 0, 0, Math.PI * 2);
+      ctx.translate(c.x, c.y);
+      ctx.fillStyle = marshStyle;
+      ctx.globalAlpha = 0.85;
+      buildOrganicContour(ctx, rx + 18, ry + 18, wIdx * 2.1 + 1.3, 1, 22);
       ctx.fill();
-      ctx.fillStyle = '#1f4149';
-      ctx.beginPath();
-      ctx.ellipse(c.x, c.y, rx, ry, 0, 0, Math.PI * 2);
+
+      ctx.globalAlpha = 1;
+      ctx.fillStyle = waterStyle;
+      buildOrganicContour(ctx, rx, ry, wIdx * 2.1 + 1.3, 1, 22);
       ctx.fill();
-      ctx.fillStyle = 'rgba(110, 175, 185, 0.16)';
-      ctx.beginPath();
-      ctx.ellipse(c.x - rx * 0.12, c.y - ry * 0.15, rx * 0.65, ry * 0.55, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.strokeStyle = 'rgba(15, 36, 46, 0.75)';
+      ctx.lineWidth = 4;
+      ctx.stroke();
       ctx.restore();
     } else if (wb.points.length >= 2) {
       const w = wb.width ?? 150;
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(wb.points[0].x, wb.points[0].y);
-      for (let i = 1; i < wb.points.length; i++) {
-        ctx.lineTo(wb.points[i].x, wb.points[i].y);
-      }
-      ctx.strokeStyle = '#5c5342';
-      ctx.lineWidth = w + 26;
+      traceSmoothPolyline(ctx, wb.points);
+      // Damp earthy mud riverbank
+      ctx.strokeStyle = dirtStyle;
+      ctx.lineWidth = w + 32;
       ctx.stroke();
-      ctx.strokeStyle = '#1b4152';
+      // Deep bank shadow edge
+      ctx.strokeStyle = 'rgba(20, 32, 28, 0.65)';
+      ctx.lineWidth = w + 10;
+      ctx.stroke();
+      // Seamless flowing river water pattern
+      ctx.strokeStyle = waterStyle;
       ctx.lineWidth = w;
       ctx.stroke();
-      ctx.strokeStyle = '#24586e';
-      ctx.lineWidth = w * 0.64;
-      ctx.stroke();
-      ctx.strokeStyle = 'rgba(147, 213, 232, 0.18)';
-      ctx.setLineDash([36, 48]);
-      ctx.lineWidth = w * 0.18;
+      // Subtle current highlight center
+      ctx.strokeStyle = 'rgba(130, 200, 220, 0.14)';
+      ctx.setLineDash([42, 54]);
+      ctx.lineWidth = w * 0.16;
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
     }
   }
 
-  // 4. Bridges spanning water
-  for (const br of world.bridges) {
-    if (br.x + br.w < vl || br.x > vr || br.y + br.h < vt || br.y > vb) continue;
+  // 4. Dirt Trails & Railway Ballast (drawn BEFORE paved asphalt roads so highways cleanly overlap trails)
+  for (const rp of world.roadPaths) {
+    if (rp.points.length < 2) continue;
+    if (rp.kind !== 'dirt' && rp.kind !== 'rail') continue;
+    if (!pathInViewport(rp, vl, vt, vr, vb)) continue;
+
     ctx.save();
-    ctx.fillStyle = '#11161c';
-    ctx.fillRect(br.x - 4, br.y - 4, br.w + 8, br.h + 8);
-    ctx.fillStyle = '#5c4b37';
-    ctx.fillRect(br.x, br.y, br.w, br.h);
-    ctx.strokeStyle = '#2d241b';
-    ctx.lineWidth = 2;
-    for (let px = br.x + 14; px < br.x + br.w; px += 18) {
-      ctx.beginPath();
-      ctx.moveTo(px, br.y + 3);
-      ctx.lineTo(px, br.y + br.h - 3);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    traceSmoothPolyline(ctx, rp.points);
+    if (rp.kind === 'rail') {
+      ctx.strokeStyle = 'rgba(32, 28, 24, 0.55)';
+      ctx.lineWidth = rp.width + 12;
+      ctx.stroke();
+      ctx.strokeStyle = ballastStyle;
+      ctx.lineWidth = rp.width;
+      ctx.stroke();
+      drawRailSleeperTies(ctx, rp.points, rp.width);
+    } else {
+      ctx.globalAlpha = 0.42;
+      ctx.strokeStyle = dirtStyle;
+      ctx.lineWidth = rp.width + 16;
+      ctx.stroke();
+      ctx.globalAlpha = 0.96;
+      ctx.strokeStyle = dirtStyle;
+      ctx.lineWidth = rp.width;
       ctx.stroke();
     }
-    // Bridge railings
-    ctx.fillStyle = '#3f3427';
-    ctx.fillRect(br.x, br.y, br.w, 8);
-    ctx.fillRect(br.x, br.y + br.h - 8, br.w, 8);
     ctx.restore();
   }
 
-  // 5. Parking lots & plazas (viewport culled)
-  const asphaltPat = assets ? assets.getPattern(ctx, 'asphalt') : null;
-  ctx.fillStyle = asphaltPat ?? '#2d3138';
+  // 5. Concrete Aprons, Parking Lots & Sidewalks
+  ctx.fillStyle = concreteStyle;
   for (const lot of world.parkingLots) {
     if (lot.x + lot.w < vl || lot.x > vr || lot.y + lot.h < vt || lot.y > vb) continue;
     ctx.fillRect(lot.x, lot.y, lot.w, lot.h);
-    ctx.strokeStyle = 'rgba(203, 213, 225, 0.25)';
-    ctx.lineWidth = 2;
-    ctx.strokeRect(lot.x + 2, lot.y + 2, lot.w - 4, lot.h - 4);
+    ctx.strokeStyle = 'rgba(20, 23, 26, 0.55)';
+    ctx.lineWidth = 3;
+    ctx.strokeRect(lot.x + 1.5, lot.y + 1.5, lot.w - 3, lot.h - 3);
   }
-
-  // 6. Concrete sidewalks (viewport culled)
-  ctx.fillStyle = '#4b525c';
   for (const sw of world.sidewalks) {
     if (sw.x + sw.w < vl || sw.x > vr || sw.y + sw.h < vt || sw.y > vb) continue;
+    ctx.fillStyle = concreteStyle;
     ctx.fillRect(sw.x, sw.y, sw.w, sw.h);
   }
 
-  // 7. Rect Roads
-  ctx.fillStyle = asphaltPat ?? '#262a30';
+  // 6. Paved Asphalt Highways & Suburban Streets (seamless asphalt.png pattern)
+  for (const rp of world.roadPaths) {
+    if (rp.points.length < 2) continue;
+    if (rp.kind !== 'highway' && rp.kind !== 'street') continue;
+    if (!pathInViewport(rp, vl, vt, vr, vb)) continue;
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    traceSmoothPolyline(ctx, rp.points);
+    // Gravel/concrete shoulder edge
+    ctx.strokeStyle = concreteStyle;
+    ctx.lineWidth = rp.width + 14;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(18, 22, 26, 0.55)';
+    ctx.lineWidth = rp.width + 4;
+    ctx.stroke();
+    // Cracked asphalt pattern surface
+    ctx.strokeStyle = asphaltStyle;
+    ctx.lineWidth = rp.width;
+    ctx.stroke();
+
+    if (rp.kind === 'highway') {
+      ctx.setLineDash([28, 24]);
+      ctx.strokeStyle = 'rgba(224, 172, 42, 0.48)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    ctx.restore();
+  }
+
+  // Any legacy rect roads
+  ctx.fillStyle = asphaltStyle;
   for (const rd of world.roads) {
     if (rd.x + rd.w < vl || rd.x > vr || rd.y + rd.h < vt || rd.y > vb) continue;
     ctx.fillRect(rd.x, rd.y, rd.w, rd.h);
+  }
+
+  // 7. Timber Bridges & Marsh Boardwalks (ABOVE water & roads)
+  for (const rp of world.roadPaths) {
+    if (rp.kind !== 'boardwalk' || rp.points.length < 2) continue;
+    if (!pathInViewport(rp, vl, vt, vr, vb)) continue;
     ctx.save();
-    ctx.strokeStyle = 'rgba(234, 179, 8, 0.55)';
-    ctx.lineWidth = 3;
-    ctx.setLineDash([22, 20]);
-    ctx.beginPath();
-    if (rd.w > rd.h) {
-      ctx.moveTo(rd.x + 10, rd.y + rd.h * 0.5);
-      ctx.lineTo(rd.x + rd.w - 10, rd.y + rd.h * 0.5);
-    } else {
-      ctx.moveTo(rd.x + rd.w * 0.5, rd.y + 10);
-      ctx.lineTo(rd.x + rd.w * 0.5, rd.y + rd.h - 10);
-    }
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    traceSmoothPolyline(ctx, rp.points);
+    ctx.strokeStyle = '#1b1612';
+    ctx.lineWidth = rp.width + 8;
+    ctx.stroke();
+    ctx.strokeStyle = bridgeWoodStyle;
+    ctx.lineWidth = rp.width;
     ctx.stroke();
     ctx.restore();
   }
 
-  // Subtle world boundary perimeter hazard tape
-  ctx.strokeStyle = '#dc2626';
-  ctx.lineWidth = 6;
+  for (const br of world.bridges) {
+    if (br.x + br.w < vl || br.x > vr || br.y + br.h < vt || br.y > vb) continue;
+    ctx.save();
+    ctx.fillStyle = '#14171a';
+    ctx.fillRect(br.x - 4, br.y - 4, br.w + 8, br.h + 8);
+    ctx.fillStyle = bridgeWoodStyle;
+    ctx.fillRect(br.x, br.y, br.w, br.h);
+    // Plank cross-seams & timber railings
+    ctx.strokeStyle = 'rgba(24, 18, 12, 0.55)';
+    ctx.lineWidth = 2;
+    for (let px = br.x + 18; px < br.x + br.w; px += 22) {
+      ctx.beginPath();
+      ctx.moveTo(px, br.y + 8);
+      ctx.lineTo(px, br.y + br.h - 8);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#3f3123';
+    ctx.strokeStyle = '#14171a';
+    ctx.lineWidth = 2;
+    ctx.fillRect(br.x, br.y, br.w, 9);
+    ctx.strokeRect(br.x, br.y, br.w, 9);
+    ctx.fillRect(br.x, br.y + br.h - 9, br.w, 9);
+    ctx.strokeRect(br.x, br.y + br.h - 9, br.w, 9);
+    ctx.restore();
+  }
+
+  // World perimeter warning line
+  ctx.strokeStyle = 'rgba(220, 38, 38, 0.72)';
+  ctx.lineWidth = 5;
   ctx.strokeRect(8, 8, world.width - 16, world.height - 16);
 }
