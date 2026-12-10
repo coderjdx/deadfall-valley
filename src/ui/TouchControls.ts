@@ -43,6 +43,8 @@ export class TouchControls {
   // One-shot triggers (cleared every frame via clearFrame)
   public meleePressed = false;
   public shootPressed = false;
+  public hipfirePressed = false;
+  public hipfireHeld = false;
   public cancelAimPressed = false;
   public leftFireHeld = false;
   public parryPressed = false;
@@ -76,6 +78,7 @@ export class TouchControls {
   private crouchBtn!: HTMLButtonElement;
   private lightBtn!: HTMLButtonElement;
   private reloadBtn!: HTMLButtonElement;
+  private hipfireBtn!: HTMLButtonElement;
   private aimActionRow!: HTMLElement;
   private leftFireBtn!: HTMLButtonElement;
   private cancelAimBtn!: HTMLButtonElement;
@@ -112,16 +115,21 @@ export class TouchControls {
         </div>
 
         <div class="tc-combat-cluster">
-          <div id="tc-aim-pad" class="tc-stick-base tc-aim-base">
-            <span class="tc-aim-tag">AIM</span>
-            <div id="tc-aim-knob" class="tc-stick-knob tc-aim-knob">+</div>
+          <div class="tc-aim-col">
+            <div class="tc-aim-top-row">
+              <button id="tc-reload" class="tc-round-btn tc-sm" type="button">RLD</button>
+              <button id="tc-hipfire" class="tc-round-btn tc-sm tc-hipfire" type="button">FIRE</button>
+            </div>
+            <div id="tc-aim-pad" class="tc-stick-base tc-aim-base">
+              <span class="tc-aim-tag">AIM</span>
+              <div id="tc-aim-knob" class="tc-stick-knob tc-aim-knob">+</div>
+            </div>
           </div>
 
           <div class="tc-arc-col">
             <div class="tc-arc-top">
               <button id="tc-parry" class="tc-round-btn tc-md tc-parry" type="button">PARRY</button>
               <button id="tc-dodge" class="tc-round-btn tc-md tc-dodge" type="button">DODGE</button>
-              <button id="tc-reload" class="tc-round-btn tc-sm" type="button">RLD</button>
             </div>
             <button id="tc-atk" class="tc-round-btn tc-lg tc-atk" type="button">HIT</button>
           </div>
@@ -144,6 +152,7 @@ export class TouchControls {
     this.crouchBtn = this.container.querySelector('#tc-crouch')!;
     this.lightBtn = this.container.querySelector('#tc-light')!;
     this.reloadBtn = this.container.querySelector('#tc-reload')!;
+    this.hipfireBtn = this.container.querySelector('#tc-hipfire')!;
     this.aimActionRow = this.container.querySelector('#tc-aim-action-row')!;
     this.leftFireBtn = this.container.querySelector('#tc-left-fire')!;
     this.cancelAimBtn = this.container.querySelector('#tc-cancel-aim')!;
@@ -218,6 +227,22 @@ export class TouchControls {
     this.bindPressButton(this.reloadBtn, () => {
       this.reloadPressed = true;
     });
+    this.hipfireBtn.addEventListener('pointerdown', (e: PointerEvent) => {
+      e.preventDefault();
+      e.stopPropagation();
+      this.hipfireBtn.classList.add('pressed');
+      if (!this.aimActive) {
+        this.hipfireHeld = true;
+        this.hipfirePressed = true;
+      }
+    });
+    const endHipfire = (e: PointerEvent) => {
+      e.preventDefault();
+      this.hipfireHeld = false;
+      this.hipfireBtn.classList.remove('pressed');
+    };
+    this.hipfireBtn.addEventListener('pointerup', endHipfire);
+    this.hipfireBtn.addEventListener('pointercancel', endHipfire);
 
     // Holdable USE & FAST buttons
     this.useBtn.addEventListener('pointerdown', this.onUseDown);
@@ -471,12 +496,19 @@ export class TouchControls {
     // Parry alert glow when a zombie is winding up nearby
     this.parryBtn.classList.toggle('parry-alert', state.enemyWindingUpNearby);
 
-    // Reload button state
+    // Reload & Hipfire buttons above Aim pad (hipfire hidden while aiming)
     const lowAmmo = state.ammoInMag <= Math.ceil(state.magSize * 0.25) && state.ammoReserve > 0;
     const canReload = !state.isReloading && state.ammoInMag < state.magSize && state.ammoReserve > 0;
     this.reloadBtn.classList.toggle('low-ammo', lowAmmo && !state.isReloading);
     this.reloadBtn.classList.toggle('dim', !canReload);
     this.reloadBtn.textContent = state.isReloading ? '...' : 'RLD';
+
+    this.hipfireBtn.classList.toggle('hidden', this.aimActive);
+    this.hipfireBtn.classList.toggle('dim', state.isReloading || (state.ammoInMag <= 0 && state.ammoReserve <= 0));
+    if (this.aimActive) {
+      this.hipfireHeld = false;
+      this.hipfireBtn.classList.remove('pressed');
+    }
 
     // Contextual Exec / Stealth / Counter Finisher
     if (state.finisherKind) {
@@ -535,6 +567,7 @@ export class TouchControls {
   public clearFrame(): void {
     this.meleePressed = false;
     this.shootPressed = false;
+    this.hipfirePressed = false;
     this.cancelAimPressed = false;
     this.releaseAimAngle = null;
     this.parryPressed = false;
@@ -554,6 +587,7 @@ export class TouchControls {
     this.fastPointerId = null;
     this.interactHeld = false;
     this.fastInteractHeld = false;
+    this.hipfireHeld = false;
     this.container.querySelectorAll('.pressed').forEach((el) => el.classList.remove('pressed'));
     this.clearFrame();
   }

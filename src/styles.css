@@ -1516,6 +1516,28 @@ body.gamepad-mode .gamepad-only {
   pointer-events: none;
 }
 
+.tc-aim-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.tc-aim-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.tc-hipfire {
+  border-color: rgba(248, 113, 113, 0.78);
+  background: radial-gradient(circle at 35% 30%, rgba(220, 38, 38, 0.72), rgba(127, 29, 29, 0.88));
+  color: #fef2f2;
+  font-size: 9px;
+}
+
 .tc-aim-base {
   width: 86px;
   height: 86px;
@@ -2168,7 +2190,29 @@ body.touch-mode .tc-stick-knob {
   height: 44px;
 }
 
-body.touch-mode .tc-aim-base {
+body.touch-mode .tc-aim-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
+.tc-aim-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+.tc-hipfire {
+  border-color: rgba(248, 113, 113, 0.78);
+  background: radial-gradient(circle at 35% 30%, rgba(220, 38, 38, 0.72), rgba(127, 29, 29, 0.88));
+  color: #fef2f2;
+  font-size: 9px;
+}
+
+.tc-aim-base {
   width: 74px;
   height: 74px;
   opacity: 0.8;

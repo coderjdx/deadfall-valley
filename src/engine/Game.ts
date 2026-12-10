@@ -2043,6 +2043,25 @@ export class Game {
           y: p.pos.y + Math.sin(p.angle) * throwDist,
         };
         this.fireOrThrow(throwTarget, callbacks, shootableNpcs, damageMult);
+      } else if (
+        !p.isAiming &&
+        (tc.hipfirePressed || (Boolean(activeFirearm.autoFire) && tc.hipfireHeld)) &&
+        p.stunTimer <= 0
+      ) {
+        this.combat.performShoot(
+          p,
+          this.zombieAI.zombies,
+          this.world.plagueHearts,
+          this.solidSegments,
+          this.noise,
+          this.particles,
+          this.sound,
+          this.camera,
+          callbacks,
+          this.elapsedSeconds,
+          shootableNpcs,
+          damageMult,
+        );
       } else if (tc.meleePressed && p.stunTimer <= 0) {
         this.applyTouchMeleeAutoAim();
         this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);

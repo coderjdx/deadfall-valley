@@ -757,10 +757,10 @@ export class CombatSystem {
 
     const spread = player.isAiming
       ? rw.aimSpreadRad * Math.max(0.35, 1 - player.aimSteadyTimer * 0.7)
-      : rw.spreadRad;
+      : rw.spreadRad * 1.35;
     const headshotChance = player.isAiming
       ? Math.min(0.85, 0.22 + player.aimSteadyTimer * 0.48)
-      : 0.08;
+      : 0;
     const friendlyStruckThisShot = new Set<string>();
     const maxHits = 1 + (rw.pierce ?? 0);
     const baseKb = rw.knockback ?? 115;
