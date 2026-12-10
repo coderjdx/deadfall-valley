@@ -2806,8 +2806,7 @@ export class Game {
       ctx.restore();
     }
 
-    // 13.5 Rocks & Cylindrical Grain Silos (textured top-down sprites, viewport culled)
-    const boulderSpr = this.assets.getSprite('prop_boulder');
+    // 13.5 Cylindrical Farm Grain Silos (AI-painted top-down sprite, viewport culled)
     const siloSpr = this.assets.getSprite('prop_silo');
     for (const rk of this.world.rocks) {
       if (
@@ -2818,18 +2817,16 @@ export class Game {
       ) {
         continue;
       }
-      const isSilo = rk.kind === 'silo';
-      const spr = isSilo ? siloSpr : boulderSpr;
       ctx.save();
       ctx.translate(rk.pos.x, rk.pos.y);
       ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
       ctx.beginPath();
       ctx.arc(5, 6, rk.radius * 0.96, 0, Math.PI * 2);
       ctx.fill();
-      if (spr) {
+      if (siloSpr) {
         ctx.rotate(rk.angle ?? 0);
-        const s = rk.radius * (isSilo ? 2.18 : 2.25);
-        ctx.drawImage(spr, -s * 0.5, -s * 0.5, s, s);
+        const s = rk.radius * 2.18;
+        ctx.drawImage(siloSpr, -s * 0.5, -s * 0.5, s, s);
       } else {
         ctx.fillStyle = rk.color;
         ctx.strokeStyle = '#14171a';

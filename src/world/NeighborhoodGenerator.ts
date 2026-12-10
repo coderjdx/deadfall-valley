@@ -341,12 +341,11 @@ export function generateNeighborhood(): WorldData {
         { x: 7260, y: 5020 },
       ],
     },
-    // West Spine Street (x ~ 1120) connecting Ranger Start -> Suburbs -> Farmland
+    // West Spine Street (x = 1120) starting cleanly at North Highway T-junction -> Suburbs -> Farmland
     {
       kind: 'street',
       width: 102,
       points: [
-        { x: 760, y: 740 },
         { x: 1120, y: 1160 },
         { x: 1120, y: 2200 },
         { x: 1120, y: 3140 },
@@ -383,17 +382,25 @@ export function generateNeighborhood(): WorldData {
         { x: 8180, y: 6320 },
       ],
     },
-    // Pinewood Logging Dirt Trail (connects Ranger Station apron -> Cabin -> Fire Lookout -> North Highway)
+    // Pinewood Logging Dirt Trail (Ranger Station apron -> North Highway T-junction)
     {
       kind: 'dirt',
       width: 64,
       points: [
-        { x: 520, y: 740 },
-        { x: 920, y: 760 },
-        { x: 1120, y: 920 },
-        { x: 1860, y: 920 },
-        { x: 2440, y: 840 },
-        { x: 2940, y: 1180 },
+        { x: 700, y: 690 },
+        { x: 1120, y: 880 },
+        { x: 1120, y: 1160 },
+      ],
+    },
+    // Pinewood Fire Lookout Dirt Loop (branches at (1120, 880) -> Trapper Cabin -> Lookout -> North Highway)
+    {
+      kind: 'dirt',
+      width: 58,
+      points: [
+        { x: 1120, y: 880 },
+        { x: 1470, y: 840 },
+        { x: 2280, y: 840 },
+        { x: 2350, y: 1160 },
       ],
     },
     // Outer NE Freight Rail Corridor (runs completely outside Depot, Foundry & Hangar)
@@ -409,16 +416,15 @@ export function generateNeighborhood(): WorldData {
         { x: 9240, y: 4880 },
       ],
     },
-    // Flooded Marsh Timber Boardwalk linking Stilt Shacks safely past marsh ponds
+    // Flooded Marsh Timber Boardwalk linking Stilt Shacks cleanly north of South Rural Road
     {
       kind: 'boardwalk',
       width: 52,
       points: [
-        { x: 5560, y: 4760 },
-        { x: 5760, y: 4760 },
-        { x: 5980, y: 4960 },
-        { x: 6340, y: 4960 },
-        { x: 6680, y: 4760 },
+        { x: 5745, y: 4560 },
+        { x: 6060, y: 4720 },
+        { x: 6440, y: 4720 },
+        { x: 6715, y: 4660 },
       ],
     },
   ];
@@ -1419,32 +1425,14 @@ export function generateNeighborhood(): WorldData {
     },
   } as WorldData;
 
-  // Farm Grain Silos beside Redcrest Barn
+  // Farm Grain Silos beside Redcrest Barn (100% AI-painted prop_silo; cover elsewhere uses AI-painted trees & bushes)
   rocks.push(
     { pos: { x: 2820, y: 5160 }, radius: 44, color: '#94a3b8', kind: 'silo', angle: 0.2 },
     { pos: { x: 2930, y: 5160 }, radius: 44, color: '#94a3b8', kind: 'silo', angle: 1.9 },
   );
 
-  // Granite Boulders
-  for (let i = 0; i < 110; i++) {
-    const rx = 200 + rng() * (WORLD_WIDTH - 400);
-    const ry = 200 + rng() * (WORLD_HEIGHT - 400);
-    const inForest = rx < 4400 && ry < 2300;
-    if (!inForest && rng() > 0.35) continue;
-    const rad = 20 + rng() * 18;
-    if (!isClearPropPos(rx, ry, rad)) continue;
-    if (isPointInWater(dummyWaterCheckWorld, rx, ry, rad + 20)) continue;
-    rocks.push({
-      pos: { x: rx, y: ry },
-      radius: rad,
-      color: rng() < 0.5 ? '#525860' : '#63686f',
-      kind: 'boulder',
-      angle: rng() * Math.PI * 2,
-    });
-  }
-
-  // Trees
-  for (let i = 0; i < 270; i++) {
+  // Trees (dense AI-painted canopy cover in Pinewood Forest & Marsh)
+  for (let i = 0; i < 340; i++) {
     const tx = 140 + rng() * (WORLD_WIDTH - 280);
     const ty = 140 + rng() * (WORLD_HEIGHT - 280);
     const inForest = tx < 4500 && ty < 2250;
@@ -1469,7 +1457,7 @@ export function generateNeighborhood(): WorldData {
   }
 
   // Bushes
-  for (let i = 0; i < 165; i++) {
+  for (let i = 0; i < 210; i++) {
     const bx = 140 + rng() * (WORLD_WIDTH - 280);
     const by = 140 + rng() * (WORLD_HEIGHT - 280);
     const rad = 22 + rng() * 14;

@@ -104,7 +104,29 @@ for m in re.finditer(r"id:\s*'([^']+)'[\s\S]*?pos:\s*\{\s*x:\s*(\d+),\s*y:\s*(\d
         if bx - 24 <= vx <= bx + bw + 24 and by - 24 <= vy <= by + bh + 24:
             issues.append(f"VantagePoint {vid} overlaps {bid}")
 
-# 4. Character NPC spawns vs Buildings & Water
+# 4. Secondary path mid-crossings over paved roads
+def ccw(ax, ay, bx, by, cx, cy):
+    return (cy - ay) * (bx - ax) > (by - ay) * (cx - ax)
+
+def seg_intersect(ax, ay, bx, by, cx, cy, dx, dy):
+    return ccw(ax, ay, cx, cy, dx, dy) != ccw(bx, by, cx, cy, dx, dy) and ccw(ax, ay, bx, by, cx, cy) != ccw(ax, ay, bx, by, dx, dy)
+
+paved = [(pi, pts) for pi, (kind, _, pts) in enumerate(paths) if kind in ("highway", "street")]
+secondary = [(pi, kind, pts) for pi, (kind, _, pts) in enumerate(paths) if kind in ("dirt", "boardwalk", "rail")]
+for si, skind, spts in secondary:
+    for i in range(len(spts) - 1):
+        ax, ay = spts[i]
+        bx, by = spts[i + 1]
+        for hi, hpts in paved:
+            for j in range(len(hpts) - 1):
+                cx, cy = hpts[j]
+                dx, dy = hpts[j + 1]
+                # Allow clean endpoint junctions at road vertices
+                if seg_intersect(ax, ay, bx, by, cx, cy, dx, dy):
+                    if min(seg_dist(ax, ay, cx, cy, dx, dy), seg_dist(bx, by, cx, cy, dx, dy)) > 14:
+                        issues.append(f"Secondary {skind} #{si} crosses paved road #{hi} away from endpoint")
+
+# 5. Character NPC spawns vs Buildings & Water
 for m in re.finditer(r"id:\s*'(char_[^']+)'[\s\S]*?npcPos:\s*\{\s*x:\s*(\d+),\s*y:\s*(\d+)\s*\}", csrc):
     cid, nx, ny = m.group(1), int(m.group(2)), int(m.group(3))
     if in_water(nx, ny, 24):

@@ -83,7 +83,7 @@ export function resolveWaterAndRockCollisions(
   pos: Vec2,
   radius: number,
 ): void {
-  // Rocks & Silos circle collision
+  // Silo / solid circular structures
   for (const rock of world.rocks) {
     const dx = pos.x - rock.pos.x;
     const dy = pos.y - rock.pos.y;
@@ -178,7 +178,15 @@ function buildOrganicContour(
   ctx.closePath();
 }
 
-function traceSmoothPolyline(ctx: CanvasRenderingContext2D, points: Vec2[]): void {
+function tracePolyline(ctx: CanvasRenderingContext2D, points: Vec2[]): void {
+  ctx.beginPath();
+  ctx.moveTo(points[0].x, points[0].y);
+  for (let i = 1; i < points.length; i++) {
+    ctx.lineTo(points[i].x, points[i].y);
+  }
+}
+
+function traceSmoothRiver(ctx: CanvasRenderingContext2D, points: Vec2[]): void {
   ctx.beginPath();
   ctx.moveTo(points[0].x, points[0].y);
   for (let i = 1; i < points.length - 1; i++) {
@@ -205,7 +213,7 @@ function drawRailSleeperTies(ctx: CanvasRenderingContext2D, points: Vec2[], widt
   const tieStep = 26;
   const halfTie = width * 0.44;
   ctx.save();
-  ctx.strokeStyle = '#3f3024';
+  ctx.strokeStyle = '#3b2c20';
   ctx.lineWidth = 6;
   ctx.lineCap = 'butt';
   ctx.beginPath();
@@ -229,7 +237,6 @@ function drawRailSleeperTies(ctx: CanvasRenderingContext2D, points: Vec2[], widt
   }
   ctx.stroke();
 
-  // Twin parallel steel rails
   const gauge = width * 0.23;
   for (const offset of [-gauge, gauge]) {
     ctx.beginPath();
@@ -276,22 +283,24 @@ export function renderTerrainLayer(
   const pat = (key: TileKey, fallback: string): CanvasPattern | string =>
     (assets ? assets.getPattern(ctx, key) : null) ?? fallback;
 
-  const grassStyle = pat('grass', '#334029');
+  const grassStyle = pat('grass', '#1b261c');
   const forestStyle = pat('forest_floor', '#253420');
   const farmStyle = pat('farmland', '#4b4428');
   const concreteStyle = pat('industrial_concrete', '#45484c');
   const marshStyle = pat('marsh_mud', '#2c3c2f');
-  const dirtStyle = pat('dirt_road', '#6c583f');
-  const asphaltStyle = pat('asphalt', '#2b2f35');
+  const dirtStyle = pat('dirt_road', '#5a4a36');
+  const asphaltStyle = pat('asphalt', '#25292e');
   const waterStyle = pat('water', '#1d4554');
-  const bridgeWoodStyle = pat('bridge_wood', '#684e34');
-  const ballastStyle = pat('gravel_ballast', '#494744');
+  const bridgeWoodStyle = pat('bridge_wood', '#5c4630');
+  const ballastStyle = pat('gravel_ballast', '#3f3d3b');
+  const woodPat = assets ? assets.getPattern(ctx, 'wood_floor') : null;
+  const clinicPat = assets ? assets.getPattern(ctx, 'clinic_floor') : null;
 
-  // 1. Seamless grass terrain base across viewport
+  // 1. Base grass texture + original 6ac68de atmospheric darkening so foreground sprites pop
   ctx.fillStyle = grassStyle;
   ctx.fillRect(viewLeft, viewTop, viewW, viewH);
 
-  // 2. Organic multi-lobe biome ground patches with soft feathered texture transitions
+  // 2. Organic multi-lobe textured biome patches (blended softly onto grass)
   const biomeTileMap: Record<BiomePatch['kind'], CanvasPattern | string> = {
     forest: forestStyle,
     suburb: grassStyle,
@@ -304,7 +313,7 @@ export function renderTerrainLayer(
 
   for (let idx = 0; idx < world.biomePatches.length; idx++) {
     const bp = world.biomePatches[idx];
-    if (bp.kind === 'suburb') continue; // Suburbs sit naturally on base grass
+    if (bp.kind === 'suburb') continue;
     const bound = Math.max(bp.rx, bp.ry) * 1.25;
     if (bp.x + bound < vl || bp.x - bound > vr || bp.y + bound < vt || bp.y - bound > vb) continue;
 
@@ -326,7 +335,11 @@ export function renderTerrainLayer(
     ctx.restore();
   }
 
-  // 3. Textured Water Bodies (winding Deadfall River & organic marsh ponds with muddy banks)
+  // Subtle dark atmospheric tint matching 6ac68de mood over outdoor ground
+  ctx.fillStyle = 'rgba(10, 16, 12, 0.24)';
+  ctx.fillRect(viewLeft, viewTop, viewW, viewH);
+
+  // 3. Water Bodies (Deadfall River & organic marsh ponds)
   for (let wIdx = 0; wIdx < world.waterBodies.length; wIdx++) {
     const wb = world.waterBodies[wIdx];
     if (wb.kind === 'pond' && wb.points.length >= 1) {
@@ -338,7 +351,7 @@ export function renderTerrainLayer(
       ctx.save();
       ctx.translate(c.x, c.y);
       ctx.fillStyle = marshStyle;
-      ctx.globalAlpha = 0.85;
+      ctx.globalAlpha = 0.9;
       buildOrganicContour(ctx, rx + 18, ry + 18, wIdx * 2.1 + 1.3, 1, 22);
       ctx.fill();
 
@@ -346,7 +359,7 @@ export function renderTerrainLayer(
       ctx.fillStyle = waterStyle;
       buildOrganicContour(ctx, rx, ry, wIdx * 2.1 + 1.3, 1, 22);
       ctx.fill();
-      ctx.strokeStyle = 'rgba(15, 36, 46, 0.75)';
+      ctx.strokeStyle = 'rgba(12, 26, 34, 0.78)';
       ctx.lineWidth = 4;
       ctx.stroke();
       ctx.restore();
@@ -355,30 +368,21 @@ export function renderTerrainLayer(
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      traceSmoothPolyline(ctx, wb.points);
-      // Damp earthy mud riverbank
+      traceSmoothRiver(ctx, wb.points);
       ctx.strokeStyle = dirtStyle;
       ctx.lineWidth = w + 32;
       ctx.stroke();
-      // Deep bank shadow edge
-      ctx.strokeStyle = 'rgba(20, 32, 28, 0.65)';
+      ctx.strokeStyle = 'rgba(14, 24, 22, 0.65)';
       ctx.lineWidth = w + 10;
       ctx.stroke();
-      // Seamless flowing river water pattern
       ctx.strokeStyle = waterStyle;
       ctx.lineWidth = w;
       ctx.stroke();
-      // Subtle current highlight center
-      ctx.strokeStyle = 'rgba(130, 200, 220, 0.14)';
-      ctx.setLineDash([42, 54]);
-      ctx.lineWidth = w * 0.16;
-      ctx.stroke();
-      ctx.setLineDash([]);
       ctx.restore();
     }
   }
 
-  // 4. Dirt Trails & Railway Ballast (drawn BEFORE paved asphalt roads so highways cleanly overlap trails)
+  // 4. Dirt Trails & Railway Corridors (rendered BEFORE paved roads)
   for (const rp of world.roadPaths) {
     if (rp.points.length < 2) continue;
     if (rp.kind !== 'dirt' && rp.kind !== 'rail') continue;
@@ -387,9 +391,9 @@ export function renderTerrainLayer(
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    traceSmoothPolyline(ctx, rp.points);
+    tracePolyline(ctx, rp.points);
     if (rp.kind === 'rail') {
-      ctx.strokeStyle = 'rgba(32, 28, 24, 0.55)';
+      ctx.strokeStyle = 'rgba(20, 18, 16, 0.55)';
       ctx.lineWidth = rp.width + 12;
       ctx.stroke();
       ctx.strokeStyle = ballastStyle;
@@ -397,9 +401,9 @@ export function renderTerrainLayer(
       ctx.stroke();
       drawRailSleeperTies(ctx, rp.points, rp.width);
     } else {
-      ctx.globalAlpha = 0.42;
+      ctx.globalAlpha = 0.44;
       ctx.strokeStyle = dirtStyle;
-      ctx.lineWidth = rp.width + 16;
+      ctx.lineWidth = rp.width + 14;
       ctx.stroke();
       ctx.globalAlpha = 0.96;
       ctx.strokeStyle = dirtStyle;
@@ -409,14 +413,16 @@ export function renderTerrainLayer(
     ctx.restore();
   }
 
-  // 5. Concrete Aprons, Parking Lots & Sidewalks
-  ctx.fillStyle = concreteStyle;
+  // 5. Paved Concrete Parking Aprons & Sidewalks (drawn before asphalt surface joins neatly)
   for (const lot of world.parkingLots) {
     if (lot.x + lot.w < vl || lot.x > vr || lot.y + lot.h < vt || lot.y > vb) continue;
+    ctx.fillStyle = concreteStyle;
     ctx.fillRect(lot.x, lot.y, lot.w, lot.h);
-    ctx.strokeStyle = 'rgba(20, 23, 26, 0.55)';
+    ctx.fillStyle = 'rgba(12, 16, 20, 0.16)';
+    ctx.fillRect(lot.x, lot.y, lot.w, lot.h);
+    ctx.strokeStyle = 'rgba(12, 16, 20, 0.65)';
     ctx.lineWidth = 3;
-    ctx.strokeRect(lot.x + 1.5, lot.y + 1.5, lot.w - 3, lot.h - 3);
+    ctx.strokeRect(lot.x, lot.y, lot.w, lot.h);
   }
   for (const sw of world.sidewalks) {
     if (sw.x + sw.w < vl || sw.x > vr || sw.y + sw.h < vt || sw.y > vb) continue;
@@ -424,54 +430,70 @@ export function renderTerrainLayer(
     ctx.fillRect(sw.x, sw.y, sw.w, sw.h);
   }
 
-  // 6. Paved Asphalt Highways & Suburban Streets (seamless asphalt.png pattern)
-  for (const rp of world.roadPaths) {
-    if (rp.points.length < 2) continue;
-    if (rp.kind !== 'highway' && rp.kind !== 'street') continue;
-    if (!pathInViewport(rp, vl, vt, vr, vb)) continue;
+  // 6. Clean Multi-Pass Paved Roads (fuses intersections seamlessly with ZERO overlapping curbs)
+  const visiblePavedRoads = world.roadPaths.filter(
+    (rp) => rp.points.length >= 2 && (rp.kind === 'highway' || rp.kind === 'street') && pathInViewport(rp, vl, vt, vr, vb),
+  );
 
+  // Pass 6a: Curbs & concrete shoulders
+  if (visiblePavedRoads.length > 0) {
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    traceSmoothPolyline(ctx, rp.points);
-    // Gravel/concrete shoulder edge
-    ctx.strokeStyle = concreteStyle;
-    ctx.lineWidth = rp.width + 14;
-    ctx.stroke();
-    ctx.strokeStyle = 'rgba(18, 22, 26, 0.55)';
-    ctx.lineWidth = rp.width + 4;
-    ctx.stroke();
-    // Cracked asphalt pattern surface
-    ctx.strokeStyle = asphaltStyle;
-    ctx.lineWidth = rp.width;
-    ctx.stroke();
-
-    if (rp.kind === 'highway') {
-      ctx.setLineDash([28, 24]);
-      ctx.strokeStyle = 'rgba(224, 172, 42, 0.48)';
-      ctx.lineWidth = 3;
+    for (const rp of visiblePavedRoads) {
+      tracePolyline(ctx, rp.points);
+      ctx.strokeStyle = concreteStyle;
+      ctx.lineWidth = rp.width + 16;
       ctx.stroke();
-      ctx.setLineDash([]);
     }
+    for (const rp of visiblePavedRoads) {
+      tracePolyline(ctx, rp.points);
+      ctx.strokeStyle = 'rgba(10, 12, 16, 0.72)';
+      ctx.lineWidth = rp.width + 5;
+      ctx.stroke();
+    }
+    // Pass 6b: Unified textured asphalt fill across all paved roads
+    for (const rp of visiblePavedRoads) {
+      tracePolyline(ctx, rp.points);
+      ctx.strokeStyle = asphaltStyle;
+      ctx.lineWidth = rp.width;
+      ctx.stroke();
+    }
+    // Atmospheric asphalt darkening matching 6ac68de
+    for (const rp of visiblePavedRoads) {
+      tracePolyline(ctx, rp.points);
+      ctx.strokeStyle = 'rgba(14, 17, 22, 0.24)';
+      ctx.lineWidth = rp.width;
+      ctx.stroke();
+    }
+    // Pass 6c: Weathered highway centerlines (dashed yellow only on major E-W highways)
+    ctx.setLineDash([28, 22]);
+    ctx.strokeStyle = 'rgba(214, 168, 56, 0.42)';
+    ctx.lineWidth = 3;
+    for (const rp of visiblePavedRoads) {
+      if (rp.kind !== 'highway') continue;
+      tracePolyline(ctx, rp.points);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     ctx.restore();
   }
 
-  // Any legacy rect roads
-  ctx.fillStyle = asphaltStyle;
   for (const rd of world.roads) {
     if (rd.x + rd.w < vl || rd.x > vr || rd.y + rd.h < vt || rd.y > vb) continue;
+    ctx.fillStyle = asphaltStyle;
     ctx.fillRect(rd.x, rd.y, rd.w, rd.h);
   }
 
-  // 7. Timber Bridges & Marsh Boardwalks (ABOVE water & roads)
+  // 7. Timber Bridges & Marsh Boardwalks (drawn cleanly OVER water & road approaches)
   for (const rp of world.roadPaths) {
     if (rp.kind !== 'boardwalk' || rp.points.length < 2) continue;
     if (!pathInViewport(rp, vl, vt, vr, vb)) continue;
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    traceSmoothPolyline(ctx, rp.points);
-    ctx.strokeStyle = '#1b1612';
+    tracePolyline(ctx, rp.points);
+    ctx.strokeStyle = '#18130f';
     ctx.lineWidth = rp.width + 8;
     ctx.stroke();
     ctx.strokeStyle = bridgeWoodStyle;
@@ -487,16 +509,15 @@ export function renderTerrainLayer(
     ctx.fillRect(br.x - 4, br.y - 4, br.w + 8, br.h + 8);
     ctx.fillStyle = bridgeWoodStyle;
     ctx.fillRect(br.x, br.y, br.w, br.h);
-    // Plank cross-seams & timber railings
-    ctx.strokeStyle = 'rgba(24, 18, 12, 0.55)';
+    ctx.strokeStyle = 'rgba(18, 14, 10, 0.5)';
     ctx.lineWidth = 2;
-    for (let px = br.x + 18; px < br.x + br.w; px += 22) {
+    for (let px = br.x + 24; px < br.x + br.w; px += 28) {
       ctx.beginPath();
       ctx.moveTo(px, br.y + 8);
       ctx.lineTo(px, br.y + br.h - 8);
       ctx.stroke();
     }
-    ctx.fillStyle = '#3f3123';
+    ctx.fillStyle = '#3b2e22';
     ctx.strokeStyle = '#14171a';
     ctx.lineWidth = 2;
     ctx.fillRect(br.x, br.y, br.w, 9);
@@ -506,7 +527,43 @@ export function renderTerrainLayer(
     ctx.restore();
   }
 
-  // World perimeter warning line
+  // 8. Indoor Building Floors & Wall-Edge Ambient Occlusion (restored from 6ac68de)
+  for (const b of world.buildings) {
+    if (b.bounds.x + b.bounds.w < vl || b.bounds.x > vr || b.bounds.y + b.bounds.h < vt || b.bounds.y > vb) {
+      continue;
+    }
+    const useClinic =
+      b.kind === 'clinic' || b.kind === 'grocery' || b.kind === 'police' || b.kind === 'gas';
+    const useConcrete =
+      b.kind === 'warehouse' || b.kind === 'military' || b.kind === 'docks';
+    const floorStyle = useClinic
+      ? (clinicPat ?? b.floorColor)
+      : useConcrete
+        ? concreteStyle
+        : (woodPat ?? b.floorColor);
+
+    ctx.fillStyle = floorStyle;
+    ctx.fillRect(b.bounds.x, b.bounds.y, b.bounds.w, b.bounds.h);
+
+    ctx.fillStyle = b.kind === 'warehouse' ? 'rgba(42, 14, 18, 0.28)' : 'rgba(8, 12, 16, 0.18)';
+    ctx.fillRect(b.bounds.x, b.bounds.y, b.bounds.w, b.bounds.h);
+
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.38)';
+    ctx.lineWidth = 10;
+    ctx.strokeRect(b.bounds.x + 5, b.bounds.y + 5, b.bounds.w - 10, b.bounds.h - 10);
+  }
+
+  // 9. Wooden / Chainlink Fences (restored from 6ac68de, viewport culled)
+  for (const f of world.fences) {
+    if (f.x + f.w < vl || f.x > vr || f.y + f.h < vt || f.y > vb) continue;
+    ctx.fillStyle = '#524031';
+    ctx.fillRect(f.x, f.y, f.w, f.h);
+    ctx.strokeStyle = '#241b13';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(f.x, f.y, f.w, f.h);
+  }
+
+  // World boundary perimeter warning line
   ctx.strokeStyle = 'rgba(220, 38, 38, 0.72)';
   ctx.lineWidth = 5;
   ctx.strokeRect(8, 8, world.width - 16, world.height - 16);

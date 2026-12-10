@@ -76,7 +76,6 @@ export type SpriteKey =
   | 'bush'
   | 'crate_loot'
   | 'supply_locker'
-  | 'prop_boulder'
   | 'prop_silo';
 
 const ASSET_BASE = import.meta.env.BASE_URL;
@@ -159,7 +158,6 @@ const SPRITE_FILES: Record<SpriteKey, string> = {
   bush: `${ASSET_BASE}assets/sprites/bush.png`,
   crate_loot: `${ASSET_BASE}assets/sprites/crate_loot.png`,
   supply_locker: `${ASSET_BASE}assets/sprites/supply_locker.png`,
-  prop_boulder: `${ASSET_BASE}assets/sprites/prop_boulder.png`,
   prop_silo: `${ASSET_BASE}assets/sprites/prop_silo.png`,
 };
 
