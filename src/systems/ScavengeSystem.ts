@@ -398,7 +398,7 @@ export class ScavengeSystem {
       }
 
       if (container.searchProgress >= 1) {
-        this.completeSearch(container, containers, player, buildings, particles, sound);
+        this.completeSearch(container, containers, player, buildings, particles, sound, nowSeconds);
         onProgressChanged?.();
       }
     }
@@ -422,20 +422,23 @@ export class ScavengeSystem {
       msg = `EQUIPPED ${player.meleeWeapon.name.toUpperCase()}`;
     } else if (picked.kind === 'ranged' && picked.weaponId) {
       const w = cloneRanged(picked.weaponId);
+      if (typeof picked.ammoInMag === 'number') {
+        w.ammoInMag = Math.max(0, Math.min(w.magSize, picked.ammoInMag));
+      }
       if (w.slot === 'primary') {
         const prev = player.primaryWeapon;
         player.primaryWeapon = w;
         player.activeFirearmSlot = 'primary';
         player.reloadTimer = 0;
         if (prev) {
-          container.items.push({ kind: 'ranged', weaponId: prev.id, label: prev.name });
+          container.items.push({ kind: 'ranged', weaponId: prev.id, ammoInMag: prev.ammoInMag, label: prev.name });
         }
       } else {
         const prev = player.sidearmWeapon;
         player.sidearmWeapon = w;
         player.activeFirearmSlot = 'sidearm';
         player.reloadTimer = 0;
-        container.items.push({ kind: 'ranged', weaponId: prev.id, label: prev.name });
+        container.items.push({ kind: 'ranged', weaponId: prev.id, ammoInMag: prev.ammoInMag, label: prev.name });
       }
       msg = `EQUIPPED ${w.name.toUpperCase()}`;
     } else if (picked.kind === 'throwable' && picked.throwable) {
@@ -543,8 +546,10 @@ export class ScavengeSystem {
     buildings: Building[],
     particles: ParticleSystem,
     sound: SoundEngine,
+    nowSeconds: number,
   ): void {
     container.searched = true;
+    container.searchedAt = nowSeconds;
     container.searchProgress = 1;
 
     const lootMessages: string[] = [];
@@ -606,6 +611,9 @@ export class ScavengeSystem {
         }
       } else if (item.kind === 'ranged' && item.weaponId) {
         const w = cloneRanged(item.weaponId);
+        if (typeof item.ammoInMag === 'number') {
+          w.ammoInMag = Math.max(0, Math.min(w.magSize, item.ammoInMag));
+        }
         if (w.slot === 'primary' && !player.primaryWeapon) {
           player.primaryWeapon = w;
           player.activeFirearmSlot = 'primary';

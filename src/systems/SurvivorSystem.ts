@@ -1,5 +1,5 @@
 import type { SoundEngine } from '../audio/SoundEngine';
-import { cloneArmor, cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
+import { THROWABLE_META, cloneArmor, cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
 import { CHARACTER_ROSTER, cloneStats, getCharacterById } from '../data/characters';
 import type { Camera } from '../engine/Camera';
 import {
@@ -15,6 +15,8 @@ import type {
   Building,
   CharacterStats,
   CommunityState,
+  Container,
+  ContainerLootItem,
   Door,
   FirearmSlot,
   MeleeWeaponDef,
@@ -26,12 +28,13 @@ import type {
   Survivor,
   SurvivorFaction,
   SurvivorQuest,
+  ThrowableType,
   VantagePoint,
   Vec2,
   Zombie,
 } from '../types/game';
 import { isPointInWater, resolveWaterAndRockCollisions, type WorldData } from '../world/TileMap';
-import { applyPlayerDamage, interruptPlayerBandage } from './CombatSystem';
+import { applyPlayerDamage, interruptPlayerBandage, type CombatSystem } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
 import { isInPlayerView } from './ZombieAI';
@@ -75,6 +78,9 @@ export interface SavedNPCState {
   primaryWeapon?: RangedWeaponDef | null;
   sidearmWeapon?: RangedWeaponDef;
   activeFirearmSlot?: FirearmSlot;
+  ammoReserve?: number;
+  equippedThrowable?: ThrowableType | null;
+  throwableCount?: number;
   controlledByPlayer?: boolean;
   friendlyFireHits?: number;
   hostileToPlayer?: boolean;
@@ -174,6 +180,9 @@ export class SurvivorSystem {
         meleeId: starter.meleeId,
         primaryId: starter.primaryId,
         sidearmId: starter.sidearmId,
+        ammoReserve: starter.ammoReserve + 14,
+        throwable: starter.throwable,
+        throwableCount: starter.throwable ? 2 : 0,
         recruited: true,
         controlledByPlayer: true,
       }),
@@ -201,6 +210,9 @@ export class SurvivorSystem {
           meleeId: c.meleeId,
           primaryId: c.primaryId,
           sidearmId: c.sidearmId,
+          ammoReserve: c.ammoReserve + 14,
+          throwable: c.throwable,
+          throwableCount: c.throwable ? 2 : 0,
           questId: c.quest.id,
         });
       }),
@@ -485,6 +497,9 @@ export class SurvivorSystem {
     primaryId?: string | null;
     sidearmId?: string;
     rangedId?: string;
+    ammoReserve?: number;
+    throwable?: ThrowableType | null;
+    throwableCount?: number;
     recruited?: boolean;
     controlledByPlayer?: boolean;
     questId?: string;
@@ -555,6 +570,12 @@ export class SurvivorSystem {
       calloutTimer: 0,
       usingFirearm: cfg.isRanged,
       weaponsFreeTimer: 0,
+      ammoReserve: cfg.ammoReserve ?? 24,
+      reloadTimer: 0,
+      equippedThrowable: cfg.throwable ?? null,
+      throwableCount: cfg.throwable ? (cfg.throwableCount ?? 2) : 0,
+      throwCooldown: 0,
+      lootCooldown: 0,
     };
   }
 
@@ -903,6 +924,7 @@ export class SurvivorSystem {
     npc.followingPlayer = true;
     npc.homePos = { x: npc.pos.x, y: npc.pos.y };
     npc.hp = npc.maxHp;
+    this.syncNpcWeaponStats(npc);
     npc.calloutText = 'Right behind you!';
     npc.calloutTimer = 2.4;
     particles.addFloatingText(npc.pos, `${npc.name} JOINED!`, '#6ee7b7');
@@ -953,6 +975,8 @@ export class SurvivorSystem {
     callbacks: SurvivorCallbacks,
     world?: WorldData,
     playerInSmoke = false,
+    containers?: Container[],
+    combat?: CombatSystem,
   ): void {
     this.syncQuestProgress(player, vantagePoints, plagueHearts);
 
@@ -976,6 +1000,9 @@ export class SurvivorSystem {
       if (npc.muzzleFlashTimer > 0) npc.muzzleFlashTimer = Math.max(0, npc.muzzleFlashTimer - dt);
       if (npc.fireCooldown > 0) npc.fireCooldown = Math.max(0, npc.fireCooldown - dt);
       if (npc.staggerTimer > 0) npc.staggerTimer = Math.max(0, npc.staggerTimer - dt);
+      if ((npc.reloadTimer ?? 0) > 0) npc.reloadTimer = Math.max(0, (npc.reloadTimer ?? 0) - dt);
+      if ((npc.throwCooldown ?? 0) > 0) npc.throwCooldown = Math.max(0, (npc.throwCooldown ?? 0) - dt);
+      if ((npc.lootCooldown ?? 0) > 0) npc.lootCooldown = Math.max(0, (npc.lootCooldown ?? 0) - dt);
       if (npc.calloutTimer > 0) {
         npc.calloutTimer = Math.max(0, npc.calloutTimer - dt);
         if (npc.calloutTimer <= 0) npc.calloutText = undefined;
@@ -1033,13 +1060,26 @@ export class SurvivorSystem {
           npc.weaponsFreeTimer = 3.0;
         }
         allowFirearm =
-          playerUsedGunFirst ||
-          overwhelmed ||
-          targetedByJuggernaut ||
-          (npc.weaponsFreeTimer ?? 0) > 0;
+          this.companionHasUsableAmmo(npc) &&
+          (playerUsedGunFirst ||
+            overwhelmed ||
+            targetedByJuggernaut ||
+            (npc.weaponsFreeTimer ?? 0) > 0);
       }
       npc.usingFirearm = allowFirearm;
       const useFirearm = isCompanion ? allowFirearm : npc.isRanged;
+
+      if (
+        isCompanion &&
+        npc.followingPlayer &&
+        player.alive &&
+        combat &&
+        !npc.aimTargetPos
+      ) {
+        if (this.tryCompanionTacticalThrow(npc, player, zombies, plagueHearts, segments, combat, particles)) {
+          npc.fireCooldown = Math.max(npc.fireCooldown, 0.55);
+        }
+      }
 
       // Find nearest valid threat target
       let targetKind: 'player' | 'zombie' | 'npc' | null = null;
@@ -1140,8 +1180,31 @@ export class SurvivorSystem {
         continue;
       }
 
-      // Combat engagement vs patrol/follow movement
-      if (targetKind && targetPos) {
+      const scavengeMatch =
+        isCompanion &&
+        npc.followingPlayer &&
+        player.alive &&
+        containers &&
+        (npc.lootCooldown ?? 0) <= 0 &&
+        (npc.reloadTimer ?? 0) <= 0 &&
+        (!targetKind || bestDist > 165)
+          ? this.findBestLeftoverLoot(npc, player, containers, segments, nowSeconds)
+          : null;
+
+      // Leftover scavenging vs Combat engagement vs Patrol/follow movement
+      if (scavengeMatch) {
+        const dLoot = dist(npc.pos, scavengeMatch.container.pos);
+        if (dLoot <= 58) {
+          npc.vel.x *= Math.exp(-10 * dt);
+          npc.vel.y *= Math.exp(-10 * dt);
+          this.collectLeftoverLoot(npc, scavengeMatch, particles, sound);
+        } else {
+          const ang = this.steerAroundWater(npc, scavengeMatch.container.pos, world);
+          npc.angle = ang;
+          npc.vel.x = Math.cos(ang) * npc.speed;
+          npc.vel.y = Math.sin(ang) * npc.speed;
+        }
+      } else if (targetKind && targetPos) {
         const ang = Math.atan2(targetPos.y - npc.pos.y, targetPos.x - npc.pos.x);
         npc.angle = ang;
 
@@ -1151,14 +1214,15 @@ export class SurvivorSystem {
             npc.vel.x = -Math.cos(ang) * npc.speed * 0.6;
             npc.vel.y = -Math.sin(ang) * npc.speed * 0.6;
           } else if (bestDist > 260) {
-            npc.vel.x = Math.cos(ang) * npc.speed * 0.8;
-            npc.vel.y = Math.sin(ang) * npc.speed * 0.8;
+            const steerAng = this.steerAroundWater(npc, targetPos, world);
+            npc.vel.x = Math.cos(steerAng) * npc.speed * 0.8;
+            npc.vel.y = Math.sin(steerAng) * npc.speed * 0.8;
           } else {
             npc.vel.x *= Math.exp(-9 * dt);
             npc.vel.y *= Math.exp(-9 * dt);
           }
 
-          if (npc.fireCooldown <= 0) {
+          if (npc.fireCooldown <= 0 && (!isCompanion || (npc.reloadTimer ?? 0) <= 0)) {
             if (isHostile && targetKind === 'player') {
               npc.telegraphTimer = 0.58;
               npc.aimTargetPos = { x: targetPos.x, y: targetPos.y };
@@ -1187,7 +1251,7 @@ export class SurvivorSystem {
               }
               if (friendlyInLine) {
                 npc.fireCooldown = 0.22;
-              } else {
+              } else if (!isCompanion || this.prepareCompanionFirearm(npc)) {
                 this.fireNpcGun(
                   npc,
                   targetPos,
@@ -1209,8 +1273,9 @@ export class SurvivorSystem {
           // Melee engagement (e.g., stealth companions holding fire or melee-only survivors)
           const meleeReach = Math.max(40, Math.min(48, npc.meleeWeapon.range * 0.72));
           if (bestDist > meleeReach) {
-            npc.vel.x = Math.cos(ang) * npc.speed;
-            npc.vel.y = Math.sin(ang) * npc.speed;
+            const steerAng = this.steerAroundWater(npc, targetPos, world);
+            npc.vel.x = Math.cos(steerAng) * npc.speed;
+            npc.vel.y = Math.sin(steerAng) * npc.speed;
           } else {
             npc.vel.x *= Math.exp(-9 * dt);
             npc.vel.y *= Math.exp(-9 * dt);
@@ -1270,19 +1335,17 @@ export class SurvivorSystem {
           const slotIdx = followerSlotMap.get(npc.id) ?? 0;
           const totalFollowers = Math.max(1, activeFollowers.length);
           const slotAngle = player.angle + Math.PI + (slotIdx - (totalFollowers - 1) * 0.5) * 0.65;
-          const slotPos = {
-            x: Math.max(40, Math.min(worldW - 40, player.pos.x + Math.cos(slotAngle) * 68)),
-            y: Math.max(40, Math.min(worldH - 40, player.pos.y + Math.sin(slotAngle) * 68)),
-          };
+          const slotPos = this.findDryFollowSlot(npc, player, slotAngle, world, worldW, worldH);
           const followDist = dist(npc.pos, player.pos);
           const slotDist = dist(npc.pos, slotPos);
           if (followDist > 620) {
             npc.pos.x = slotPos.x;
             npc.pos.y = slotPos.y;
+            if (world) resolveWaterAndRockCollisions(world, npc.pos, npc.radius);
             npc.vel.x = 0;
             npc.vel.y = 0;
           } else if (slotDist > 26) {
-            const ang = Math.atan2(slotPos.y - npc.pos.y, slotPos.x - npc.pos.x);
+            const ang = this.steerAroundWater(npc, slotPos, world);
             npc.angle = ang;
             const spd = followDist > 180 ? npc.speed * 1.45 : npc.speed;
             npc.vel.x = Math.cos(ang) * spd;
@@ -1303,15 +1366,25 @@ export class SurvivorSystem {
                 npc.vel.x *= Math.exp(-10 * dt);
                 npc.vel.y *= Math.exp(-10 * dt);
               } else {
-                const a = Math.random() * Math.PI * 2;
-                const d = 420 + Math.random() * 580;
-                let tx = Math.max(180, Math.min(worldW - 180, npc.pos.x + Math.cos(a) * d));
-                let ty = Math.max(180, Math.min(worldH - 180, npc.pos.y + Math.sin(a) * d));
-                if (dist({ x: tx, y: ty }, { x: 295, y: 245 }) < 580) {
-                  tx = Math.min(worldW - 220, tx + 640);
-                  ty = Math.min(worldH - 220, ty + 640);
+                let pickedTarget: Vec2 | null = null;
+                for (let attempt = 0; attempt < 8; attempt++) {
+                  const a = Math.random() * Math.PI * 2;
+                  const d = 420 + Math.random() * 580;
+                  let tx = Math.max(180, Math.min(worldW - 180, npc.pos.x + Math.cos(a) * d));
+                  let ty = Math.max(180, Math.min(worldH - 180, npc.pos.y + Math.sin(a) * d));
+                  if (dist({ x: tx, y: ty }, { x: 295, y: 245 }) < 580) {
+                    tx = Math.min(worldW - 220, tx + 640);
+                    ty = Math.min(worldH - 220, ty + 640);
+                  }
+                  if (world && isPointInWater(world, tx, ty, 30)) continue;
+                  pickedTarget = { x: tx, y: ty };
+                  break;
                 }
-                npc.roamTarget = { x: tx, y: ty };
+                if (pickedTarget) {
+                  npc.roamTarget = pickedTarget;
+                } else {
+                  npc.roamWaitTimer = 1.0;
+                }
               }
             } else {
               const dTgt = dist(npc.pos, npc.roamTarget);
@@ -1319,7 +1392,7 @@ export class SurvivorSystem {
                 npc.roamTarget = null;
                 npc.roamWaitTimer = 2.0 + Math.random() * 2.4;
               } else {
-                const ang = Math.atan2(npc.roamTarget.y - npc.pos.y, npc.roamTarget.x - npc.pos.x);
+                const ang = this.steerAroundWater(npc, npc.roamTarget, world);
                 npc.angle = ang;
                 npc.vel.x = Math.cos(ang) * npc.speed * 0.62;
                 npc.vel.y = Math.sin(ang) * npc.speed * 0.62;
@@ -1334,7 +1407,7 @@ export class SurvivorSystem {
             };
             const dSlot = dist(npc.pos, slotPos);
             if (dSlot > 24) {
-              const ang = Math.atan2(slotPos.y - npc.pos.y, slotPos.x - npc.pos.x);
+              const ang = this.steerAroundWater(npc, slotPos, world);
               npc.angle = ang;
               npc.vel.x = Math.cos(ang) * npc.speed * 0.72;
               npc.vel.y = Math.sin(ang) * npc.speed * 0.72;
@@ -1347,7 +1420,7 @@ export class SurvivorSystem {
           const anchor = npc.homePos;
           const dHome = dist(npc.pos, anchor);
           if (dHome > 44) {
-            const ang = Math.atan2(anchor.y - npc.pos.y, anchor.x - npc.pos.x);
+            const ang = this.steerAroundWater(npc, anchor, world);
             npc.angle = ang;
             npc.vel.x = Math.cos(ang) * npc.speed * 0.72;
             npc.vel.y = Math.sin(ang) * npc.speed * 0.72;
@@ -1452,6 +1525,12 @@ export class SurvivorSystem {
     });
 
     const activeGun = getActiveFirearm(npc);
+    if (npc.faction === 'community' && npc.recruited) {
+      activeGun.ammoInMag = Math.max(0, activeGun.ammoInMag - 1);
+      if (activeGun.ammoInMag <= 0) {
+        this.prepareCompanionFirearm(npc);
+      }
+    }
     if (npc.visibleAlpha > 0.1 || dist(npc.pos, player.pos) < 550) {
       sound.playGunshot(activeGun.pellets > 1, Boolean(activeGun.suppressed));
     }
@@ -1492,6 +1571,583 @@ export class SurvivorSystem {
         this.handleNpcKilled(hitNpc, player, particles, sound, callbacks);
       }
     }
+  }
+
+  private syncNpcWeaponStats(npc: NPCSurvivor): void {
+    const activeGun = getActiveFirearm(npc);
+    npc.weaponName = activeGun.name;
+    npc.fireRange = Math.max(250, Math.min(540, Math.round(activeGun.range * 0.88)));
+    npc.damage = Math.max(
+      10,
+      Math.round(activeGun.damage * Math.max(1, activeGun.pellets * 0.55) * npc.stats.firearmDamageMult * 0.65),
+    );
+  }
+
+  private companionHasUsableAmmo(npc: NPCSurvivor): boolean {
+    if ((npc.ammoReserve ?? 0) > 0) return true;
+    if (npc.sidearmWeapon.ammoInMag > 0) return true;
+    return Boolean(npc.primaryWeapon && npc.primaryWeapon.ammoInMag > 0);
+  }
+
+  private prepareCompanionFirearm(npc: NPCSurvivor): boolean {
+    const active = getActiveFirearm(npc);
+    if (active.ammoInMag > 0) return true;
+
+    const reserve = npc.ammoReserve ?? 0;
+    if (reserve > 0) {
+      const need = Math.min(active.magSize, reserve);
+      active.ammoInMag = need;
+      npc.ammoReserve = reserve - need;
+      npc.reloadTimer = 1.25 / Math.max(0.5, npc.stats.reloadSpeedMult);
+      npc.calloutText = 'Reloading!';
+      npc.calloutTimer = 1.4;
+      return false;
+    }
+
+    const altSlot: FirearmSlot = npc.activeFirearmSlot === 'primary' ? 'sidearm' : 'primary';
+    const altGun = altSlot === 'primary' ? npc.primaryWeapon : npc.sidearmWeapon;
+    if (altGun && altGun.ammoInMag > 0) {
+      npc.activeFirearmSlot = altSlot;
+      this.syncNpcWeaponStats(npc);
+      npc.calloutText = 'Switching gun!';
+      npc.calloutTimer = 1.6;
+      return true;
+    }
+
+    if (!npc.calloutText) {
+      npc.calloutText = 'Out of ammo!';
+      npc.calloutTimer = 1.8;
+    }
+    return false;
+  }
+
+  private scoreMelee(w: MeleeWeaponDef): number {
+    return (
+      w.damage / Math.max(0.22, w.swingSpeed) +
+      (w.bleedDps ?? 0) * 1.4 +
+      (w.armorBreak ? 14 : 0) +
+      (w.stunBonus ?? 0) * 12 +
+      w.range * 0.15
+    );
+  }
+
+  private scoreRanged(w: RangedWeaponDef): number {
+    return (
+      ((w.damage * (w.pellets > 1 ? w.pellets * 0.55 : 1)) / Math.max(0.14, w.fireRate)) * 0.35 +
+      (w.pierce ?? 0) * 16 +
+      (w.armorBreak ? 28 : 0) +
+      (w.suppressed ? 10 : 0) +
+      w.range * 0.04
+    );
+  }
+
+  private scoreThrowable(t: ThrowableType): number {
+    switch (t) {
+      case 'frag_grenade':
+        return 5;
+      case 'pipe_bomb':
+        return 4.5;
+      case 'molotov':
+        return 4.5;
+      case 'flashbang':
+        return 3.5;
+      case 'smoke_bomb':
+        return 3;
+      case 'firecracker':
+        return 2;
+    }
+  }
+
+  private isCompanionSlotLowAmmo(npc: NPCSurvivor, slot: FirearmSlot): boolean {
+    const cur = slot === 'primary' ? npc.primaryWeapon : npc.sidearmWeapon;
+    if (!cur) return true;
+    const total = cur.ammoInMag + (npc.ammoReserve ?? 0);
+    return total <= Math.max(4, Math.ceil(cur.magSize * 0.35));
+  }
+
+  private findBestLeftoverLoot(
+    npc: NPCSurvivor,
+    player: Survivor,
+    containers: Container[],
+    segments: Segment[],
+    nowSeconds: number,
+  ): { container: Container; itemIndex: number; reason: string } | null {
+    let best: { container: Container; itemIndex: number; reason: string; score: number } | null = null;
+    const reserve = npc.ammoReserve ?? 0;
+
+    for (const c of containers) {
+      if (!c.searched || c.items.length === 0) continue;
+      const dNpc = dist(npc.pos, c.pos);
+      if (dNpc > 260) continue;
+      const dPlayer = dist(player.pos, c.pos);
+      if (dPlayer > 340) continue;
+      // Give the player a short window to swap leftovers before companions grab them
+      if (dPlayer < 78 && !(c.searchedAt !== undefined && nowSeconds - c.searchedAt >= 2.8)) continue;
+      if (!hasLineOfSight(npc.pos, c.pos, segments)) continue;
+
+      for (let i = 0; i < c.items.length; i++) {
+        const item = c.items[i];
+        let priority = 0;
+        let reason = '';
+
+        if (item.kind === 'ranged' && item.weaponId) {
+          const cand = cloneRanged(item.weaponId);
+          if (typeof item.ammoInMag === 'number') {
+            cand.ammoInMag = Math.max(0, Math.min(cand.magSize, item.ammoInMag));
+          }
+          if (cand.ammoInMag <= 0 && reserve <= 0) continue;
+          if (cand.slot === 'primary' && !npc.primaryWeapon) {
+            priority = 95;
+            reason = 'Grabbed primary!';
+          } else {
+            const cur = cand.slot === 'primary' ? npc.primaryWeapon : npc.sidearmWeapon;
+            if (cur) {
+              const upgrade =
+                this.scoreRanged(cand) > this.scoreRanged(cur) + 4 &&
+                (cand.ammoInMag > 0 || reserve > 0);
+              const lowAmmoSwap =
+                this.isCompanionSlotLowAmmo(npc, cand.slot) &&
+                cand.ammoInMag > cur.ammoInMag &&
+                cand.ammoInMag >= Math.max(3, Math.ceil(cand.magSize * 0.5));
+              if (lowAmmoSwap) {
+                priority = 90;
+                reason = 'Need loaded gun!';
+              } else if (upgrade) {
+                priority = 85;
+                reason = 'Better firearm!';
+              }
+            }
+          }
+        } else if (item.kind === 'ammo') {
+          if (reserve < 24) {
+            priority = 92;
+            reason = 'Grabbed ammo!';
+          }
+        } else if (item.kind === 'armor' && item.armorId) {
+          const cand = cloneArmor(item.armorId);
+          if (!npc.armor || cand.armor > npc.armor.armor + 2) {
+            priority = 80;
+            reason = 'Equipped armor!';
+          }
+        } else if (item.kind === 'throwable' && item.throwable) {
+          const count = npc.throwableCount ?? 0;
+          if (!npc.equippedThrowable || count <= 0) {
+            priority = 78;
+            reason = 'Grabbed throwables!';
+          } else if (npc.equippedThrowable === item.throwable && count < 4) {
+            priority = 70;
+            reason = 'Stocked throwables!';
+          } else if (
+            count <= 1 &&
+            this.scoreThrowable(item.throwable) > this.scoreThrowable(npc.equippedThrowable) + 0.8
+          ) {
+            priority = 65;
+            reason = 'Upgraded throwable!';
+          }
+        } else if (item.kind === 'melee' && item.weaponId) {
+          const cand = cloneMelee(item.weaponId);
+          if (this.scoreMelee(cand) > this.scoreMelee(npc.meleeWeapon) + 3) {
+            priority = 75;
+            reason = 'Better melee!';
+          }
+        }
+
+        if (priority <= 0) continue;
+        const score = priority - dNpc * 0.04;
+        if (!best || score > best.score) {
+          best = { container: c, itemIndex: i, reason, score };
+        }
+      }
+    }
+
+    return best ? { container: best.container, itemIndex: best.itemIndex, reason: best.reason } : null;
+  }
+
+  private collectLeftoverLoot(
+    npc: NPCSurvivor,
+    match: { container: Container; itemIndex: number; reason: string },
+    particles: ParticleSystem,
+    sound: SoundEngine,
+  ): void {
+    const [picked] = match.container.items.splice(match.itemIndex, 1);
+    if (!picked) return;
+
+    const pushBack: ContainerLootItem[] = [];
+    if (picked.kind === 'ranged' && picked.weaponId) {
+      const w = cloneRanged(picked.weaponId);
+      if (typeof picked.ammoInMag === 'number') {
+        w.ammoInMag = Math.max(0, Math.min(w.magSize, picked.ammoInMag));
+      }
+      if (w.slot === 'primary') {
+        const prev = npc.primaryWeapon;
+        npc.primaryWeapon = w;
+        if (w.ammoInMag > 0 || (npc.ammoReserve ?? 0) > 0) {
+          npc.activeFirearmSlot = 'primary';
+        }
+        if (prev) {
+          pushBack.push({ kind: 'ranged', weaponId: prev.id, ammoInMag: prev.ammoInMag, label: prev.name });
+        }
+      } else {
+        const prev = npc.sidearmWeapon;
+        npc.sidearmWeapon = w;
+        if (w.ammoInMag > 0 && (!npc.primaryWeapon || npc.primaryWeapon.ammoInMag <= 0)) {
+          npc.activeFirearmSlot = 'sidearm';
+        }
+        pushBack.push({ kind: 'ranged', weaponId: prev.id, ammoInMag: prev.ammoInMag, label: prev.name });
+      }
+      this.syncNpcWeaponStats(npc);
+    } else if (picked.kind === 'melee' && picked.weaponId) {
+      const prev = npc.meleeWeapon;
+      npc.meleeWeapon = cloneMelee(picked.weaponId);
+      pushBack.push({ kind: 'melee', weaponId: prev.id, label: prev.name });
+    } else if (picked.kind === 'armor' && picked.armorId) {
+      const prev = npc.armor;
+      npc.armor = cloneArmor(picked.armorId);
+      if (prev && prev.armor > 0) {
+        pushBack.push({ kind: 'armor', armorId: prev.id, label: prev.name });
+      }
+    } else if (picked.kind === 'ammo') {
+      const qty = Math.max(1, picked.count ?? 8);
+      npc.ammoReserve = (npc.ammoReserve ?? 0) + qty;
+    } else if (picked.kind === 'throwable' && picked.throwable) {
+      const qty = Math.max(1, picked.count ?? 1);
+      if (!npc.equippedThrowable || (npc.throwableCount ?? 0) <= 0) {
+        npc.equippedThrowable = picked.throwable;
+        npc.throwableCount = Math.min(4, qty);
+      } else if (npc.equippedThrowable === picked.throwable) {
+        npc.throwableCount = Math.min(4, (npc.throwableCount ?? 0) + qty);
+      } else {
+        const prev = npc.equippedThrowable;
+        const prevCount = npc.throwableCount ?? 0;
+        npc.equippedThrowable = picked.throwable;
+        npc.throwableCount = Math.min(4, qty);
+        if (prevCount > 0) {
+          pushBack.push({
+            kind: 'throwable',
+            throwable: prev,
+            count: prevCount,
+            label: `${THROWABLE_META[prev].name} x${prevCount}`,
+          });
+        }
+      }
+    }
+
+    for (const back of pushBack) {
+      match.container.items.push(back);
+    }
+
+    npc.lootCooldown = 2.6;
+    npc.calloutText = match.reason;
+    npc.calloutTimer = 2.0;
+    const shortName = npc.name.split(' ')[0].toUpperCase();
+    particles.addFloatingText(npc.pos, `${shortName} TOOK ${picked.label.toUpperCase()}`, '#93c5fd');
+    sound.playDeposit();
+  }
+
+  private tryCompanionTacticalThrow(
+    npc: NPCSurvivor,
+    player: Survivor,
+    zombies: Zombie[],
+    plagueHearts: PlagueHeart[],
+    segments: Segment[],
+    combat: CombatSystem,
+    particles: ParticleSystem,
+  ): boolean {
+    const tType = npc.equippedThrowable;
+    const count = npc.throwableCount ?? 0;
+    if (!tType || count <= 0 || (npc.throwCooldown ?? 0) > 0 || npc.staggerTimer > 0) {
+      return false;
+    }
+
+    // Respect stealth when player is crouching and combat is not yet loud/active
+    let combatLoud = !player.isCrouching;
+    if (!combatLoud) {
+      for (const z of zombies) {
+        if (z.hp <= 0) continue;
+        if (
+          (z.state === 'chase' || z.state === 'windup' || z.state === 'attack') &&
+          dist(z.pos, npc.pos) <= 240
+        ) {
+          combatLoud = true;
+          break;
+        }
+      }
+    }
+    if (!combatLoud) {
+      for (const other of this.npcs) {
+        if (!other.alive || !isNpcHostile(other)) continue;
+        if (
+          (other.telegraphTimer > 0 || other.muzzleFlashTimer > 0) &&
+          dist(other.pos, player.pos) <= 380
+        ) {
+          combatLoud = true;
+          break;
+        }
+      }
+    }
+    if (!combatLoud && tType !== 'smoke_bomb') return false;
+
+    const isClearOfFriendlies = (pos: Vec2, minDist: number): boolean => {
+      if (player.alive && dist(pos, player.pos) < minDist) return false;
+      for (const ally of this.npcs) {
+        if (!ally.alive || isNpcHostile(ally)) continue;
+        if (ally.faction === 'community' && dist(pos, ally.pos) < minDist) return false;
+      }
+      return true;
+    };
+
+    let targetPos: Vec2 | null = null;
+    let callout = '';
+
+    if (tType === 'smoke_bomb') {
+      const dPlayer = dist(npc.pos, player.pos);
+      if (dPlayer <= 240 && !combat.isPointInSmoke(player.pos)) {
+        let hostileAiming = false;
+        for (const h of this.npcs) {
+          if (!h.alive || !isNpcHostile(h)) continue;
+          if (
+            dist(h.pos, player.pos) <= 380 &&
+            (h.telegraphTimer > 0 || hasLineOfSight(h.pos, player.pos, segments))
+          ) {
+            hostileAiming = true;
+            break;
+          }
+        }
+        let closeAggro = 0;
+        for (const z of zombies) {
+          if (z.hp > 0 && (z.state === 'chase' || z.state === 'windup' || z.state === 'attack') && dist(z.pos, player.pos) <= 240) {
+            closeAggro += 1;
+          }
+        }
+        const hurtEmergency = (player.hp < player.maxHp * 0.45 || npc.hp < npc.maxHp * 0.45) && closeAggro >= 2;
+        if (hostileAiming || hurtEmergency) {
+          targetPos = { x: player.pos.x, y: player.pos.y };
+          callout = 'Popping smoke!';
+        }
+      }
+    } else if (tType === 'frag_grenade' || tType === 'pipe_bomb' || tType === 'molotov') {
+      const safeDist = tType === 'molotov' ? 135 : 185;
+      const minRange = tType === 'molotov' ? 120 : 145;
+      const maxRange = 320;
+      const clusterRadius = tType === 'molotov' ? 78 : 95;
+      const minCluster = tType === 'molotov' ? 2 : 3;
+
+      for (const z of zombies) {
+        if (z.hp <= 0 || z.type !== 'juggernaut') continue;
+        const d = dist(npc.pos, z.pos);
+        if (d >= minRange && d <= maxRange && isClearOfFriendlies(z.pos, safeDist) && hasLineOfSight(npc.pos, z.pos, segments)) {
+          targetPos = { x: z.pos.x, y: z.pos.y };
+          callout = tType === 'frag_grenade' ? 'Frag on Juggernaut!' : tType === 'pipe_bomb' ? 'Pipe bomb out!' : 'Burn the Jugg!';
+          break;
+        }
+      }
+      if (!targetPos) {
+        for (const ph of plagueHearts) {
+          if (ph.destroyed) continue;
+          const d = dist(npc.pos, ph.pos);
+          if (d >= minRange && d <= maxRange && isClearOfFriendlies(ph.pos, safeDist) && hasLineOfSight(npc.pos, ph.pos, segments)) {
+            targetPos = { x: ph.pos.x, y: ph.pos.y };
+            callout = tType === 'molotov' ? 'Torching Plague Heart!' : 'Blasting Plague Heart!';
+            break;
+          }
+        }
+      }
+      if (!targetPos) {
+        for (const z of zombies) {
+          if (z.hp <= 0 || z.state === 'executed') continue;
+          const d = dist(npc.pos, z.pos);
+          if (d < minRange || d > maxRange) continue;
+          let countNear = 0;
+          let sumX = 0;
+          let sumY = 0;
+          for (const z2 of zombies) {
+            if (z2.hp > 0 && dist(z2.pos, z.pos) <= clusterRadius) {
+              countNear += 1;
+              sumX += z2.pos.x;
+              sumY += z2.pos.y;
+            }
+          }
+          if (countNear >= minCluster) {
+            const center = { x: sumX / countNear, y: sumY / countNear };
+            if (isClearOfFriendlies(center, safeDist) && hasLineOfSight(npc.pos, center, segments)) {
+              targetPos = center;
+              callout = tType === 'frag_grenade' ? 'Frag out!' : tType === 'pipe_bomb' ? 'Pipe bomb out!' : 'Molotov out!';
+              break;
+            }
+          }
+        }
+      }
+      if (!targetPos) {
+        for (const h of this.npcs) {
+          if (!h.alive || !isNpcHostile(h)) continue;
+          const d = dist(npc.pos, h.pos);
+          if (d < minRange || d > maxRange) continue;
+          let countNear = 0;
+          for (const h2 of this.npcs) {
+            if (h2.alive && isNpcHostile(h2) && dist(h2.pos, h.pos) <= 95) countNear += 1;
+          }
+          if (countNear >= 2 && isClearOfFriendlies(h.pos, safeDist) && hasLineOfSight(npc.pos, h.pos, segments)) {
+            targetPos = { x: h.pos.x, y: h.pos.y };
+            callout = tType === 'molotov' ? 'Flushing hostiles!' : 'Frag on hostiles!';
+            break;
+          }
+        }
+      }
+    } else if (tType === 'flashbang') {
+      for (const z of zombies) {
+        if (z.hp <= 0 || z.state === 'staggered' || z.state === 'downed') continue;
+        const d = dist(npc.pos, z.pos);
+        if (
+          ((z.type === 'feral' && d >= 80 && d <= 260) ||
+            (z.type === 'juggernaut' && z.isChargingWindup && d >= 90 && d <= 280)) &&
+          hasLineOfSight(npc.pos, z.pos, segments)
+        ) {
+          targetPos = { x: z.pos.x, y: z.pos.y };
+          callout = 'Flash out!';
+          break;
+        }
+      }
+      if (!targetPos) {
+        for (const h of this.npcs) {
+          if (!h.alive || !isNpcHostile(h)) continue;
+          const d = dist(npc.pos, h.pos);
+          if (d <= 290 && hasLineOfSight(npc.pos, h.pos, segments)) {
+            targetPos = { x: h.pos.x, y: h.pos.y };
+            callout = 'Blinding hostiles!';
+            break;
+          }
+        }
+      }
+      if (!targetPos) {
+        let clusterRef: Zombie | null = null;
+        let closeAggro = 0;
+        for (const z of zombies) {
+          if (z.hp > 0 && (z.state === 'chase' || z.state === 'windup' || z.state === 'attack') && dist(z.pos, player.pos) <= 185) {
+            closeAggro += 1;
+            if (!clusterRef && dist(npc.pos, z.pos) <= 280 && hasLineOfSight(npc.pos, z.pos, segments)) {
+              clusterRef = z;
+            }
+          }
+        }
+        if (closeAggro >= 3 && clusterRef) {
+          targetPos = { x: clusterRef.pos.x, y: clusterRef.pos.y };
+          callout = 'Flash out!';
+        }
+      }
+    } else if (tType === 'firecracker') {
+      let closingCount = 0;
+      let tooClose = false;
+      let avgX = 0;
+      let avgY = 0;
+      for (const z of zombies) {
+        if (z.hp <= 0) continue;
+        const d = dist(z.pos, player.pos);
+        if (d <= 55) tooClose = true;
+        if (d <= 280) {
+          closingCount += 1;
+          avgX += z.pos.x;
+          avgY += z.pos.y;
+        }
+      }
+      if (closingCount >= 4 && !tooClose) {
+        const cx = avgX / closingCount;
+        const cy = avgY / closingCount;
+        const baseAng = Math.atan2(cy - player.pos.y, cx - player.pos.x);
+        for (const offset of [1.1, -1.1, 0]) {
+          const throwAng = baseAng + offset;
+          const rayClear = raycastDistance(npc.pos, throwAng, 225, segments);
+          if (rayClear >= 170) {
+            targetPos = {
+              x: npc.pos.x + Math.cos(throwAng) * Math.min(210, rayClear - 15),
+              y: npc.pos.y + Math.sin(throwAng) * Math.min(210, rayClear - 15),
+            };
+            callout = 'Drawing them off!';
+            break;
+          }
+        }
+      }
+    }
+
+    if (!targetPos) return false;
+    combat.throwThrowableFrom(npc.pos, targetPos, tType, segments, 330);
+    npc.throwableCount = count - 1;
+    if (npc.throwableCount <= 0) {
+      npc.equippedThrowable = null;
+    }
+    npc.throwCooldown = 9.5;
+    npc.angle = Math.atan2(targetPos.y - npc.pos.y, targetPos.x - npc.pos.x);
+    npc.calloutText = callout || `Throwing ${THROWABLE_META[tType].short}!`;
+    npc.calloutTimer = 2.0;
+    const shortName = npc.name.split(' ')[0].toUpperCase();
+    particles.addFloatingText(npc.pos, `${shortName}: ${npc.calloutText.toUpperCase()}`, '#f59e0b');
+    return true;
+  }
+
+  private findDryFollowSlot(
+    npc: NPCSurvivor,
+    player: Survivor,
+    slotAngle: number,
+    world: WorldData | undefined,
+    worldW: number,
+    worldH: number,
+  ): Vec2 {
+    const offsets = [0, 0.55, -0.55, 1.15, -1.15, 1.85, -1.85, Math.PI];
+    for (const off of offsets) {
+      const a = slotAngle + off;
+      const cx = Math.max(40, Math.min(worldW - 40, player.pos.x + Math.cos(a) * 68));
+      const cy = Math.max(40, Math.min(worldH - 40, player.pos.y + Math.sin(a) * 68));
+      if (!world || !isPointInWater(world, cx, cy, npc.radius + 4)) {
+        return { x: cx, y: cy };
+      }
+    }
+    return { x: player.pos.x, y: player.pos.y };
+  }
+
+  private steerAroundWater(npc: NPCSurvivor, desiredPos: Vec2, world?: WorldData): number {
+    const baseAng = Math.atan2(desiredPos.y - npc.pos.y, desiredPos.x - npc.pos.x);
+    if (!world) return baseAng;
+
+    const hitsWaterAlong = (ang: number, d1 = 32, d2 = 58): boolean => {
+      const p1x = npc.pos.x + Math.cos(ang) * d1;
+      const p1y = npc.pos.y + Math.sin(ang) * d1;
+      if (isPointInWater(world, p1x, p1y, npc.radius + 2)) return true;
+      const p2x = npc.pos.x + Math.cos(ang) * d2;
+      const p2y = npc.pos.y + Math.sin(ang) * d2;
+      return isPointInWater(world, p2x, p2y, npc.radius + 2);
+    };
+
+    if (!hitsWaterAlong(baseAng)) return baseAng;
+
+    const curDist = dist(npc.pos, desiredPos);
+    let bestBridge: Vec2 | null = null;
+    let bestBridgeScore = Infinity;
+    for (const br of world.bridges) {
+      const bx = br.x + br.w * 0.5;
+      const by = br.y + br.h * 0.5;
+      const dNpcBr = dist(npc.pos, { x: bx, y: by });
+      if (dNpcBr <= 24 || dNpcBr > 620) continue;
+      const dBrTarget = dist({ x: bx, y: by }, desiredPos);
+      if (dBrTarget >= curDist + 140) continue;
+      const score = dNpcBr + dBrTarget * 0.7;
+      if (score < bestBridgeScore) {
+        bestBridgeScore = score;
+        bestBridge = { x: bx, y: by };
+      }
+    }
+    if (bestBridge) {
+      const bAng = Math.atan2(bestBridge.y - npc.pos.y, bestBridge.x - npc.pos.x);
+      if (!hitsWaterAlong(bAng, 28, 48)) return bAng;
+    }
+
+    for (const off of [0.55, -0.55, 1.05, -1.05, 1.55, -1.55, 2.05, -2.05]) {
+      const candAng = baseAng + off;
+      const px = npc.pos.x + Math.cos(candAng) * 36;
+      const py = npc.pos.y + Math.sin(candAng) * 36;
+      if (!isPointInWater(world, px, py, npc.radius + 2)) {
+        return candAng;
+      }
+    }
+    return baseAng;
   }
 
   private moveNpcSubstepped(
@@ -1559,6 +2215,9 @@ export class SurvivorSystem {
         primaryWeapon: n.primaryWeapon ? { ...n.primaryWeapon } : null,
         sidearmWeapon: { ...n.sidearmWeapon },
         activeFirearmSlot: n.activeFirearmSlot,
+        ammoReserve: n.ammoReserve ?? 24,
+        equippedThrowable: n.equippedThrowable ?? null,
+        throwableCount: n.throwableCount ?? 0,
         controlledByPlayer: Boolean(n.controlledByPlayer),
         friendlyFireHits: n.friendlyFireHits ?? 0,
         hostileToPlayer: Boolean(n.hostileToPlayer),
@@ -1611,7 +2270,15 @@ export class SurvivorSystem {
         if (s.activeFirearmSlot) {
           npc.activeFirearmSlot = s.activeFirearmSlot;
         }
-        npc.weaponName = getActiveFirearm(npc).name;
+        if (typeof s.ammoReserve === 'number') {
+          npc.ammoReserve = Math.max(0, s.ammoReserve);
+        }
+        if (s.equippedThrowable !== undefined) {
+          npc.equippedThrowable = s.equippedThrowable;
+        }
+        if (typeof s.throwableCount === 'number') {
+          npc.throwableCount = Math.max(0, s.throwableCount);
+        }
         npc.controlledByPlayer = Boolean(s.controlledByPlayer);
         npc.friendlyFireHits = Math.max(0, Number(s.friendlyFireHits) || 0);
         npc.hostileToPlayer = Boolean(s.hostileToPlayer);
@@ -1619,6 +2286,11 @@ export class SurvivorSystem {
         npc.recruited = Boolean(s.recruited);
         npc.followingPlayer = Boolean(s.followingPlayer);
         npc.alive = Boolean(s.alive) && npc.hp > 0;
+        if (npc.faction === 'community' && npc.recruited) {
+          this.syncNpcWeaponStats(npc);
+        } else {
+          npc.weaponName = npc.isRanged ? getActiveFirearm(npc).name : npc.meleeWeapon.name;
+        }
       }
       for (const s of savedNpcs) {
         if (!s.isRoamer || this.npcs.some((n) => n.id === s.id)) continue;

@@ -79,6 +79,7 @@ export class TouchControls {
   private lightBtn!: HTMLButtonElement;
   private reloadBtn!: HTMLButtonElement;
   private hipfireBtn!: HTMLButtonElement;
+  private aimTopRow!: HTMLElement;
   private aimActionRow!: HTMLElement;
   private leftFireBtn!: HTMLButtonElement;
   private cancelAimBtn!: HTMLButtonElement;
@@ -153,6 +154,7 @@ export class TouchControls {
     this.lightBtn = this.container.querySelector('#tc-light')!;
     this.reloadBtn = this.container.querySelector('#tc-reload')!;
     this.hipfireBtn = this.container.querySelector('#tc-hipfire')!;
+    this.aimTopRow = this.container.querySelector('.tc-aim-top-row')!;
     this.aimActionRow = this.container.querySelector('#tc-aim-action-row')!;
     this.leftFireBtn = this.container.querySelector('#tc-left-fire')!;
     this.cancelAimBtn = this.container.querySelector('#tc-cancel-aim')!;
@@ -225,7 +227,7 @@ export class TouchControls {
       this.flashlightPressed = true;
     });
     this.bindPressButton(this.reloadBtn, () => {
-      this.reloadPressed = true;
+      if (!this.aimActive) this.reloadPressed = true;
     });
     this.hipfireBtn.addEventListener('pointerdown', (e: PointerEvent) => {
       e.preventDefault();
@@ -496,18 +498,19 @@ export class TouchControls {
     // Parry alert glow when a zombie is winding up nearby
     this.parryBtn.classList.toggle('parry-alert', state.enemyWindingUpNearby);
 
-    // Reload & Hipfire buttons above Aim pad (hipfire hidden while aiming)
+    // Reload & Hipfire buttons above Aim pad (both hidden while aiming)
     const lowAmmo = state.ammoInMag <= Math.ceil(state.magSize * 0.25) && state.ammoReserve > 0;
     const canReload = !state.isReloading && state.ammoInMag < state.magSize && state.ammoReserve > 0;
+    this.aimTopRow.classList.toggle('aim-hidden', this.aimActive);
     this.reloadBtn.classList.toggle('low-ammo', lowAmmo && !state.isReloading);
     this.reloadBtn.classList.toggle('dim', !canReload);
     this.reloadBtn.textContent = state.isReloading ? '...' : 'RLD';
 
-    this.hipfireBtn.classList.toggle('hidden', this.aimActive);
     this.hipfireBtn.classList.toggle('dim', state.isReloading || (state.ammoInMag <= 0 && state.ammoReserve <= 0));
     if (this.aimActive) {
       this.hipfireHeld = false;
       this.hipfireBtn.classList.remove('pressed');
+      this.reloadBtn.classList.remove('pressed');
     }
 
     // Contextual Exec / Stealth / Counter Finisher

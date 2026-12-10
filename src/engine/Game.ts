@@ -1492,6 +1492,10 @@ export class Game {
         },
         onSpawnNpcLoot: (npc) => this.spawnNpcLootDrop(npc),
       },
+      this.world,
+      playerInSmoke,
+      this.world.containers,
+      this.combat,
     );
 
     this.tickExtractionZone(dt);

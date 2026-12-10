@@ -20,6 +20,7 @@ import type {
   Segment,
   SmokeCloud,
   Survivor,
+  ThrowableType,
   Vec2,
   Zombie,
 } from '../types/game';
@@ -1095,6 +1096,52 @@ export class CombatSystem {
     }
   }
 
+  public throwThrowableFrom(
+    origin: Vec2,
+    targetWorld: Vec2,
+    throwType: ThrowableType,
+    segments: Segment[] = [],
+    maxThrow = 340,
+  ): boolean {
+    const dx = targetWorld.x - origin.x;
+    const dy = targetWorld.y - origin.y;
+    const d = Math.hypot(dx, dy);
+    let clampedD = Math.min(maxThrow, Math.max(40, d));
+    const a = Math.atan2(dy, dx);
+    if (segments.length > 0) {
+      const hitDist = raycastDistance(origin, a, clampedD + 8, segments);
+      if (hitDist < clampedD + 8) {
+        clampedD = Math.max(12, hitDist - 12);
+      }
+    }
+    const dest = {
+      x: origin.x + Math.cos(a) * clampedD,
+      y: origin.y + Math.sin(a) * clampedD,
+    };
+
+    const flight = 0.32 + (clampedD / maxThrow) * 0.22;
+    this.projectiles.push({
+      id: this.nextId++,
+      pos: { x: origin.x, y: origin.y },
+      prevPos: { x: origin.x, y: origin.y },
+      vel: {
+        x: (dest.x - origin.x) / flight,
+        y: (dest.y - origin.y) / flight,
+      },
+      damage: 0,
+      headshotChance: 0,
+      headshotMult: 1,
+      rangeRemaining: 0,
+      alive: true,
+      isThrowable: true,
+      throwType,
+      targetPos: dest,
+      flightTime: 0,
+      maxFlightTime: flight,
+    });
+    return true;
+  }
+
   public throwSelectedItem(
     player: Survivor,
     targetWorld: Vec2,
@@ -1114,44 +1161,7 @@ export class CombatSystem {
       player.equippedThrowable = null;
       player.throwableSelected = false;
     }
-    const dx = targetWorld.x - player.pos.x;
-    const dy = targetWorld.y - player.pos.y;
-    const maxThrow = 340;
-    const d = Math.hypot(dx, dy);
-    let clampedD = Math.min(maxThrow, Math.max(40, d));
-    const a = Math.atan2(dy, dx);
-    if (segments.length > 0) {
-      const hitDist = raycastDistance(player.pos, a, clampedD + 8, segments);
-      if (hitDist < clampedD + 8) {
-        clampedD = Math.max(12, hitDist - 12);
-      }
-    }
-    const dest = {
-      x: player.pos.x + Math.cos(a) * clampedD,
-      y: player.pos.y + Math.sin(a) * clampedD,
-    };
-
-    const flight = 0.32 + (clampedD / maxThrow) * 0.22;
-    this.projectiles.push({
-      id: this.nextId++,
-      pos: { x: player.pos.x, y: player.pos.y },
-      prevPos: { x: player.pos.x, y: player.pos.y },
-      vel: {
-        x: (dest.x - player.pos.x) / flight,
-        y: (dest.y - player.pos.y) / flight,
-      },
-      damage: 0,
-      headshotChance: 0,
-      headshotMult: 1,
-      rangeRemaining: 0,
-      alive: true,
-      isThrowable: true,
-      throwType: slot,
-      targetPos: dest,
-      flightTime: 0,
-      maxFlightTime: flight,
-    });
-    return true;
+    return this.throwThrowableFrom(player.pos, targetWorld, slot, segments, 340);
   }
 
   public triggerBloaterPop(

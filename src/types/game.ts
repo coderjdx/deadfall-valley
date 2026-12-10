@@ -298,6 +298,7 @@ export interface ContainerLootItem {
   count?: number;
   weaponId?: string;
   armorId?: string;
+  ammoInMag?: number;
   label: string;
 }
 
@@ -309,6 +310,7 @@ export interface Container {
   size: Vec2;
   lootKind: ContainerLootKind;
   searched: boolean;
+  searchedAt?: number;
   searchProgress: number; // 0..1
   crashed: boolean;
   items: ContainerLootItem[];
@@ -665,4 +667,10 @@ export interface NPCSurvivor {
   calloutTimer: number;
   usingFirearm?: boolean;
   weaponsFreeTimer?: number;
+  ammoReserve?: number;
+  reloadTimer?: number;
+  equippedThrowable?: ThrowableType | null;
+  throwableCount?: number;
+  throwCooldown?: number;
+  lootCooldown?: number;
 }
