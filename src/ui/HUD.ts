@@ -39,7 +39,6 @@ export interface HUDActions {
   onOpenMenu: () => void;
   onOpenMap: () => void;
   onUseHealSlot: () => void;
-  onUseStaminaSlot: () => void;
   onSelectThrowableSlot: () => void;
   onSelectFirearmSlot: (slot: FirearmSlot) => void;
 }
@@ -88,7 +87,6 @@ export class HUD {
   private eqMeleeEl!: HTMLElement;
   private eqThrowBtn!: HTMLButtonElement;
   private eqHealBtn!: HTMLButtonElement;
-  private eqStamBtn!: HTMLButtonElement;
   private reloadBanner!: HTMLElement;
   private comboMeter!: HTMLElement;
   private controlsMiniEl!: HTMLElement;
@@ -213,7 +211,6 @@ export class HUD {
             <div id="eq-melee" class="eq-slot eq-melee"></div>
             <button id="eq-throwable" class="eq-slot eq-item" type="button"></button>
             <button id="eq-heal" class="eq-slot eq-item eq-heal" type="button"></button>
-            <button id="eq-stamina" class="eq-slot eq-item eq-stam" type="button"></button>
           </div>
         </div>
 
@@ -411,7 +408,6 @@ export class HUD {
     this.eqMeleeEl = this.root.querySelector('#eq-melee')!;
     this.eqThrowBtn = this.root.querySelector('#eq-throwable')!;
     this.eqHealBtn = this.root.querySelector('#eq-heal')!;
-    this.eqStamBtn = this.root.querySelector('#eq-stamina')!;
     this.reloadBanner = this.root.querySelector('#reload-banner')!;
     this.comboMeter = this.root.querySelector('#combo-meter')!;
     this.controlsMiniEl = this.root.querySelector('.controls-mini')!;
@@ -435,7 +431,6 @@ export class HUD {
     this.bindFastTap(this.eqSidearmBtn, () => this.actions.onSelectFirearmSlot('sidearm'));
     this.bindFastTap(this.eqThrowBtn, () => this.actions.onSelectThrowableSlot());
     this.bindFastTap(this.eqHealBtn, () => this.actions.onUseHealSlot());
-    this.bindFastTap(this.eqStamBtn, () => this.actions.onUseStaminaSlot());
 
     this.loadGameBtn.addEventListener('click', () => {
       this.resetMenuConfirms();
@@ -800,7 +795,10 @@ export class HUD {
       this.evacEl.textContent = 'EVAC READY!';
       this.evacEl.classList.add('cleared');
     } else if (ez.state === 'holding') {
-      this.evacEl.textContent = `HOLD: ${Math.ceil(ez.holdTimer)}s`;
+      const rem = Math.max(0, Math.ceil(ez.holdTimer));
+      const mins = Math.floor(rem / 60);
+      const secs = rem % 60;
+      this.evacEl.textContent = `HOLD ${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
       this.evacEl.classList.remove('cleared');
     } else {
       const ns = evacDy > 140 ? 'S' : evacDy < -140 ? 'N' : '';
@@ -985,17 +983,6 @@ export class HUD {
       </div>
       <strong class="eq-name">${player.bandageTimer > 0 ? 'Using...' : healName}</strong>
       <small class="eq-sub">${healCount > 0 ? 'Tap to Heal' : 'Empty'}</small>
-    `;
-
-    const stamCount = player.consumables.snacks;
-    this.eqStamBtn.classList.toggle('empty', stamCount <= 0);
-    this.eqStamBtn.innerHTML = `
-      <div class="eq-top">
-        <span class="eq-badge">6 • [2]</span>
-        <span class="eq-count">x${stamCount}</span>
-      </div>
-      <strong class="eq-name">Snacks</strong>
-      <small class="eq-sub">${stamCount > 0 ? 'Tap Stamina' : 'Empty'}</small>
     `;
 
     this.renderMinimap(world, fog, player, zombies, npcs, plagueHearts, timeSeconds);

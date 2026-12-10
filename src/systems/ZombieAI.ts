@@ -20,6 +20,7 @@ import type {
   Zombie,
   ZombieType,
 } from '../types/game';
+import { isPointInWater, resolveWaterAndRockCollisions, type WorldData } from '../world/TileMap';
 import type { CombatSystem } from './CombatSystem';
 import { applyPlayerDamage, interruptPlayerBandage } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
@@ -27,6 +28,7 @@ import type { ParticleSystem } from './ParticleSystem';
 
 export interface SavedZombie {
   type: ZombieType;
+  variant?: number;
   pos: Vec2;
   homePos: Vec2;
   angle: number;
@@ -55,24 +57,40 @@ interface AreaZone {
 }
 
 const AREA_ZONES: AreaZone[] = [
-  { id: 'zone_valley_mart', center: { x: 440, y: 980 }, radius: 220, baseCount: 4, specials: ['screamer'] },
-  { id: 'zone_oakwood_ave', center: { x: 820, y: 1140 }, radius: 240, baseCount: 5, specials: ['walker'] },
-  { id: 'zone_pine_clinic', center: { x: 1240, y: 620 }, radius: 220, baseCount: 4, specials: ['spitter'] },
-  { id: 'zone_millers_hw', center: { x: 1720, y: 760 }, radius: 210, baseCount: 4, specials: ['screamer'] },
-  { id: 'zone_maple_redstar', center: { x: 1580, y: 1340 }, radius: 260, baseCount: 5, specials: ['bloater', 'cinder'] },
-  { id: 'zone_sheriff_hwy9', center: { x: 2440, y: 1340 }, radius: 250, baseCount: 5, specials: ['bloater', 'spitter'] },
-  { id: 'zone_old_mill', center: { x: 2660, y: 590 }, radius: 260, baseCount: 6, specials: ['feral', 'juggernaut', 'plague'] },
-  { id: 'zone_timberline', center: { x: 3320, y: 660 }, radius: 230, baseCount: 4, specials: ['screamer', 'stalker'] },
-  { id: 'zone_cedar_auto', center: { x: 3880, y: 680 }, radius: 240, baseCount: 5, specials: ['bloater', 'cinder'] },
-  { id: 'zone_riverside_pharm', center: { x: 3940, y: 1380 }, radius: 240, baseCount: 5, specials: ['spitter', 'stalker'] },
-  { id: 'zone_ranger_sw', center: { x: 460, y: 1980 }, radius: 240, baseCount: 4, specials: ['stalker'] },
-  { id: 'zone_elmwood_sw', center: { x: 450, y: 2660 }, radius: 250, baseCount: 5, specials: ['spitter', 'cinder'] },
-  { id: 'zone_stjude_south', center: { x: 1440, y: 2700 }, radius: 250, baseCount: 5, specials: ['plague', 'screamer'] },
-  { id: 'zone_south_mast', center: { x: 1940, y: 2560 }, radius: 230, baseCount: 4, specials: ['feral', 'cinder'] },
-  { id: 'zone_gun_pawn', center: { x: 2650, y: 2660 }, radius: 250, baseCount: 6, specials: ['juggernaut', 'plague'] },
-  { id: 'zone_south_diner', center: { x: 3120, y: 2680 }, radius: 240, baseCount: 5, specials: ['bloater', 'spitter'] },
-  { id: 'zone_harbor_depot', center: { x: 3960, y: 2680 }, radius: 260, baseCount: 6, specials: ['feral', 'juggernaut', 'cinder'] },
-  { id: 'zone_evac_approach', center: { x: 4340, y: 3260 }, radius: 240, baseCount: 5, specials: ['stalker', 'spitter', 'plague'] },
+  // NW Pinewood Forest & Cedar Ridge
+  { id: 'zone_trapper_cabin', center: { x: 1320, y: 860 }, radius: 240, baseCount: 4, specials: ['walker'] },
+  { id: 'zone_pinecrest_lodge', center: { x: 1960, y: 1680 }, radius: 260, baseCount: 5, specials: ['stalker', 'spitter'] },
+  { id: 'zone_timberline_lookout', center: { x: 2560, y: 780 }, radius: 250, baseCount: 4, specials: ['screamer', 'stalker'] },
+  { id: 'zone_cedar_store', center: { x: 3620, y: 1080 }, radius: 260, baseCount: 5, specials: ['bloater', 'cinder'] },
+  { id: 'zone_bridgehead_n', center: { x: 4280, y: 1260 }, radius: 240, baseCount: 5, specials: ['spitter', 'feral'] },
+  // West-Central Oakwood Suburbs
+  { id: 'zone_valley_mart', center: { x: 820, y: 2420 }, radius: 260, baseCount: 5, specials: ['screamer'] },
+  { id: 'zone_elm_st', center: { x: 1520, y: 2740 }, radius: 250, baseCount: 5, specials: ['walker', 'spitter'] },
+  { id: 'zone_oakwood_clinic', center: { x: 2560, y: 2460 }, radius: 260, baseCount: 5, specials: ['plague', 'bloater'] },
+  { id: 'zone_brenner_hw', center: { x: 1840, y: 3880 }, radius: 250, baseCount: 5, specials: ['cinder', 'screamer'] },
+  { id: 'zone_maple_culdesac', center: { x: 3000, y: 3860 }, radius: 270, baseCount: 6, specials: ['feral', 'plague'] },
+  { id: 'zone_westgate_pd', center: { x: 3740, y: 3360 }, radius: 260, baseCount: 6, specials: ['spitter', 'cinder'] },
+  // SW Miller Farmland & Silos
+  { id: 'zone_miller_house', center: { x: 1580, y: 4820 }, radius: 260, baseCount: 5, specials: ['walker', 'screamer'] },
+  { id: 'zone_redcrest_barn', center: { x: 2480, y: 5560 }, radius: 280, baseCount: 6, specials: ['juggernaut', 'plague'] },
+  { id: 'zone_tractor_shed', center: { x: 1120, y: 6260 }, radius: 250, baseCount: 5, specials: ['bloater', 'stalker'] },
+  { id: 'zone_route9_diner', center: { x: 3020, y: 5620 }, radius: 260, baseCount: 5, specials: ['spitter', 'cinder'] },
+  { id: 'zone_stjude_chapel', center: { x: 3680, y: 5880 }, radius: 260, baseCount: 5, specials: ['plague', 'feral'] },
+  // NE Industrial Rail Yard & Old Mill
+  { id: 'zone_lumber_mill', center: { x: 5860, y: 1320 }, radius: 270, baseCount: 6, specials: ['stalker', 'screamer'] },
+  { id: 'zone_freight_depot', center: { x: 6920, y: 1120 }, radius: 280, baseCount: 6, specials: ['cinder', 'bloater'] },
+  { id: 'zone_guard_post', center: { x: 6760, y: 2040 }, radius: 260, baseCount: 5, specials: ['feral', 'spitter'] },
+  { id: 'zone_ironworks_foundry', center: { x: 8140, y: 1680 }, radius: 290, baseCount: 7, specials: ['juggernaut', 'plague', 'cinder'] },
+  { id: 'zone_repair_hangar', center: { x: 8620, y: 2880 }, radius: 270, baseCount: 6, specials: ['feral', 'stalker'] },
+  // South-Central Flooded Marsh
+  { id: 'zone_marsh_triage', center: { x: 6360, y: 3560 }, radius: 250, baseCount: 5, specials: ['spitter', 'bloater'] },
+  { id: 'zone_stilt_shack', center: { x: 5440, y: 4220 }, radius: 250, baseCount: 5, specials: ['stalker', 'cinder'] },
+  { id: 'zone_marsh_cache', center: { x: 6880, y: 5120 }, radius: 260, baseCount: 5, specials: ['plague', 'spitter'] },
+  // SE Military Quarantine & Southport Harbor
+  { id: 'zone_fob_alpha', center: { x: 7580, y: 3960 }, radius: 270, baseCount: 6, specials: ['feral', 'cinder'] },
+  { id: 'zone_containment_lab', center: { x: 7660, y: 5760 }, radius: 290, baseCount: 7, specials: ['juggernaut', 'plague', 'spitter'] },
+  { id: 'zone_southport_armory', center: { x: 8880, y: 5580 }, radius: 280, baseCount: 6, specials: ['feral', 'cinder'] },
+  { id: 'zone_harbor_approach', center: { x: 8220, y: 6520 }, radius: 270, baseCount: 6, specials: ['stalker', 'spitter', 'plague'] },
 ];
 
 export class ZombieAI {
@@ -88,58 +106,92 @@ export class ZombieAI {
     this.hordeRoutes = {};
     this.nextHordeId = 1;
 
-    // Plague Heart guards + sparse outer scouts (>540px from startSpawn; POIs arrive via off-screen area pre-spawns)
+    // Plague Heart guards + sparse outer forest scouts (>680px from startSpawn)
     const spawns: Array<{ x: number; y: number; type: ZombieType; guard?: boolean }> = [
-      // Outer avenue scouts (well outside starting screen)
-      { x: 960, y: 1020, type: 'walker' },
-      { x: 910, y: 1180, type: 'walker' },
-      { x: 1120, y: 980, type: 'walker' },
+      { x: 1220, y: 980, type: 'walker' },
+      { x: 1080, y: 1260, type: 'walker' },
+      { x: 1390, y: 1120, type: 'walker' },
 
-      // Old Mill Plague Heart Guards (North Mid-East)
-      { x: 2610, y: 520, type: 'plague', guard: true },
-      { x: 2760, y: 480, type: 'plague', guard: true },
-      { x: 2690, y: 370, type: 'plague', guard: true },
-      { x: 2830, y: 610, type: 'plague', guard: true },
+      // Maple Residence Plague Heart Guards (Oakwood Suburbs)
+      { x: 2940, y: 3820, type: 'plague', guard: true },
+      { x: 3120, y: 3820, type: 'plague', guard: true },
+      { x: 3200, y: 3640, type: 'plague', guard: true },
 
-      // Harbor Freight Depot Plague Heart Guards (SE)
-      { x: 4010, y: 2810, type: 'plague', guard: true },
-      { x: 4160, y: 2770, type: 'plague', guard: true },
-      { x: 4090, y: 2660, type: 'plague', guard: true },
-      { x: 4220, y: 2910, type: 'plague', guard: true },
+      // Redcrest Barn Plague Heart Guards (Miller Farmland)
+      { x: 2380, y: 5520, type: 'plague', guard: true },
+      { x: 2560, y: 5520, type: 'plague', guard: true },
+      { x: 2740, y: 5340, type: 'plague', guard: true },
+
+      // Ironworks Foundry Plague Heart Guards (Industrial)
+      { x: 8060, y: 1620, type: 'plague', guard: true },
+      { x: 8220, y: 1620, type: 'plague', guard: true },
+      { x: 7780, y: 1360, type: 'plague', guard: true },
+
+      // Bio-Containment Lab Plague Heart Guards (Quarantine)
+      { x: 7580, y: 5680, type: 'plague', guard: true },
+      { x: 7740, y: 5680, type: 'plague', guard: true },
+      { x: 7940, y: 5480, type: 'plague', guard: true },
     ];
 
     for (const s of spawns) {
-      if (dist(s, startSpawn) < 540) continue;
+      if (dist(s, startSpawn) < 680) continue;
       this.zombies.push(this.createZombie(s.x, s.y, s.type, Boolean(s.guard)));
     }
 
-    // Seed 3 initial off-screen roaming hordes patrolling valley corridors
+    // Seed 6 initial roaming hordes patrolling roads & open corridors across the 9600x7200 valley
     this.seedHordePack(
       [
-        { x: 1140, y: 1580 },
-        { x: 2135, y: 1580 },
-        { x: 2135, y: 2140 },
-        { x: 1140, y: 2140 },
+        { x: 1480, y: 1240 },
+        { x: 2780, y: 1120 },
+        { x: 2780, y: 1960 },
+        { x: 1480, y: 1960 },
       ],
       ['walker', 'walker', 'walker', 'plague', 'cinder'],
     );
     this.seedHordePack(
       [
-        { x: 3480, y: 1055 },
-        { x: 2220, y: 1055 },
-        { x: 2220, y: 440 },
-        { x: 3480, y: 440 },
+        { x: 1180, y: 3040 },
+        { x: 2980, y: 3120 },
+        { x: 3960, y: 3340 },
+        { x: 2420, y: 3260 },
       ],
       ['walker', 'walker', 'walker', 'stalker', 'spitter'],
     );
     this.seedHordePack(
       [
-        { x: 1380, y: 2320 },
-        { x: 2880, y: 2320 },
-        { x: 2880, y: 2960 },
-        { x: 1380, y: 2960 },
+        { x: 1860, y: 5520 },
+        { x: 3420, y: 5580 },
+        { x: 3420, y: 4920 },
+        { x: 1860, y: 4920 },
       ],
       ['walker', 'walker', 'walker', 'plague', 'juggernaut'],
+    );
+    this.seedHordePack(
+      [
+        { x: 6180, y: 1460 },
+        { x: 7560, y: 1480 },
+        { x: 7560, y: 2340 },
+        { x: 6180, y: 2340 },
+      ],
+      ['walker', 'walker', 'feral', 'cinder', 'spitter'],
+    );
+    this.seedHordePack(
+      [
+        { x: 5980, y: 3440 },
+        { x: 7160, y: 3820 },
+        { x: 7160, y: 4620 },
+        { x: 5980, y: 3920 },
+      ],
+      ['walker', 'walker', 'walker', 'stalker', 'bloater'],
+    );
+    this.seedHordePack(
+      [
+        { x: 7980, y: 4920 },
+        { x: 8620, y: 5760 },
+        { x: 8160, y: 6120 },
+        { x: 7920, y: 5360 },
+      ],
+      ['walker', 'walker', 'plague', 'feral', 'juggernaut'],
     );
   }
 
@@ -176,6 +228,7 @@ export class ZombieAI {
       if (z.hp <= 0 || z.state === 'executed') continue;
       out.push({
         type: z.type,
+        variant: z.variant ?? 0,
         pos: { x: Math.round(z.pos.x * 10) / 10, y: Math.round(z.pos.y * 10) / 10 },
         homePos: { x: Math.round(z.homePos.x), y: Math.round(z.homePos.y) },
         angle: Math.round(z.angle * 1000) / 1000,
@@ -195,6 +248,7 @@ export class ZombieAI {
     for (const s of saved) {
       if (!s || !s.pos || !s.homePos) continue;
       const z = this.createZombie(s.pos.x, s.pos.y, s.type, Boolean(s.isPlagueGuard));
+      if (typeof s.variant === 'number') z.variant = s.variant;
       z.maxHp = Math.max(1, s.maxHp || z.maxHp);
       z.hp = Math.max(1, Math.min(z.maxHp, s.hp || z.maxHp));
       z.angle = typeof s.angle === 'number' ? s.angle : z.angle;
@@ -204,12 +258,12 @@ export class ZombieAI {
         this.hordeRoutes[z.hordeId] = {
           waypoints: [
             { x: z.homePos.x, y: z.homePos.y },
-            { x: Math.max(200, Math.min(4600, z.homePos.x + 560)), y: z.homePos.y },
+            { x: Math.max(200, Math.min(9400, z.homePos.x + 560)), y: z.homePos.y },
             {
-              x: Math.max(200, Math.min(4600, z.homePos.x + 560)),
-              y: Math.max(200, Math.min(3400, z.homePos.y + 480)),
+              x: Math.max(200, Math.min(9400, z.homePos.x + 560)),
+              y: Math.max(200, Math.min(7000, z.homePos.y + 480)),
             },
-            { x: z.homePos.x, y: Math.max(200, Math.min(3400, z.homePos.y + 480)) },
+            { x: z.homePos.x, y: Math.max(200, Math.min(7000, z.homePos.y + 480)) },
           ],
           idx: 1,
         };
@@ -241,6 +295,7 @@ export class ZombieAI {
     return {
       id: `z_${this.nextId++}`,
       type,
+      variant: type === 'walker' ? Math.floor(Math.random() * 4) : 0,
       state: 'wander',
       pos: { x, y },
       vel: { x: 0, y: 0 },
@@ -329,6 +384,7 @@ export class ZombieAI {
     startSpawn: Vec2,
     preferAngle?: number,
     camera?: Camera,
+    world?: WorldData,
   ): Vec2 | null {
     for (let attempt = 0; attempt < 24; attempt++) {
       const a =
@@ -342,6 +398,7 @@ export class ZombieAI {
 
       if (dist(candidate, startSpawn) < 420) continue;
       if (camera && isInPlayerView(candidate, camera, 125)) continue;
+      if (world && isPointInWater(world, x, y, 28)) continue;
 
       let blocked = false;
       for (const b of buildings) {
@@ -404,17 +461,18 @@ export class ZombieAI {
     startSpawn: Vec2,
     worldW: number,
     worldH: number,
+    world?: WorldData,
   ): void {
     if (!player.alive) return;
     const aliveZombies = this.zombies.filter((z) => z.hp > 0 && z.state !== 'executed');
-    const maxWorldZombies = 85 + companionCount * 8;
+    const maxWorldZombies = 130 + companionCount * 10;
     if (aliveZombies.length >= maxWorldZombies) return;
 
     for (const zone of AREA_ZONES) {
       if (this.spawnedZones.has(zone.id)) continue;
       if (this.zombies.length >= maxWorldZombies) break;
       const d = dist(player.pos, zone.center);
-      if (d > 1550) continue;
+      if (d > 1650) continue;
       if (isInPlayerView(zone.center, camera, 140)) continue;
 
       const total = Math.min(
@@ -443,6 +501,7 @@ export class ZombieAI {
           startSpawn,
           undefined,
           camera,
+          world,
         );
         if (!pos) continue;
         this.zombies.push(this.createZombie(pos.x, pos.y, type, false));
@@ -454,11 +513,11 @@ export class ZombieAI {
       }
     }
 
-    // Keep up to 2 active roaming hordes off-screen across major avenues
+    // Keep up to 3 active roaming hordes off-screen across the valley
     const activeHordes = new Set(
       aliveZombies.map((z) => z.hordeId).filter((id): id is string => Boolean(id)),
     );
-    if (activeHordes.size < 2 && this.zombies.length <= maxWorldZombies - 6) {
+    if (activeHordes.size < 3 && this.zombies.length <= maxWorldZombies - 6) {
       const anchor = this.findOpenSpawnPos(
         player.pos,
         Math.max(880, Math.hypot(camera.width, camera.height) * 0.56 + 140),
@@ -471,13 +530,14 @@ export class ZombieAI {
         startSpawn,
         undefined,
         camera,
+        world,
       );
       if (anchor) {
         const specialPool: ZombieType[] = ['spitter', 'stalker', 'cinder', 'feral'];
         const sp = specialPool[Math.floor(Math.random() * specialPool.length)];
         const dest: Vec2 = {
-          x: Math.max(220, Math.min(worldW - 220, anchor.x + (Math.random() - 0.5) * 900)),
-          y: Math.max(220, Math.min(worldH - 220, anchor.y + (Math.random() - 0.5) * 900)),
+          x: Math.max(240, Math.min(worldW - 240, anchor.x + (Math.random() - 0.5) * 1100)),
+          y: Math.max(240, Math.min(worldH - 240, anchor.y + (Math.random() - 0.5) * 1100)),
         };
         const hordeId = `horde_${this.nextHordeId++}`;
         this.hordeRoutes[hordeId] = { waypoints: [anchor, dest], idx: 1 };
@@ -495,6 +555,7 @@ export class ZombieAI {
             startSpawn,
             undefined,
             camera,
+            world,
           );
           if (!p) continue;
           const z = this.createZombie(p.x, p.y, t, false);
@@ -512,25 +573,24 @@ export class ZombieAI {
     waveIndex: number,
     companionCount = 0,
     camera?: Camera,
+    world?: WorldData,
   ): void {
-    const count = 4 + Math.min(2, Math.max(0, waveIndex - 1)) + Math.min(3, companionCount);
+    const count = 4 + Math.min(3, Math.floor(waveIndex * 0.6)) + Math.min(3, companionCount);
     const minR = camera
-      ? Math.max(580, Math.hypot(camera.width, camera.height) * 0.55 + 120)
-      : 480;
+      ? Math.max(660, Math.hypot(camera.width, camera.height) * 0.55 + 140)
+      : 540;
     for (let i = 0; i < count; i++) {
       const t = count > 1 ? i / (count - 1) : 0.5;
-      // Approach cleanly from west/north open approaches toward the SE helipad, strictly off-screen
+      // Approach from West/NW/North open Quarantine approaches toward Southport Helipad, strictly off-screen & dry land
       let sx = center.x;
       let sy = center.y;
       let valid = false;
-      for (let attempt = 0; attempt < 18; attempt++) {
-        const a = Math.PI * (0.72 + t * 0.76) + (Math.random() - 0.5) * 0.25 + attempt * 0.12;
-        const r = minR + Math.random() * 140;
-        sx = Math.max(60, Math.min(worldW - 60, center.x + Math.cos(a) * r));
-        sy = Math.max(60, Math.min(worldH - 60, center.y + Math.sin(a) * r));
-        if (sx >= 3790 && sx <= 4350 && sy >= 2570 && sy <= 3070) {
-          sy = 3135;
-        }
+      for (let attempt = 0; attempt < 24; attempt++) {
+        const a = Math.PI * (0.86 + t * 0.62) + (Math.random() - 0.5) * 0.28 + attempt * 0.14;
+        const r = minR + Math.random() * 180;
+        sx = Math.max(80, Math.min(worldW - 80, center.x + Math.cos(a) * r));
+        sy = Math.max(80, Math.min(worldH - 80, center.y + Math.sin(a) * r));
+        if (world && isPointInWater(world, sx, sy, 30)) continue;
         if (!camera || !isInPlayerView({ x: sx, y: sy }, camera, 120)) {
           valid = true;
           break;
@@ -538,22 +598,25 @@ export class ZombieAI {
       }
       if (!valid) continue;
 
-      const type: ZombieType =
-        waveIndex >= 3 && i === 0
-          ? 'juggernaut'
-          : waveIndex === 1 && i === 0
-            ? 'feral'
-            : waveIndex === 2 && i === 1
-              ? 'cinder'
-              : i === count - 1
-                ? 'spitter'
-                : i % 2 === 1
-                  ? 'plague'
-                  : 'walker';
+      let type: ZombieType = 'walker';
+      if (waveIndex === 3 && i === 0) {
+        type = 'juggernaut';
+      } else if (waveIndex === 6 && (i === 0 || i === 1)) {
+        type = 'juggernaut';
+      } else if ((waveIndex === 1 || waveIndex === 4) && i === 0) {
+        type = 'feral';
+      } else if ((waveIndex === 2 || waveIndex === 5) && i === 1) {
+        type = 'cinder';
+      } else if (i === count - 1) {
+        type = waveIndex % 2 === 0 ? 'spitter' : 'stalker';
+      } else if (i % 2 === 1) {
+        type = 'plague';
+      }
+
       const z = this.createZombie(sx, sy, type, false);
       z.state = 'chase';
       z.alertTarget = { x: center.x, y: center.y };
-      z.alertTimer = 22;
+      z.alertTimer = 28;
       this.zombies.push(z);
     }
   }
@@ -584,6 +647,9 @@ export class ZombieAI {
     worldH: number,
     nowSeconds: number,
     solidSegments: Segment[] = segments,
+    world?: WorldData,
+    playerInSmoke = false,
+    onBleedKill?: (z: Zombie) => void,
   ): void {
     const playerHiddenInBush = this.isPlayerInBush(player, bushes);
 
@@ -630,6 +696,27 @@ export class ZombieAI {
       if ((z.feralBurstCooldown ?? 0) > 0) z.feralBurstCooldown = Math.max(0, (z.feralBurstCooldown ?? 0) - dt);
       if ((z.ghostTrailTimer ?? 0) > 0) z.ghostTrailTimer = Math.max(0, (z.ghostTrailTimer ?? 0) - dt);
 
+      if ((z.bleedTimer ?? 0) > 0 && z.hp > 0) {
+        z.bleedTimer = Math.max(0, (z.bleedTimer ?? 0) - dt);
+        z.hp -= (z.bleedDps ?? 0) * dt;
+        if (Math.random() < dt * 7) {
+          particles.spawnBlood(z.pos, z.angle + Math.PI, 2, z.type === 'plague');
+        }
+        if (z.hp <= 0) {
+          particles.addDyingCorpse(z, z.angle);
+          onBleedKill?.(z);
+          continue;
+        }
+      }
+
+      // Dormant culling: idle/wandering distant zombies outside 1700px skip heavy steering/LOS/collisions
+      const roughDistSq =
+        (z.pos.x - player.pos.x) * (z.pos.x - player.pos.x) +
+        (z.pos.y - player.pos.y) * (z.pos.y - player.pos.y);
+      if (roughDistSq > 1700 * 1700 && (z.state === 'idle' || z.state === 'wander') && !z.hordeId) {
+        continue;
+      }
+
       if (z.type === 'cinder' && z.hp > 0 && Math.random() < 0.14) {
         particles.spawnEmber(z.pos, 10, 'fire');
       }
@@ -655,7 +742,7 @@ export class ZombieAI {
         z.stateTimer -= dt;
         z.vel.x *= Math.exp(-8 * dt);
         z.vel.y *= Math.exp(-8 * dt);
-        this.moveAndCollide(z, dt, walls, fences, doors, worldW, worldH);
+        this.moveAndCollide(z, dt, walls, fences, doors, worldW, worldH, world);
         if (z.stateTimer <= 0) {
           z.isCounterStaggered = false;
           z.parryStunned = false;
@@ -669,7 +756,7 @@ export class ZombieAI {
         z.chargeTimer = Math.max(0, (z.chargeTimer ?? 0) - dt);
         z.vel.x = Math.cos(z.angle) * 245;
         z.vel.y = Math.sin(z.angle) * 245;
-        this.moveAndCollide(z, dt, walls, fences, doors, worldW, worldH);
+        this.moveAndCollide(z, dt, walls, fences, doors, worldW, worldH, world);
         z.walkCycle += 245 * dt * 0.085;
         if (Math.random() < 0.5) particles.spawnDust(z.pos, z.angle + Math.PI, 1);
         if ((z.ghostTrailTimer ?? 0) <= 0 && z.visibleAlpha > 0.2) {
@@ -729,9 +816,14 @@ export class ZombieAI {
 
       const canSeePlayer =
         player.alive &&
+        !(playerInSmoke && dToPlayer > 85) &&
         dToPlayer <= sightRange &&
         inFov &&
         hasLineOfSight(z.pos, player.pos, segments);
+
+      if (!canSeePlayer && playerInSmoke && dToPlayer > 85 && z.state === 'chase') {
+        z.alertTimer = Math.min(z.alertTimer, 0.35);
+      }
 
       if (canSeePlayer) {
         if (z.state !== 'chase' && z.state !== 'windup' && z.state !== 'attack' && Math.random() < 0.35) {
@@ -1025,7 +1117,7 @@ export class ZombieAI {
         z.vel.y *= Math.exp(-8 * dt);
       }
 
-      this.moveAndCollide(z, dt, walls, fences, doors, worldW, worldH);
+      this.moveAndCollide(z, dt, walls, fences, doors, worldW, worldH, world);
 
       const zSpeed = Math.hypot(z.vel.x, z.vel.y);
       if (zSpeed > 15) {
@@ -1097,12 +1189,17 @@ export class ZombieAI {
       }
     }
 
-    // Zombie-zombie soft separation
+    // Zombie-zombie soft separation (skip distant dormant zombies for 9600x7200 speed)
+    const maxSepSq = 1550 * 1550;
     for (let i = 0; i < this.zombies.length; i++) {
+      const zi = this.zombies[i];
+      const dxp = zi.pos.x - player.pos.x;
+      const dyp = zi.pos.y - player.pos.y;
+      if (dxp * dxp + dyp * dyp > maxSepSq) continue;
       for (let j = i + 1; j < this.zombies.length; j++) {
         resolveCircleCircle(
-          this.zombies[i].pos,
-          this.zombies[i].radius,
+          zi.pos,
+          zi.radius,
           this.zombies[j].pos,
           this.zombies[j].radius,
           false,
@@ -1187,6 +1284,7 @@ export class ZombieAI {
     doors: Door[],
     worldW: number,
     worldH: number,
+    world?: WorldData,
   ): void {
     const dx = z.vel.x * dt;
     const dy = z.vel.y * dt;
@@ -1196,7 +1294,7 @@ export class ZombieAI {
     for (let i = 0; i < steps; i++) {
       z.pos.x += sx;
       z.pos.y += sy;
-      this.resolveWorldCollision(z, walls, fences, doors, worldW, worldH);
+      this.resolveWorldCollision(z, walls, fences, doors, worldW, worldH, world);
     }
   }
 
@@ -1207,6 +1305,7 @@ export class ZombieAI {
     doors: Door[],
     worldW: number,
     worldH: number,
+    world?: WorldData,
   ): void {
     for (const w of walls) {
       resolveCircleRect(z.pos, z.radius, w);
@@ -1218,6 +1317,9 @@ export class ZombieAI {
       if (!d.isOpen && !d.broken) {
         resolveCircleRect(z.pos, z.radius, d.rect);
       }
+    }
+    if (world) {
+      resolveWaterAndRockCollisions(world, z.pos, z.radius);
     }
     z.pos.x = Math.max(z.radius, Math.min(worldW - z.radius, z.pos.x));
     z.pos.y = Math.max(z.radius, Math.min(worldH - z.radius, z.pos.y));

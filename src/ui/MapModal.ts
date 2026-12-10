@@ -104,40 +104,98 @@ export class MapModal {
     ctx.fillStyle = '#141e17';
     ctx.fillRect(0, 0, mw, mh);
 
-    // Subtle sector grid
+    // Subtle sector grid (800px sectors for 9600x7200)
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.035)';
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let x = 0; x < world.width; x += 400) {
+    for (let x = 0; x < world.width; x += 800) {
       ctx.moveTo(x * sx, 0);
       ctx.lineTo(x * sx, mh);
     }
-    for (let y = 0; y < world.height; y += 400) {
+    for (let y = 0; y < world.height; y += 800) {
       ctx.moveTo(0, y * sy);
       ctx.lineTo(mw, y * sy);
     }
     ctx.stroke();
 
-    // Roads
+    // Biome regions
+    for (const bp of world.biomePatches) {
+      ctx.save();
+      ctx.translate(bp.x * sx, bp.y * sy);
+      ctx.rotate(bp.rot);
+      ctx.fillStyle = bp.color;
+      ctx.globalAlpha = 0.65;
+      ctx.beginPath();
+      ctx.ellipse(0, 0, bp.rx * sx, bp.ry * sy, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Water Bodies (River & Marsh Ponds)
+    for (const wb of world.waterBodies) {
+      if (wb.kind === 'pond' && wb.points.length >= 1) {
+        const c = wb.points[0];
+        const rx = (wb.width ?? 120) * sx;
+        const ry = (wb.points[1] ? wb.points[1].y : (wb.width ?? 120) * 0.75) * sy;
+        ctx.fillStyle = '#1b495c';
+        ctx.beginPath();
+        ctx.ellipse(c.x * sx, c.y * sy, rx, ry, 0, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (wb.points.length >= 2) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        ctx.moveTo(wb.points[0].x * sx, wb.points[0].y * sy);
+        for (let i = 1; i < wb.points.length; i++) {
+          ctx.lineTo(wb.points[i].x * sx, wb.points[i].y * sy);
+        }
+        ctx.strokeStyle = '#1b495c';
+        ctx.lineWidth = Math.max(4, (wb.width ?? 150) * sx);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Curved Road Paths, Trails, Rail & Boardwalks
+    for (const rp of world.roadPaths) {
+      if (rp.points.length < 2) continue;
+      ctx.save();
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(rp.points[0].x * sx, rp.points[0].y * sy);
+      for (let i = 1; i < rp.points.length - 1; i++) {
+        const mx = ((rp.points[i].x + rp.points[i + 1].x) * 0.5) * sx;
+        const my = ((rp.points[i].y + rp.points[i + 1].y) * 0.5) * sy;
+        ctx.quadraticCurveTo(rp.points[i].x * sx, rp.points[i].y * sy, mx, my);
+      }
+      const last = rp.points[rp.points.length - 1];
+      ctx.lineTo(last.x * sx, last.y * sy);
+      ctx.strokeStyle =
+        rp.kind === 'rail'
+          ? '#645448'
+          : rp.kind === 'boardwalk'
+            ? '#7c5f43'
+            : rp.kind === 'dirt'
+              ? '#6e5c45'
+              : '#363d47';
+      ctx.lineWidth = Math.max(2, rp.width * sx);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Bridges
+    ctx.fillStyle = '#927352';
+    for (const br of world.bridges) {
+      ctx.fillRect(br.x * sx, br.y * sy, br.w * sx, br.h * sy);
+    }
+
+    // Rect Roads
     ctx.fillStyle = '#2b323b';
     for (const r of world.roads) {
       ctx.fillRect(r.x * sx, r.y * sy, r.w * sx, r.h * sy);
     }
-    ctx.strokeStyle = 'rgba(214, 168, 56, 0.35)';
-    ctx.lineWidth = 1;
-    ctx.setLineDash([6, 6]);
-    for (const r of world.roads) {
-      ctx.beginPath();
-      if (r.w > r.h) {
-        ctx.moveTo(r.x * sx, (r.y + r.h * 0.5) * sy);
-        ctx.lineTo((r.x + r.w) * sx, (r.y + r.h * 0.5) * sy);
-      } else {
-        ctx.moveTo((r.x + r.w * 0.5) * sx, r.y * sy);
-        ctx.lineTo((r.x + r.w * 0.5) * sx, (r.y + r.h) * sy);
-      }
-      ctx.stroke();
-    }
-    ctx.setLineDash([]);
 
     // Buildings (only revealed buildings appear clearly)
     for (const b of world.buildings) {

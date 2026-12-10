@@ -16,10 +16,10 @@ import type {
 import type { SavedNPCState, SavedQuestState } from './SurvivorSystem';
 import type { SavedZombie } from './ZombieAI';
 
-const SAVE_KEY = 'deadfall_valley_save_v5';
+const SAVE_KEY = 'deadfall_valley_save_v6';
 const SETTINGS_KEY = 'deadfall_valley_settings_v1';
 const SESSION_ACTIVE_KEY = 'deadfall_session_active';
-const SAVE_VERSION = 5;
+const SAVE_VERSION = 6;
 
 export type ControlMode = 'auto' | 'touch' | 'desktop';
 

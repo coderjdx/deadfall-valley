@@ -21,7 +21,13 @@ export interface Segment {
 
 export type FirearmSlot = 'primary' | 'sidearm';
 
-export type ThrowableType = 'firecracker' | 'molotov';
+export type ThrowableType =
+  | 'firecracker'
+  | 'molotov'
+  | 'frag_grenade'
+  | 'pipe_bomb'
+  | 'flashbang'
+  | 'smoke_bomb';
 
 export interface MeleeWeaponDef {
   id: string;
@@ -38,6 +44,10 @@ export interface MeleeWeaponDef {
   maxDurability: number;
   style: 'blunt' | 'blade';
   color: string;
+  bleedDps?: number;
+  armorBreak?: number;
+  stunBonus?: number;
+  pierce?: number;
 }
 
 export interface RangedWeaponDef {
@@ -57,6 +67,13 @@ export interface RangedWeaponDef {
   reloadTime: number;
   headshotMult: number;
   ammoType: string;
+  pierce?: number;
+  rangeFalloff?: number;
+  knockback?: number;
+  burstCount?: number;
+  autoFire?: boolean;
+  bleedDps?: number;
+  armorBreak?: number;
 }
 
 export type HealItemType = 'bandage' | 'medkit';
@@ -210,6 +227,7 @@ export type ZombieState =
 export interface Zombie {
   id: string;
   type: ZombieType;
+  variant?: number;
   state: ZombieState;
   pos: Vec2;
   vel: Vec2;
@@ -226,6 +244,8 @@ export interface Zombie {
   hurtFlashTimer: number;
   homePos: Vec2;
   isPlagueGuard: boolean;
+  bleedTimer?: number;
+  bleedDps?: number;
   lastHeardTime: number;
   visibleAlpha: number;
   walkCycle: number;
@@ -314,7 +334,12 @@ export type BuildingKind =
   | 'gas'
   | 'police'
   | 'house'
-  | 'warehouse';
+  | 'warehouse'
+  | 'farm'
+  | 'military'
+  | 'mill'
+  | 'cabin'
+  | 'docks';
 
 export interface Building {
   id: string;
@@ -354,6 +379,52 @@ export interface TreeProp {
   pos: Vec2;
   trunkRadius: number;
   canopyRadius: number;
+}
+
+export interface RockProp {
+  pos: Vec2;
+  radius: number;
+  color: string;
+}
+
+export interface BiomePatch {
+  name: string;
+  kind: 'forest' | 'suburb' | 'farmland' | 'industrial' | 'marsh' | 'quarantine' | 'harbor';
+  x: number;
+  y: number;
+  rx: number;
+  ry: number;
+  rot: number;
+  color: string;
+  accentColor: string;
+}
+
+export interface RoadPath {
+  points: Vec2[];
+  width: number;
+  kind: 'highway' | 'street' | 'dirt' | 'rail' | 'boardwalk';
+}
+
+export interface WaterBody {
+  id: string;
+  kind: 'river' | 'pond' | 'harbor';
+  points: Vec2[];
+  width?: number;
+}
+
+export interface SmokeCloud {
+  id: number;
+  pos: Vec2;
+  radius: number;
+  timer: number;
+  maxTimer: number;
+}
+
+export interface PipeBombLure {
+  id: number;
+  pos: Vec2;
+  timer: number;
+  beepTimer: number;
 }
 
 export interface StreetLamp {
@@ -406,7 +477,7 @@ export interface Projectile {
   alive: boolean;
   isAcidSpit?: boolean;
   isThrowable?: boolean;
-  throwType?: 'firecracker' | 'molotov';
+  throwType?: ThrowableType;
   targetPos?: Vec2;
   flightTime?: number;
   maxFlightTime?: number;

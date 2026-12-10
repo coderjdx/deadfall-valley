@@ -1322,9 +1322,16 @@ body.gamepad-mode .gamepad-only {
   touch-action: none;
 }
 
+.tc-aim-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: auto;
+}
+
 .tc-left-fire {
   pointer-events: auto;
-  width: 96px;
+  width: 92px;
   height: 38px;
   border-radius: 999px;
   border: 2px solid rgba(248, 113, 113, 0.9);
@@ -1337,6 +1344,30 @@ body.gamepad-mode .gamepad-only {
   touch-action: none;
   user-select: none;
   transition: transform 0.07s ease;
+}
+
+.tc-cancel-aim {
+  pointer-events: auto;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(148, 163, 184, 0.85);
+  background: rgba(15, 23, 42, 0.92);
+  color: #e2e8f0;
+  font-size: 11px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  touch-action: none;
+  user-select: none;
+  transition: transform 0.07s ease;
+}
+
+.tc-cancel-aim.pressed,
+.tc-cancel-aim:active {
+  transform: scale(0.93);
+  border-color: #f87171;
+  color: #fecaca;
 }
 
 .tc-left-fire.pressed,
@@ -2099,9 +2130,15 @@ body.touch-mode .eq-sub {
 }
 
 body.touch-mode .tc-left-fire {
-  width: 84px;
+  width: 82px;
   height: 34px;
   font-size: 11px;
+}
+
+body.touch-mode .tc-cancel-aim {
+  height: 34px;
+  padding: 0 10px;
+  font-size: 10px;
 }
 
 body.touch-mode .combo-meter {

@@ -1,5 +1,5 @@
 import { SoundEngine, type MusicMood } from '../audio/SoundEngine';
-import { cloneArmor, cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
+import { cloneArmor, cloneMelee, cloneRanged, getActiveFirearm, THROWABLE_META } from '../data/catalog';
 import { cloneStats, getCharacterById } from '../data/characters';
 import { CombatSystem, interruptPlayerBandage, type CombatCallbacks } from '../systems/CombatSystem';
 import { FogOfWar } from '../systems/FogOfWar';
@@ -38,9 +38,9 @@ import { PauseMenuModal, type PauseMenuRenderState, type PauseTab } from '../ui/
 import { TouchControls } from '../ui/TouchControls';
 import { Lighting } from '../world/Lighting';
 import { generateNeighborhood } from '../world/NeighborhoodGenerator';
-import { renderTerrainLayer, type WorldData } from '../world/TileMap';
+import { renderTerrainLayer, resolveWaterAndRockCollisions, type WorldData } from '../world/TileMap';
 import { Camera } from './Camera';
-import { AssetLoader, getCharacterSpriteKey, getWeaponSpriteKey } from './AssetLoader';
+import { AssetLoader, getCharacterSpriteKey, getWeaponSpriteKey, getZombieSpriteKey } from './AssetLoader';
 import { GamepadManager, GP } from './GamepadManager';
 import { Input } from './Input';
 import {
@@ -149,7 +149,6 @@ export class Game {
       onOpenMenu: () => this.togglePauseMenu(),
       onOpenMap: () => this.toggleMap(),
       onUseHealSlot: () => this.handleUseHealSlot(),
-      onUseStaminaSlot: () => this.handleUseStaminaSlot(),
       onSelectThrowableSlot: () => this.handleSelectThrowableSlot(),
       onSelectFirearmSlot: (slot) => this.toggleFirearmSlot(slot),
     });
@@ -588,12 +587,6 @@ export class Game {
     this.saveProgress(true);
   }
 
-  private handleUseStaminaSlot(): void {
-    if (!this.started || !this.player?.alive) return;
-    this.combat.useConsumable(this.player, 'snacks', this.particles, this.sound);
-    this.saveProgress(true);
-  }
-
   private handleSelectThrowableSlot(): void {
     if (!this.started || !this.player?.alive) return;
     const p = this.player;
@@ -877,7 +870,7 @@ export class Game {
         ez.nextWaveTimer = Math.max(0, Number(se.nextWaveTimer) || 0);
         this.extractionWaveIndex =
           ez.state === 'holding'
-            ? Math.min(3, Math.floor((ez.holdDuration - ez.holdTimer) / 8.5) + 1)
+            ? Math.min(7, Math.floor((ez.holdDuration - ez.holdTimer) / 17.2) + 1)
             : 0;
       }
 
@@ -1388,6 +1381,7 @@ export class Game {
       }
     }
 
+    const playerInSmoke = this.combat.isPointInSmoke(this.player.pos);
     this.zombieAI.update(
       dt,
       this.player,
@@ -1406,6 +1400,24 @@ export class Game {
       this.world.height,
       this.elapsedSeconds,
       this.solidSegments,
+      this.world,
+      playerInSmoke,
+      (z) => {
+        this.community.zombiesKilled += 1;
+        if (z.type === 'cinder' && !z.cinderExploded) {
+          this.combat.triggerCinderExplosion(
+            z,
+            this.player,
+            this.zombieAI.zombies,
+            this.solidSegments,
+            this.noise,
+            this.particles,
+            this.sound,
+            this.camera,
+            this.elapsedSeconds,
+          );
+        }
+      },
     );
 
     this.zombieAI.updateAreaPreSpawns(
@@ -1418,6 +1430,7 @@ export class Game {
       this.world.startSpawn,
       this.world.width,
       this.world.height,
+      this.world,
     );
 
     this.survivors.maintainRoamingHostiles(
@@ -1430,6 +1443,7 @@ export class Game {
       this.world.width,
       this.world.height,
       this.camera,
+      this.world,
     );
 
     this.survivors.update(
@@ -1737,7 +1751,6 @@ export class Game {
 
     // Quick item & firearm slot hotkeys
     if (this.input.wasPressed('Digit1') || (gpActive && gp.wasPressed(GP.UP))) this.handleUseHealSlot();
-    if (this.input.wasPressed('Digit2') || (gpActive && gp.wasPressed(GP.RIGHT))) this.handleUseStaminaSlot();
     if (!isBandaging && (this.input.wasPressed('KeyX') || (gpActive && gp.wasPressed(GP.LEFT)))) {
       this.toggleFirearmSlot();
     }
@@ -1775,20 +1788,27 @@ export class Game {
         : this.camera.screenToWorld(this.input.mouseScreen);
 
     if (touchActive) {
-      if (tc.shootPressed && tc.releaseAimAngle !== null) {
-        p.angle = tc.releaseAimAngle;
-      } else if (tc.aimActive && tc.aimAngle !== null) {
-        p.angle = tc.aimAngle;
-      } else if (
-        moving &&
-        p.dodgeTimer <= 0 &&
-        p.pendingMelee === null &&
-        p.swingAnimTimer <= 0
-      ) {
-        p.angle = this.lerpAngle(p.angle, Math.atan2(my, mx), Math.min(1, dt * 16));
+      if (tc.cancelAimPressed) {
+        p.isAiming = false;
+        p.throwableSelected = false;
+        p.aimSteadyTimer = 0;
+        this.sound.playEmptyClick();
+      } else {
+        if (tc.shootPressed && tc.releaseAimAngle !== null) {
+          p.angle = tc.releaseAimAngle;
+        } else if (tc.aimActive && tc.aimAngle !== null) {
+          p.angle = tc.aimAngle;
+        } else if (
+          moving &&
+          p.dodgeTimer <= 0 &&
+          p.pendingMelee === null &&
+          p.swingAnimTimer <= 0
+        ) {
+          p.angle = this.lerpAngle(p.angle, Math.atan2(my, mx), Math.min(1, dt * 16));
+        }
+        const aimHeld = tc.aimActive || (tc.shootPressed && tc.releaseAimAngle !== null);
+        p.isAiming = aimHeld && p.dodgeTimer <= 0 && p.stunTimer <= 0 && p.bandageTimer <= 0;
       }
-      const aimHeld = tc.aimActive || (tc.shootPressed && tc.releaseAimAngle !== null);
-      p.isAiming = aimHeld && p.dodgeTimer <= 0 && p.stunTimer <= 0 && p.bandageTimer <= 0;
     } else if (gpActive) {
       if (gp.aimActive && gp.aimAngle !== null) {
         p.angle = gp.aimAngle;
@@ -2010,10 +2030,13 @@ export class Game {
     const shootableNpcs = this.survivors.getShootableNPCs();
     const damageMult = p.stats.firearmDamageMult;
 
+    const activeFirearm = getActiveFirearm(p);
+    const canAutoFire = Boolean(activeFirearm.autoFire) && !p.throwableSelected;
+
     if (p.bandageTimer > 0) {
       p.meleeBuffered = false;
     } else if (touchActive) {
-      if (tc.shootPressed && p.stunTimer <= 0) {
+      if ((tc.shootPressed || (canAutoFire && tc.leftFireHeld && p.isAiming)) && p.stunTimer <= 0) {
         const throwDist = Math.max(120, Math.min(280, (tc.aimMag || 0.78) * 290));
         const throwTarget = {
           x: p.pos.x + Math.cos(p.angle) * throwDist,
@@ -2034,7 +2057,7 @@ export class Game {
         this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
       }
     } else if (gpActive) {
-      if (gp.wasPressed(GP.RT) && (p.isAiming || gp.aimActive) && p.stunTimer <= 0) {
+      if ((gp.wasPressed(GP.RT) || (canAutoFire && gp.isDown(GP.RT))) && (p.isAiming || gp.aimActive) && p.stunTimer <= 0) {
         const wasThrow = Boolean(p.throwableSelected && p.equippedThrowable && p.throwableCount > 0);
         this.fireOrThrow(cursorWorld, callbacks, shootableNpcs, damageMult);
         const isShotgun = !wasThrow && getActiveFirearm(p).pellets > 1;
@@ -2057,7 +2080,7 @@ export class Game {
         if (!gp.aimActive) this.applyTouchMeleeAutoAim();
         this.combat.performMelee(p, this.zombieAI.zombies, this.solidSegments, this.particles);
       }
-    } else if (this.input.wasMousePressed(0) && p.stunTimer <= 0) {
+    } else if ((this.input.wasMousePressed(0) || (canAutoFire && p.isAiming && this.input.isMouseDown(0))) && p.stunTimer <= 0) {
       if (p.isAiming) {
         this.fireOrThrow(cursorWorld, callbacks, shootableNpcs, damageMult);
       } else {
@@ -2182,6 +2205,7 @@ export class Game {
       for (const vp of this.world.vantagePoints) {
         resolveCircleCircle(pos, radius, vp.pos, vp.radius, true);
       }
+      resolveWaterAndRockCollisions(this.world, pos, radius);
     }
     pos.x = Math.max(radius, Math.min(this.world.width - radius, pos.x));
     pos.y = Math.max(radius, Math.min(this.world.height - radius, pos.y));
@@ -2318,8 +2342,8 @@ export class Game {
     this.particles.addFloatingText(ez.pos, 'FLARE LAUNCHED!', '#6ee7b7');
     this.noise.emit(ez.pos, 760, 'player', this.zombieAI.zombies, this.solidSegments, this.elapsedSeconds);
     this.hud.showSectorBanner(
-      'EVAC FLARE LAUNCHED — HOLD 25s',
-      'Infected converging on Southport Helipad!',
+      'EVAC FLARE LAUNCHED — HOLD 2:00',
+      'Infected converging on Southport Helipad! Hold out for extraction!',
     );
     this.saveProgress(false);
   }
@@ -2339,18 +2363,31 @@ export class Game {
           '#34d399',
         );
       }
-      if (ez.nextWaveTimer <= 0 && this.extractionWaveIndex < 3) {
+      if (ez.nextWaveTimer <= 0 && this.extractionWaveIndex < 7) {
+        const waveIdx = this.extractionWaveIndex;
         this.zombieAI.spawnExtractionWave(
           ez.pos,
           this.world.width,
           this.world.height,
-          this.extractionWaveIndex,
+          waveIdx,
           this.getActiveCompanionCount(),
           this.camera,
+          this.world,
         );
+        if (waveIdx === 3) {
+          this.hud.showSectorBanner(
+            'JUGGERNAUT BREACHING PERIMETER!',
+            'Heavy armored infected spotted approaching Southport Helipad!',
+          );
+        } else if (waveIdx === 6) {
+          this.hud.showSectorBanner(
+            'FINAL ASSAULT — JUGGERNAUTS INBOUND!',
+            'Multiple Juggernauts and specials closing in — hold the zone!',
+          );
+        }
         this.extractionWaveIndex += 1;
-        ez.nextWaveTimer = 8.4;
-        this.noise.emit(ez.pos, 720, 'player', this.zombieAI.zombies, this.solidSegments, this.elapsedSeconds);
+        ez.nextWaveTimer = 17.2;
+        this.noise.emit(ez.pos, 780, 'player', this.zombieAI.zombies, this.solidSegments, this.elapsedSeconds);
       }
       if (ez.holdTimer <= 0) {
         ez.holdTimer = 0;
@@ -2490,7 +2527,7 @@ export class Game {
     // 2.5 Dying zombie corpses (tumbling & fading onto ground)
     for (const c of this.particles.corpses) {
       const t = c.life / c.maxLife;
-      const spr = this.assets.getSprite(`zombie_${c.type}` as const);
+      const spr = this.assets.getSprite(getZombieSpriteKey(c.type));
       if (!spr) continue;
       ctx.save();
       ctx.globalAlpha = Math.min(0.88, t * 1.2);
@@ -2693,11 +2730,18 @@ export class Game {
         ctx.lineTo(tx, ty);
         ctx.stroke();
 
-        const blastR = this.player.equippedThrowable === 'molotov' ? 92 : 65;
-        ctx.fillStyle =
-          this.player.equippedThrowable === 'molotov'
-            ? 'rgba(249, 115, 22, 0.14)'
-            : 'rgba(250, 204, 21, 0.14)';
+        const meta = THROWABLE_META[this.player.equippedThrowable!];
+        const blastRMap: Record<string, number> = {
+          firecracker: 65,
+          molotov: 92,
+          frag_grenade: 165,
+          pipe_bomb: 155,
+          flashbang: 215,
+          smoke_bomb: 175,
+        };
+        const blastR = blastRMap[this.player.equippedThrowable!] ?? 75;
+        ctx.strokeStyle = meta.color;
+        ctx.fillStyle = `${meta.color}24`;
         ctx.beginPath();
         ctx.arc(tx, ty, blastR, 0, Math.PI * 2);
         ctx.fill();
@@ -2762,9 +2806,47 @@ export class Game {
       ctx.restore();
     }
 
-    // 14. Tree canopies (gentle breeze sway)
+    // 13.5 Rocks & Cylindrical Grain Silos (viewport culled)
+    for (const rk of this.world.rocks) {
+      if (
+        rk.pos.x + rk.radius < camX - 40 ||
+        rk.pos.x - rk.radius > camX + this.viewW + 40 ||
+        rk.pos.y + rk.radius < camY - 40 ||
+        rk.pos.y - rk.radius > camY + this.viewH + 40
+      ) {
+        continue;
+      }
+      ctx.save();
+      ctx.translate(rk.pos.x, rk.pos.y);
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+      ctx.beginPath();
+      ctx.arc(4, 5, rk.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = rk.color;
+      ctx.strokeStyle = '#14171a';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(0, 0, rk.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+      ctx.beginPath();
+      ctx.arc(-rk.radius * 0.25, -rk.radius * 0.25, rk.radius * 0.45, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 14. Tree canopies (gentle breeze sway, viewport culled)
     const treeSpr = this.assets.getSprite('tree_canopy');
     for (const t of this.world.trees) {
+      if (
+        t.pos.x + t.canopyRadius * 1.3 < camX ||
+        t.pos.x - t.canopyRadius * 1.3 > camX + this.viewW ||
+        t.pos.y + t.canopyRadius * 1.3 < camY ||
+        t.pos.y - t.canopyRadius * 1.3 > camY + this.viewH
+      ) {
+        continue;
+      }
       // Soft canopy ground shadow
       ctx.fillStyle = 'rgba(0, 0, 0, 0.36)';
       ctx.beginPath();
@@ -2806,10 +2888,13 @@ export class Game {
         ctx.fill();
         ctx.restore();
       } else if (pr.isThrowable) {
-        ctx.fillStyle = pr.throwType === 'molotov' ? '#f97316' : '#facc15';
+        ctx.fillStyle = pr.throwType ? THROWABLE_META[pr.throwType].color : '#facc15';
+        ctx.strokeStyle = '#14171a';
+        ctx.lineWidth = 1.5;
         ctx.beginPath();
-        ctx.arc(pr.pos.x, pr.pos.y, 5, 0, Math.PI * 2);
+        ctx.arc(pr.pos.x, pr.pos.y, 5.5, 0, Math.PI * 2);
         ctx.fill();
+        ctx.stroke();
       } else {
         ctx.strokeStyle = '#fef08a';
         ctx.lineWidth = 2;
@@ -2825,6 +2910,49 @@ export class Game {
       ctx.beginPath();
       ctx.arc(dec.pos.x, dec.pos.y, 4.5, 0, Math.PI * 2);
       ctx.fill();
+    }
+
+    // Active Armed Pipe Bombs (beeping lure beacon)
+    for (const pb of this.combat.pipeBombs) {
+      const blink = Math.sin(this.elapsedSeconds * 18) > 0;
+      ctx.save();
+      ctx.strokeStyle = 'rgba(245, 158, 11, 0.55)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pb.pos.x, pb.pos.y, 12 + ((1 - (pb.beepTimer / 0.42)) * 22), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.fillStyle = '#334155';
+      ctx.strokeStyle = '#14171a';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pb.pos.x, pb.pos.y, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = blink ? '#ef4444' : '#fbbf24';
+      ctx.beginPath();
+      ctx.arc(pb.pos.x, pb.pos.y, 2.8, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Active Smoke Clouds
+    for (const sc of this.combat.smokeClouds) {
+      const fade = Math.min(1, sc.timer / 2.2);
+      ctx.save();
+      for (let k = 0; k < 5; k++) {
+        const a = (k / 5) * Math.PI * 2 + this.elapsedSeconds * 0.25;
+        const ox = Math.cos(a) * sc.radius * 0.35;
+        const oy = Math.sin(a) * sc.radius * 0.35;
+        ctx.fillStyle = `rgba(148, 163, 184, ${(0.34 * fade).toFixed(2)})`;
+        ctx.beginPath();
+        ctx.arc(sc.pos.x + ox, sc.pos.y + oy, sc.radius * 0.68, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = `rgba(203, 213, 225, ${(0.28 * fade).toFixed(2)})`;
+      ctx.beginPath();
+      ctx.arc(sc.pos.x, sc.pos.y, sc.radius, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
     }
 
     for (const tr of this.survivors.tracers) {
@@ -3540,7 +3668,7 @@ export class Game {
     ctx.globalAlpha = z.visibleAlpha;
     ctx.translate(z.pos.x, z.pos.y);
 
-    const zKey = `zombie_${z.type}` as const;
+    const zKey = getZombieSpriteKey(z.type, z.variant);
     const spr = this.assets.getSprite(zKey);
 
     if (z.state === 'downed') {

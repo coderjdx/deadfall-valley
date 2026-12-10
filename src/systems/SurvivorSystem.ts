@@ -30,6 +30,7 @@ import type {
   Vec2,
   Zombie,
 } from '../types/game';
+import { isPointInWater, resolveWaterAndRockCollisions, type WorldData } from '../world/TileMap';
 import { applyPlayerDamage, interruptPlayerBandage } from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
@@ -203,15 +204,15 @@ export class SurvivorSystem {
           questId: c.quest.id,
         });
       }),
-      // Static Ironjaw Militia compound guards (Red Star Fuel & Valley Gun & Pawn)
+      // Static Ironjaw Militia compound raiders spread across the 9600x7200 valley
       this.makeNpc({
         id: 'militia_redstar_1',
         name: 'Ironjaw Raider',
         role: 'Militia Lookout',
         faction: 'militia',
         originFaction: 'militia',
-        campId: 'camp_red_star',
-        pos: { x: 1660, y: 1290 },
+        campId: 'camp_farmland',
+        pos: { x: 2560, y: 5620 },
         hp: 95,
         speed: 136,
         damage: 13,
@@ -227,17 +228,17 @@ export class SurvivorSystem {
         role: 'Militia Gunman',
         faction: 'militia',
         originFaction: 'militia',
-        campId: 'camp_red_star',
-        pos: { x: 1895, y: 1410 },
+        campId: 'camp_farmland',
+        pos: { x: 3120, y: 5680 },
         hp: 105,
         speed: 140,
         damage: 15,
         fireRange: 385,
         isRanged: true,
-        weaponName: '.22 Prepper Carbine',
+        weaponName: '.44 Lever Repeater',
         traits: ['Hostile'],
         armorId: 'leather_jacket',
-        primaryId: 'carbine_22',
+        primaryId: 'lever_action',
         sidearmId: 'pistol_9mm',
       }),
       this.makeNpc({
@@ -246,18 +247,18 @@ export class SurvivorSystem {
         role: 'Militia Rifleman',
         faction: 'militia',
         originFaction: 'militia',
-        campId: 'camp_gun_pawn',
-        pos: { x: 2580, y: 2585 },
+        campId: 'camp_railyard',
+        pos: { x: 7260, y: 1540 },
         hp: 110,
         speed: 138,
         damage: 15,
         fireRange: 390,
         isRanged: true,
-        weaponName: '9mm Tactical SMG',
+        weaponName: '5.56 Burst Carbine',
         traits: ['Hostile'],
         armorId: 'leather_jacket',
-        primaryId: 'smg_9mm',
-        sidearmId: 'pistol_9mm',
+        primaryId: 'burst_rifle',
+        sidearmId: 'machine_pistol',
       }),
       this.makeNpc({
         id: 'militia_gunpawn_2',
@@ -265,31 +266,34 @@ export class SurvivorSystem {
         role: 'Militia Commander',
         faction: 'militia',
         originFaction: 'militia',
-        campId: 'camp_gun_pawn',
-        pos: { x: 2825, y: 2710 },
+        campId: 'camp_quarantine',
+        pos: { x: 7980, y: 4860 },
         hp: 128,
         speed: 142,
         damage: 17,
         fireRange: 400,
         isRanged: true,
-        weaponName: '5.56 Service Carbine',
+        weaponName: 'Semi-Auto Shotgun',
         traits: ['Hostile'],
         armorId: 'light_vest',
-        primaryId: 'service_rifle',
+        primaryId: 'combat_shotgun',
         sidearmId: 'tactical_45',
       }),
     ];
 
-    // Seed initial roaming hostile patrols across street corridors (mostly solo, small chance of group)
+    // Seed initial roaming hostile patrols across corridors of the 9600x7200 valley
     const roamAnchors: Vec2[] = [
-      { x: 980, y: 1055 },
-      { x: 2135, y: 840 },
-      { x: 2135, y: 2050 },
-      { x: 3555, y: 1055 },
-      { x: 3555, y: 2220 },
+      { x: 1840, y: 2040 },
+      { x: 3260, y: 2980 },
+      { x: 1760, y: 5480 },
+      { x: 3820, y: 3440 },
+      { x: 6180, y: 1460 },
+      { x: 8140, y: 2680 },
+      { x: 6940, y: 4920 },
+      { x: 8360, y: 5820 },
     ];
     for (const anchor of roamAnchors) {
-      this.spawnRoamerUnitOrGroup(anchor, 4800, 3600);
+      this.spawnRoamerUnitOrGroup(anchor, 9600, 7200);
     }
   }
 
@@ -374,6 +378,7 @@ export class SurvivorSystem {
     fences: Rect[],
     startSpawn: Vec2,
     camera?: Camera,
+    world?: WorldData,
   ): Vec2 | null {
     for (let attempt = 0; attempt < 28; attempt++) {
       const ang = Math.random() * Math.PI * 2;
@@ -384,6 +389,7 @@ export class SurvivorSystem {
       };
       if (dist(cand, startSpawn) < 580) continue;
       if (camera && isInPlayerView(cand, camera, 120)) continue;
+      if (world && isPointInWater(world, cand.x, cand.y, 26)) continue;
 
       let blocked = false;
       for (const b of buildings) {
@@ -428,6 +434,7 @@ export class SurvivorSystem {
     worldW: number,
     worldH: number,
     camera?: Camera,
+    world?: WorldData,
   ): void {
     if (!player.alive) return;
     this.roamSpawnTimer -= dt;
@@ -436,7 +443,7 @@ export class SurvivorSystem {
 
     const aliveRoamers = this.npcs.filter((n) => n.alive && n.isRoamer).length;
     const aliveHostiles = this.npcs.filter((n) => n.alive && isNpcHostile(n)).length;
-    if (aliveRoamers >= 6 || aliveHostiles >= 12) return;
+    if (aliveRoamers >= 8 || aliveHostiles >= 14) return;
 
     const pos = this.findOpenRoamPos(
       player.pos,
@@ -449,6 +456,7 @@ export class SurvivorSystem {
       fences,
       startSpawn,
       camera,
+      world,
     );
     if (pos) {
       this.spawnRoamerUnitOrGroup(pos, worldW, worldH);
@@ -834,7 +842,7 @@ export class SurvivorSystem {
         if (!player.armor || vest.armor > player.armor.armor) player.armor = vest;
       } else if (q.id === 'q_sam_tower') {
         player.ammoReserve += 12;
-        player.consumables.snacks = Math.min(6, player.consumables.snacks + 2);
+        grantHeal('bandage', 1);
       } else if (q.id === 'q_nadia_food') {
         grantHeal('bandage', 2);
         if (!player.equippedThrowable || player.throwableCount <= 0) {
@@ -843,7 +851,7 @@ export class SurvivorSystem {
         } else if (player.equippedThrowable === 'molotov') {
           player.throwableCount = Math.min(5, player.throwableCount + 2);
         } else {
-          player.consumables.snacks = Math.min(6, player.consumables.snacks + 1);
+          player.ammoReserve += 6;
         }
       } else if (q.id === 'q_ray_militia') {
         player.ammoReserve += 16;
@@ -943,6 +951,8 @@ export class SurvivorSystem {
     worldH: number,
     nowSeconds: number,
     callbacks: SurvivorCallbacks,
+    world?: WorldData,
+    playerInSmoke = false,
   ): void {
     this.syncQuestProgress(player, vantagePoints, plagueHearts);
 
@@ -985,7 +995,7 @@ export class SurvivorSystem {
         npc.vel.y *= Math.exp(-8 * dt);
         npc.telegraphTimer = 0;
         npc.aimTargetPos = null;
-        this.moveNpcSubstepped(npc, dt, walls, fences, doors, worldW, worldH);
+        this.moveNpcSubstepped(npc, dt, walls, fences, doors, worldW, worldH, world);
         continue;
       }
 
@@ -1043,11 +1053,11 @@ export class SurvivorSystem {
           : 205
         : npc.fireRange;
 
-      // 1. Hostile humans consider player within sight
+      // 1. Hostile humans consider player within sight (blocked by Smoke Canisters)
       if (isHostile && player.alive) {
         const dp = dist(npc.pos, player.pos);
         const detectR = (player.isCrouching ? 275 : 390) * player.stats.stealthDetectMult;
-        if (dp <= detectR && dp < bestDist && hasLineOfSight(npc.pos, player.pos, segments)) {
+        if (!(playerInSmoke && dp > 95) && dp <= detectR && dp < bestDist && hasLineOfSight(npc.pos, player.pos, segments)) {
           bestDist = dp;
           targetKind = 'player';
           targetPos = player.pos;
@@ -1126,7 +1136,7 @@ export class SurvivorSystem {
           npc.aimTargetPos = null;
           npc.fireCooldown = 1.15 + Math.random() * 0.45;
         }
-        this.moveNpcSubstepped(npc, dt, walls, fences, doors, worldW, worldH);
+        this.moveNpcSubstepped(npc, dt, walls, fences, doors, worldW, worldH, world);
         continue;
       }
 
@@ -1352,7 +1362,7 @@ export class SurvivorSystem {
       if (spd > 14) {
         npc.walkCycle += spd * dt * 0.075;
       }
-      this.moveNpcSubstepped(npc, dt, walls, fences, doors, worldW, worldH);
+      this.moveNpcSubstepped(npc, dt, walls, fences, doors, worldW, worldH, world);
     }
   }
 
@@ -1492,6 +1502,7 @@ export class SurvivorSystem {
     doors: Door[],
     worldW: number,
     worldH: number,
+    world?: WorldData,
   ): void {
     const dx = npc.vel.x * dt;
     const dy = npc.vel.y * dt;
@@ -1506,6 +1517,9 @@ export class SurvivorSystem {
       for (const f of fences) resolveCircleRect(npc.pos, npc.radius, f);
       for (const door of doors) {
         if (!door.isOpen && !door.broken) resolveCircleRect(npc.pos, npc.radius, door.rect);
+      }
+      if (world) {
+        resolveWaterAndRockCollisions(world, npc.pos, npc.radius);
       }
     }
     npc.pos.x = Math.max(npc.radius, Math.min(worldW - npc.radius, npc.pos.x));

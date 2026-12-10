@@ -554,11 +554,14 @@ export class ScavengeSystem {
       if (item.kind === 'consumable' && item.consumable) {
         const qty = item.count ?? 1;
         if (item.consumable === 'snacks') {
-          player.consumables.snacks = Math.min(6, player.consumables.snacks + qty);
-          lootMessages.push(`+${item.label}`);
+          const stamGain = 45 * qty;
+          player.fatigueCap = Math.min(player.maxStamina, player.fatigueCap + Math.round(stamGain * 0.4));
+          player.stamina = Math.min(player.fatigueCap, player.stamina + stamGain);
+          lootMessages.push(`Ate ${item.label} (+${stamGain} Stamina)`);
         } else if (item.consumable === 'plague_cure') {
           player.plagueInfection = 0;
-          lootMessages.push('Cured Plague!');
+          player.hp = Math.min(player.maxHp, player.hp + 15 * qty);
+          lootMessages.push('Plague Cured! (+15 HP)');
         } else if (this.isHealConsumable(item.consumable)) {
           const cur = player.equippedHeal;
           if (!cur || player.consumables[cur] <= 0) {

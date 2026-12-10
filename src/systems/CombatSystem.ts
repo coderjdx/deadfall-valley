@@ -14,9 +14,11 @@ import type {
   ConsumableType,
   HazardZone,
   NPCSurvivor,
+  PipeBombLure,
   PlagueHeart,
   Projectile,
   Segment,
+  SmokeCloud,
   Survivor,
   Vec2,
   Zombie,
@@ -74,8 +76,22 @@ export class CombatSystem {
   public projectiles: Projectile[] = [];
   public decoys: ActiveDecoy[] = [];
   public hazards: HazardZone[] = [];
+  public pipeBombs: PipeBombLure[] = [];
+  public smokeClouds: SmokeCloud[] = [];
   public hitStopTimer = 0;
   public activeFinisher: ActiveFinisher | null = null;
+  private burstShotsLeft = 0;
+  private burstTimer = 0;
+  private burstDamageMult = 1;
+
+  public isPointInSmoke(p: Vec2): boolean {
+    for (const sc of this.smokeClouds) {
+      const dx = p.x - sc.pos.x;
+      const dy = p.y - sc.pos.y;
+      if (dx * dx + dy * dy <= sc.radius * sc.radius) return true;
+    }
+    return false;
+  }
 
   public getFinisherKind(
     player: Survivor,
@@ -457,24 +473,31 @@ export class CombatSystem {
       hitSomething = true;
       const wasWindingUp = z.state === 'windup';
       const isJugg = z.type === 'juggernaut';
-      const dmg = Math.max(8, Math.round(w.damage * comboMult * dmgScale));
+      const armorMult = isJugg ? (w.armorBreak ?? 1) : 1;
+      const dmg = Math.max(8, Math.round(w.damage * comboMult * dmgScale * armorMult));
       // Controlled knockback on Hits 1 & 2 keeps enemy inside combo reach
       const kbScale = pending.exhausted ? 0.5 : pending.isHeavy ? 0.72 : 0.52;
       const kb = w.knockback * kbScale * (isJugg ? 0.25 : 1);
+      const bonusStun = w.stunBonus ?? 0;
 
       z.hp -= dmg;
       z.hurtFlashTimer = 0.16;
       z.vel.x += Math.cos(ang) * kb;
       z.vel.y += Math.sin(ang) * kb;
+      if (w.bleedDps && z.hp > 0) {
+        z.bleedTimer = 4.0;
+        z.bleedDps = Math.max(z.bleedDps ?? 0, w.bleedDps);
+      }
 
       if (z.hp > 0) {
         if (z.type !== 'bloater' && (!isJugg || z.state === 'downed') && !finisherCandidate) {
           finisherCandidate = z;
         }
         if (isJugg) {
-          if (z.hp <= 55 && z.state !== 'downed' && (pending.isHeavy || wasWindingUp)) {
+          const downHpCap = (w.armorBreak ?? 1) >= 1.4 || bonusStun >= 0.6 ? 78 : 55;
+          if (z.hp <= downHpCap && z.state !== 'downed' && (pending.isHeavy || wasWindingUp)) {
             z.state = 'downed';
-            z.stateTimer = 2.8;
+            z.stateTimer = 2.8 + bonusStun * 0.6;
             z.chargeTimer = 0;
             strongImpact = true;
             particles.spawnImpactRing(z.pos, 42, '#facc15', 3.4);
@@ -486,8 +509,8 @@ export class CombatSystem {
           }
         } else if (wasWindingUp && !pending.exhausted) {
           z.state = 'staggered';
-          z.stateTimer = 1.15;
-          z.staggerMaxTimer = 1.15;
+          z.stateTimer = 1.15 + bonusStun;
+          z.staggerMaxTimer = 1.15 + bonusStun;
           z.staggerDir = ang;
           z.isCounterStaggered = true;
           strongImpact = true;
@@ -500,8 +523,8 @@ export class CombatSystem {
         } else if (pending.isHeavy && !pending.exhausted && z.type !== 'bloater') {
           // 3rd combo hit heavily staggers enemy to set up the 4th-hit Finisher
           z.state = 'staggered';
-          z.stateTimer = 1.6;
-          z.staggerMaxTimer = 1.6;
+          z.stateTimer = 1.6 + bonusStun;
+          z.staggerMaxTimer = 1.6 + bonusStun;
           z.staggerDir = ang;
           z.isCounterStaggered = true;
           strongImpact = true;
@@ -514,12 +537,12 @@ export class CombatSystem {
         } else {
           // Hits 1 & 2 always stagger to combo cleanly into the next hit
           z.state = 'staggered';
-          const stagTime = pending.exhausted ? 0.32 : 0.85;
+          const stagTime = (pending.exhausted ? 0.32 : 0.85) + bonusStun;
           z.stateTimer = stagTime;
           z.staggerMaxTimer = stagTime;
           z.staggerDir = ang;
           z.isCounterStaggered = false;
-          particles.spawnImpactRing(z.pos, 26, '#fde047', 2.4);
+          particles.spawnImpactRing(z.pos, 26, bonusStun > 0 ? '#38bdf8' : '#fde047', 2.4);
         }
         z.alertTarget = { x: player.pos.x, y: player.pos.y };
       } else {
@@ -595,11 +618,11 @@ export class CombatSystem {
       if (!hasLineOfSight(player.pos, npc.pos, segments)) continue;
 
       hitSomething = true;
-      const dmg = Math.max(8, Math.round(w.damage * comboMult * dmgScale));
+      const dmg = Math.max(8, Math.round(w.damage * comboMult * dmgScale * (npc.armor ? (w.armorBreak ?? 1) : 1)));
       const kb = w.knockback * 0.55;
       npc.hp -= dmg;
       npc.hurtFlashTimer = 0.16;
-      npc.staggerTimer = 0.65;
+      npc.staggerTimer = 0.65 + (w.stunBonus ?? 0) * 1.4;
       npc.telegraphTimer = 0;
       npc.aimTargetPos = null;
       npc.vel.x += Math.cos(ang) * kb;
@@ -656,9 +679,6 @@ export class CombatSystem {
       return false;
     }
 
-    // Firing always breaks crouch
-    player.isCrouching = false;
-
     const rw = getActiveFirearm(player);
     if (rw.ammoInMag <= 0) {
       sound.playEmptyClick();
@@ -667,13 +687,54 @@ export class CombatSystem {
       return false;
     }
 
+    const fired = this.fireSingleShot(
+      player,
+      zombies,
+      plagueHearts,
+      segments,
+      noise,
+      particles,
+      sound,
+      camera,
+      callbacks,
+      nowSeconds,
+      shootableNpcs,
+      damageMult,
+    );
+    if (fired && rw.burstCount && rw.burstCount > 1 && rw.ammoInMag > 0) {
+      this.burstShotsLeft = Math.min(rw.burstCount - 1, rw.ammoInMag);
+      this.burstTimer = 0.075;
+      this.burstDamageMult = damageMult;
+    }
+    return fired;
+  }
+
+  private fireSingleShot(
+    player: Survivor,
+    zombies: Zombie[],
+    plagueHearts: PlagueHeart[],
+    segments: Segment[],
+    noise: NoiseSystem,
+    particles: ParticleSystem,
+    sound: SoundEngine,
+    camera: Camera,
+    callbacks: CombatCallbacks,
+    nowSeconds: number,
+    shootableNpcs: NPCSurvivor[] = [],
+    damageMult = 1,
+  ): boolean {
+    const rw = getActiveFirearm(player);
+    if (rw.ammoInMag <= 0) return false;
+
+    // Firing always breaks crouch
+    player.isCrouching = false;
     rw.ammoInMag -= 1;
     player.attackCooldown = rw.fireRate;
     player.recoilTimer = 0.14;
     player.muzzleFlashTimer = 0.055;
     const isShotgun = rw.pellets > 1;
     sound.playGunshot(isShotgun, Boolean(rw.suppressed));
-    camera.addShake(isShotgun ? 0.34 : 0.18);
+    camera.addShake(isShotgun ? 0.34 : (rw.damage >= 120 ? 0.32 : 0.18));
 
     const barrelHit = raycastDistance(player.pos, player.angle, 22, segments);
     const muzzleOffset = Math.max(0, Math.min(20, barrelHit - 2));
@@ -682,13 +743,15 @@ export class CombatSystem {
       y: player.pos.y + Math.sin(player.angle) * muzzleOffset,
     };
     particles.spawnSparks(muzzlePos, player.angle, isShotgun ? 9 : 5, '#fde047');
-    particles.spawnShellCasing(
-      {
-        x: player.pos.x + Math.cos(player.angle) * 10,
-        y: player.pos.y + Math.sin(player.angle) * 10,
-      },
-      player.angle,
-    );
+    if (rw.ammoType !== 'bolts') {
+      particles.spawnShellCasing(
+        {
+          x: player.pos.x + Math.cos(player.angle) * 10,
+          y: player.pos.y + Math.sin(player.angle) * 10,
+        },
+        player.angle,
+      );
+    }
     noise.emit(player.pos, rw.noiseRadius, 'gunfire', zombies, segments, nowSeconds);
     callbacks.onPlayerShot?.();
 
@@ -699,6 +762,8 @@ export class CombatSystem {
       ? Math.min(0.85, 0.22 + player.aimSteadyTimer * 0.48)
       : 0.08;
     const friendlyStruckThisShot = new Set<string>();
+    const maxHits = 1 + (rw.pierce ?? 0);
+    const baseKb = rw.knockback ?? 115;
 
     for (let p = 0; p < rw.pellets; p++) {
       const shotAngle = player.angle + (Math.random() - 0.5) * spread;
@@ -715,54 +780,39 @@ export class CombatSystem {
         y: muzzlePos.y + Math.sin(shotAngle) * wallDist,
       };
 
-      // Find closest entity hit along [muzzlePos, endPos]
-      let bestT = 1.01;
-      let hitZombie: Zombie | null = null;
-      let hitHeart: PlagueHeart | null = null;
-      let hitNpc: NPCSurvivor | null = null;
+      const hits: Array<{
+        t: number;
+        zombie?: Zombie;
+        npc?: NPCSurvivor;
+        heart?: PlagueHeart;
+      }> = [];
 
       for (const z of zombies) {
         if (z.hp <= 0) continue;
         const t = lineCircleIntersect(muzzlePos, endPos, z.pos, z.radius + 3);
-        if (t !== null && t < bestT) {
-          bestT = t;
-          hitZombie = z;
-          hitHeart = null;
-          hitNpc = null;
-        }
+        if (t !== null) hits.push({ t, zombie: z });
       }
-
       for (const npc of shootableNpcs) {
         if (!npc.alive) continue;
         const t = lineCircleIntersect(muzzlePos, endPos, npc.pos, npc.radius + 3);
-        if (t !== null && t < bestT) {
-          bestT = t;
-          hitNpc = npc;
-          hitZombie = null;
-          hitHeart = null;
-        }
+        if (t !== null) hits.push({ t, npc });
       }
-
       for (const ph of plagueHearts) {
         if (ph.destroyed) continue;
         const t = lineCircleIntersect(muzzlePos, endPos, ph.pos, ph.radius + 3);
-        if (t !== null && t < bestT) {
-          bestT = t;
-          hitHeart = ph;
-          hitZombie = null;
-          hitNpc = null;
-        }
+        if (t !== null) hits.push({ t, heart: ph });
       }
+      hits.sort((a, b) => a.t - b.t);
 
-      const finalEnd =
-        bestT <= 1
-          ? {
-              x: muzzlePos.x + (endPos.x - muzzlePos.x) * bestT,
-              y: muzzlePos.y + (endPos.y - muzzlePos.y) * bestT,
-            }
-          : endPos;
+      const appliedHits = hits.slice(0, maxHits);
+      const tracerT = appliedHits.length > 0 && appliedHits.length >= maxHits
+        ? appliedHits[appliedHits.length - 1].t
+        : (appliedHits.length > 0 && wallDist >= rw.range && (rw.pierce ?? 0) === 0 ? appliedHits[0].t : 1);
+      const finalEnd = {
+        x: muzzlePos.x + (endPos.x - muzzlePos.x) * tracerT,
+        y: muzzlePos.y + (endPos.y - muzzlePos.y) * tracerT,
+      };
 
-      // Tracer projectile visual (very fast, dies immediately after 1 tick of trail)
       this.projectiles.push({
         id: this.nextId++,
         pos: finalEnd,
@@ -774,105 +824,134 @@ export class CombatSystem {
         rangeRemaining: 0,
         alive: true,
         flightTime: 0,
-        maxFlightTime: 0.06,
+        maxFlightTime: rw.ammoType === 'bolts' ? 0.11 : 0.06,
       });
 
-      if (hitZombie) {
-        const isHeadshot = Math.random() < headshotChance;
-        const dmg = Math.round(rw.damage * damageMult * (isHeadshot ? rw.headshotMult : 1));
-        const kbMult = hitZombie.type === 'juggernaut' ? 0.22 : 1;
-        hitZombie.hp -= dmg;
-        hitZombie.hurtFlashTimer = 0.14;
-        hitZombie.vel.x += Math.cos(shotAngle) * 115 * kbMult;
-        hitZombie.vel.y += Math.sin(shotAngle) * 115 * kbMult;
-        hitZombie.alertTarget = { x: player.pos.x, y: player.pos.y };
-        if (hitZombie.hp > 0) {
-          if (hitZombie.type === 'juggernaut') {
-            if (hitZombie.hp <= 55 && isHeadshot && hitZombie.state !== 'downed') {
-              hitZombie.state = 'downed';
-              hitZombie.stateTimer = 2.6;
-              hitZombie.chargeTimer = 0;
-              particles.spawnImpactRing(hitZombie.pos, 40, '#facc15', 3);
-              particles.addFloatingText(
-                { x: hitZombie.pos.x, y: hitZombie.pos.y - 18 },
-                'STAGGERED — EXECUTE!',
-                '#facc15',
+      if (appliedHits.length === 0 && wallDist < rw.range) {
+        particles.spawnSparks(finalEnd, shotAngle + Math.PI, 4, '#cbd5e1');
+      }
+
+      for (let hi = 0; hi < appliedHits.length; hi++) {
+        const hit = appliedHits[hi];
+        const pierceMult = Math.pow(0.85, hi);
+        const travelRatio = Math.min(1, Math.max(0, (wallDist * hit.t) / Math.max(1, rw.range)));
+        const falloffMult = rw.rangeFalloff ? Math.max(0.3, 1 - rw.rangeFalloff * travelRatio) : 1;
+
+        if (hit.zombie) {
+          const hitZombie = hit.zombie;
+          const isHeadshot = Math.random() < headshotChance;
+          const armorMult = hitZombie.type === 'juggernaut' ? (rw.armorBreak ?? 1) : 1;
+          const dmg = Math.max(
+            4,
+            Math.round(rw.damage * damageMult * pierceMult * falloffMult * armorMult * (isHeadshot ? rw.headshotMult : 1)),
+          );
+          const kbMult = hitZombie.type === 'juggernaut' ? 0.22 : 1;
+          hitZombie.hp -= dmg;
+          hitZombie.hurtFlashTimer = 0.14;
+          hitZombie.vel.x += Math.cos(shotAngle) * baseKb * kbMult;
+          hitZombie.vel.y += Math.sin(shotAngle) * baseKb * kbMult;
+          hitZombie.alertTarget = { x: player.pos.x, y: player.pos.y };
+          if (rw.bleedDps && hitZombie.hp > 0) {
+            hitZombie.bleedTimer = 4.0;
+            hitZombie.bleedDps = Math.max(hitZombie.bleedDps ?? 0, rw.bleedDps);
+          }
+          if (hitZombie.hp > 0) {
+            if (hitZombie.type === 'juggernaut') {
+              const downThresh = (rw.armorBreak ?? 1) >= 1.5 ? 95 : 55;
+              if (hitZombie.hp <= downThresh && (isHeadshot || (rw.armorBreak ?? 1) >= 1.5) && hitZombie.state !== 'downed') {
+                hitZombie.state = 'downed';
+                hitZombie.stateTimer = 2.6;
+                hitZombie.chargeTimer = 0;
+                particles.spawnImpactRing(hitZombie.pos, 40, '#facc15', 3);
+                particles.addFloatingText(
+                  { x: hitZombie.pos.x, y: hitZombie.pos.y - 18 },
+                  'STAGGERED — EXECUTE!',
+                  '#facc15',
+                );
+              }
+            } else if (hitZombie.state !== 'downed') {
+              hitZombie.state = 'staggered';
+              hitZombie.stateTimer = 0.34;
+              hitZombie.staggerMaxTimer = 0.34;
+              hitZombie.staggerDir = shotAngle;
+              hitZombie.isCounterStaggered = false;
+              particles.spawnImpactRing(hitZombie.pos, 22, '#fde047', 2);
+            }
+          } else {
+            particles.addDyingCorpse(hitZombie, shotAngle);
+            callbacks.onZombieKilled(hitZombie, false);
+            if (hitZombie.type === 'bloater') {
+              this.triggerBloaterPop(
+                hitZombie,
+                player,
+                zombies,
+                segments,
+                noise,
+                particles,
+                sound,
+                nowSeconds,
+              );
+            } else if (hitZombie.type === 'cinder') {
+              this.triggerCinderExplosion(
+                hitZombie,
+                player,
+                zombies,
+                segments,
+                noise,
+                particles,
+                sound,
+                camera,
+                nowSeconds,
               );
             }
-          } else if (hitZombie.state !== 'downed') {
-            hitZombie.state = 'staggered';
-            hitZombie.stateTimer = 0.34;
-            hitZombie.staggerMaxTimer = 0.34;
-            hitZombie.staggerDir = shotAngle;
-            hitZombie.isCounterStaggered = false;
-            particles.spawnImpactRing(hitZombie.pos, 22, '#fde047', 2);
           }
-        } else {
-          particles.addDyingCorpse(hitZombie, shotAngle);
-          callbacks.onZombieKilled(hitZombie, false);
-          if (hitZombie.type === 'bloater') {
-            this.triggerBloaterPop(
-              hitZombie,
-              player,
-              zombies,
-              segments,
-              noise,
-              particles,
-              sound,
-              nowSeconds,
-            );
-          } else if (hitZombie.type === 'cinder') {
-            this.triggerCinderExplosion(
-              hitZombie,
-              player,
-              zombies,
-              segments,
-              noise,
-              particles,
-              sound,
-              camera,
-              nowSeconds,
-            );
+          particles.spawnBlood(hitZombie.pos, shotAngle, isHeadshot ? 11 : 6, hitZombie.type === 'plague');
+          particles.addFloatingText(
+            hitZombie.pos,
+            isHeadshot ? `HEADSHOT -${dmg}` : `-${dmg}`,
+            isHeadshot ? '#facc15' : '#f8fafc',
+          );
+        } else if (hit.npc) {
+          const hitNpc = hit.npc;
+          const wasHostile =
+            hitNpc.faction === 'militia' || Boolean(hitNpc.hostileToPlayer) || friendlyStruckThisShot.has(hitNpc.id);
+          const isHeadshot = Math.random() < headshotChance;
+          const armorMult = hitNpc.armor ? (rw.armorBreak ?? 1) : 1;
+          const dmg = Math.max(
+            4,
+            Math.round(rw.damage * damageMult * pierceMult * falloffMult * armorMult * (isHeadshot ? 1.5 : 1)),
+          );
+          hitNpc.hp -= dmg;
+          hitNpc.hurtFlashTimer = 0.16;
+          hitNpc.staggerTimer = 0.28;
+          hitNpc.telegraphTimer = 0;
+          hitNpc.aimTargetPos = null;
+          hitNpc.vel.x += Math.cos(shotAngle) * baseKb * 0.95;
+          hitNpc.vel.y += Math.sin(shotAngle) * baseKb * 0.95;
+          particles.spawnBlood(hitNpc.pos, shotAngle, isHeadshot ? 11 : 6, false);
+          particles.addFloatingText(
+            hitNpc.pos,
+            isHeadshot ? `HEADSHOT -${dmg}` : `-${dmg}`,
+            isHeadshot ? '#facc15' : '#f8fafc',
+          );
+          if (hitNpc.hp <= 0) {
+            callbacks.onHostileNpcKilled?.(hitNpc);
+          } else if (!wasHostile) {
+            friendlyStruckThisShot.add(hitNpc.id);
+            callbacks.onNpcShot?.(hitNpc, false);
           }
+        } else if (hit.heart) {
+          const hitHeart = hit.heart;
+          const dmg = Math.max(5, Math.round(rw.damage * damageMult * pierceMult * falloffMult));
+          hitHeart.hurtFlashTimer = 0.14;
+          callbacks.onPlagueHeartDamaged(hitHeart, dmg);
+          const hitPos = {
+            x: muzzlePos.x + (endPos.x - muzzlePos.x) * hit.t,
+            y: muzzlePos.y + (endPos.y - muzzlePos.y) * hit.t,
+          };
+          particles.spawnBlood(hitPos, shotAngle, 7, true);
+          particles.addFloatingText(hitHeart.pos, `-${dmg}`, '#fb7185');
         }
-        particles.spawnBlood(hitZombie.pos, shotAngle, isHeadshot ? 11 : 6, hitZombie.type === 'plague');
-        particles.addFloatingText(
-          hitZombie.pos,
-          isHeadshot ? `HEADSHOT -${dmg}` : `-${dmg}`,
-          isHeadshot ? '#facc15' : '#f8fafc',
-        );
-      } else if (hitNpc) {
-        const wasHostile =
-          hitNpc.faction === 'militia' || Boolean(hitNpc.hostileToPlayer) || friendlyStruckThisShot.has(hitNpc.id);
-        const isHeadshot = Math.random() < headshotChance;
-        const dmg = Math.round(rw.damage * damageMult * (isHeadshot ? 1.5 : 1));
-        hitNpc.hp -= dmg;
-        hitNpc.hurtFlashTimer = 0.16;
-        hitNpc.staggerTimer = 0.28;
-        hitNpc.telegraphTimer = 0;
-        hitNpc.aimTargetPos = null;
-        hitNpc.vel.x += Math.cos(shotAngle) * 110;
-        hitNpc.vel.y += Math.sin(shotAngle) * 110;
-        particles.spawnBlood(hitNpc.pos, shotAngle, isHeadshot ? 11 : 6, false);
-        particles.addFloatingText(
-          hitNpc.pos,
-          isHeadshot ? `HEADSHOT -${dmg}` : `-${dmg}`,
-          isHeadshot ? '#facc15' : '#f8fafc',
-        );
-        if (hitNpc.hp <= 0) {
-          callbacks.onHostileNpcKilled?.(hitNpc);
-        } else if (!wasHostile) {
-          friendlyStruckThisShot.add(hitNpc.id);
-          callbacks.onNpcShot?.(hitNpc, false);
-        }
-      } else if (hitHeart) {
-        const dmg = Math.round(rw.damage * damageMult);
-        hitHeart.hurtFlashTimer = 0.14;
-        callbacks.onPlagueHeartDamaged(hitHeart, dmg);
-        particles.spawnBlood(finalEnd, shotAngle, 7, true);
-        particles.addFloatingText(hitHeart.pos, `-${dmg}`, '#fb7185');
-      } else if (wallDist < rw.range) {
-        particles.spawnSparks(finalEnd, shotAngle + Math.PI, 4, '#cbd5e1');
       }
     }
 
@@ -922,28 +1001,98 @@ export class CombatSystem {
       return true;
     }
 
-    if (type === 'snacks') {
-      player.consumables.snacks -= 1;
-      player.fatigueCap = Math.min(player.maxStamina, player.fatigueCap + 22);
-      player.stamina = Math.min(player.fatigueCap, player.stamina + 58);
-      particles.addFloatingText(player.pos, '+58 STAMINA • -FATIGUE', '#90be6d');
-      sound.playDeposit();
-      return true;
-    }
-
-    if (type === 'plague_cure') {
-      if (player.plagueInfection <= 0) {
-        particles.addFloatingText(player.pos, 'NOT INFECTED', '#94a3b8');
-        return false;
-      }
-      player.consumables.plague_cure -= 1;
-      player.plagueInfection = 0;
-      particles.addFloatingText(player.pos, 'PLAGUE CURED!', '#6ee7b7');
-      sound.playDeposit();
-      return true;
-    }
-
     return false;
+  }
+
+  private triggerExplosiveBlast(
+    center: Vec2,
+    radius: number,
+    baseDmg: number,
+    noiseRadius: number,
+    player: Survivor,
+    zombies: Zombie[],
+    plagueHearts: PlagueHeart[],
+    segments: Segment[],
+    noise: NoiseSystem,
+    particles: ParticleSystem,
+    sound: SoundEngine,
+    camera: Camera,
+    callbacks: CombatCallbacks,
+    nowSeconds: number,
+    hostileNpcs: NPCSurvivor[],
+  ): void {
+    sound.playMolotov();
+    sound.playBloaterPop();
+    camera.addShake(0.45);
+    particles.addDecal(center, 'scorch', Math.round(radius * 0.45));
+    particles.spawnImpactRing(center, radius, '#fb7185', 4.0);
+    particles.spawnSparks(center, 0, 26, '#fb923c');
+    noise.emit(center, noiseRadius, 'explosion', zombies, segments, nowSeconds);
+
+    for (const z of zombies) {
+      if (z.hp <= 0) continue;
+      const d = dist(z.pos, center);
+      if (d > radius + z.radius) continue;
+      const falloff = Math.max(0.35, 1 - d / (radius + z.radius + 10));
+      const armorMult = z.type === 'juggernaut' ? 1.55 : 1;
+      const dmg = Math.round(baseDmg * falloff * armorMult);
+      const ang = Math.atan2(z.pos.y - center.y, z.pos.x - center.x);
+      const kb = (z.type === 'juggernaut' ? 95 : 290) * falloff;
+      z.hp -= dmg;
+      z.hurtFlashTimer = 0.22;
+      z.vel.x += Math.cos(ang) * kb;
+      z.vel.y += Math.sin(ang) * kb;
+      particles.addFloatingText(z.pos, `-${dmg}`, '#f97316');
+      if (z.hp <= 0) {
+        particles.addDyingCorpse(z, ang);
+        callbacks.onZombieKilled(z, false);
+        if (z.type === 'bloater') {
+          this.triggerBloaterPop(z, player, zombies, segments, noise, particles, sound, nowSeconds);
+        } else if (z.type === 'cinder') {
+          this.triggerCinderExplosion(z, player, zombies, segments, noise, particles, sound, camera, nowSeconds);
+        }
+      } else if (z.type === 'juggernaut') {
+        z.state = 'downed';
+        z.stateTimer = 2.4;
+        z.chargeTimer = 0;
+      } else {
+        z.state = 'staggered';
+        z.stateTimer = 1.1;
+        z.staggerMaxTimer = 1.1;
+        z.staggerDir = ang;
+      }
+    }
+
+    for (const npc of hostileNpcs) {
+      if (!npc.alive) continue;
+      const d = dist(npc.pos, center);
+      if (d <= radius + npc.radius) {
+        const dmg = Math.round(baseDmg * 0.78 * Math.max(0.35, 1 - d / (radius + 10)));
+        npc.hp -= dmg;
+        npc.hurtFlashTimer = 0.22;
+        npc.staggerTimer = 0.9;
+        particles.addFloatingText(npc.pos, `-${dmg} BLAST`, '#fb923c');
+        if (npc.hp <= 0) callbacks.onHostileNpcKilled?.(npc);
+      }
+    }
+
+    for (const ph of plagueHearts) {
+      if (!ph.destroyed && dist(ph.pos, center) <= radius + ph.radius) {
+        const dmg = Math.round(baseDmg * 1.05);
+        callbacks.onPlagueHeartDamaged(ph, dmg);
+        particles.addFloatingText(ph.pos, `-${dmg} BLAST!`, '#fb7185');
+      }
+    }
+
+    const pd = dist(player.pos, center);
+    if (player.alive && pd <= radius * 0.75 + player.radius && player.dodgeTimer <= 0) {
+      const { hpDamage } = applyPlayerDamage(player, Math.round(28 * (1 - pd / (radius + 12))), particles);
+      if (hpDamage > 0) {
+        player.hurtFlashTimer = 0.25;
+        particles.addFloatingText(player.pos, `-${hpDamage} SHRAPNEL`, '#ef4444');
+        interruptPlayerBandage(player, particles);
+      }
+    }
   }
 
   public throwSelectedItem(
@@ -1122,6 +1271,45 @@ export class CombatSystem {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
     }
 
+    // Tick queued burst rifle rounds
+    if (this.burstShotsLeft > 0) {
+      if (
+        !player.alive ||
+        player.reloadTimer > 0 ||
+        player.dodgeTimer > 0 ||
+        player.stunTimer > 0 ||
+        player.bandageTimer > 0 ||
+        this.activeFinisher !== null
+      ) {
+        this.burstShotsLeft = 0;
+      } else {
+        this.burstTimer -= dt;
+        if (this.burstTimer <= 0) {
+          const rw = getActiveFirearm(player);
+          if (rw.ammoInMag > 0 && rw.burstCount && rw.burstCount > 1) {
+            this.fireSingleShot(
+              player,
+              zombies,
+              plagueHearts,
+              segments,
+              noise,
+              particles,
+              sound,
+              camera,
+              callbacks,
+              nowSeconds,
+              hostileNpcs,
+              this.burstDamageMult,
+            );
+            this.burstShotsLeft -= 1;
+            this.burstTimer = 0.075;
+          } else {
+            this.burstShotsLeft = 0;
+          }
+        }
+      }
+    }
+
     // Tick delayed melee windup -> impact resolution
     if (player.pendingMelee) {
       player.pendingMelee.timer -= dt;
@@ -1248,8 +1436,134 @@ export class CombatSystem {
               particles.addFloatingText(ph.pos, '-95 BURN!', '#fb923c');
             }
           }
+        } else if (pr.throwType === 'frag_grenade') {
+          this.triggerExplosiveBlast(
+            pr.pos,
+            165,
+            150,
+            820,
+            player,
+            zombies,
+            plagueHearts,
+            segments,
+            noise,
+            particles,
+            sound,
+            camera,
+            callbacks,
+            nowSeconds,
+            hostileNpcs,
+          );
+        } else if (pr.throwType === 'pipe_bomb') {
+          this.pipeBombs.push({
+            id: this.nextId++,
+            pos: { x: pr.pos.x, y: pr.pos.y },
+            timer: 3.1,
+            beepTimer: 0,
+          });
+          sound.playFirecracker();
+          particles.addFloatingText(pr.pos, 'PIPE BOMB ARMED!', '#f59e0b');
+        } else if (pr.throwType === 'flashbang') {
+          sound.playGunshot(true, false);
+          sound.playParrySuccess();
+          camera.addShake(0.24);
+          const flashR = 215;
+          particles.spawnImpactRing(pr.pos, flashR, '#e0f2fe', 4.5);
+          particles.spawnSparks(pr.pos, 0, 22, '#bae6fd');
+          noise.emit(pr.pos, 640, 'explosion', zombies, segments, nowSeconds);
+          for (const z of zombies) {
+            if (z.hp <= 0 || z.type === 'bloater') continue;
+            if (dist(z.pos, pr.pos) <= flashR + z.radius) {
+              const ang = Math.atan2(z.pos.y - pr.pos.y, z.pos.x - pr.pos.x);
+              if (z.type === 'juggernaut') {
+                z.state = 'downed';
+                z.stateTimer = 3.0;
+                z.chargeTimer = 0;
+              } else {
+                z.state = 'staggered';
+                z.stateTimer = 4.5;
+                z.staggerMaxTimer = 4.5;
+                z.staggerDir = ang;
+                z.isCounterStaggered = true;
+              }
+              particles.addFloatingText(z.pos, 'STUNNED!', '#38bdf8');
+            }
+          }
+          for (const npc of hostileNpcs) {
+            if (!npc.alive) continue;
+            if (dist(npc.pos, pr.pos) <= flashR + npc.radius) {
+              npc.staggerTimer = 4.2;
+              npc.telegraphTimer = 0;
+              npc.aimTargetPos = null;
+              particles.addFloatingText(npc.pos, 'BLINDED!', '#38bdf8');
+            }
+          }
+        } else if (pr.throwType === 'smoke_bomb') {
+          sound.playSearchTick(false);
+          this.smokeClouds.push({
+            id: this.nextId++,
+            pos: { x: pr.pos.x, y: pr.pos.y },
+            radius: 175,
+            timer: 11.0,
+            maxTimer: 11.0,
+          });
+          particles.spawnImpactRing(pr.pos, 145, '#cbd5e1', 3.0);
+          particles.addFloatingText(pr.pos, 'SMOKE DEPLOYED', '#cbd5e1');
+          noise.emit(pr.pos, 110, 'player', zombies, segments, nowSeconds);
         }
         this.projectiles.splice(i, 1);
+      }
+    }
+
+    // Update Pipe Bomb Lures -> Detonation
+    for (let i = this.pipeBombs.length - 1; i >= 0; i--) {
+      const pb = this.pipeBombs[i];
+      pb.timer -= dt;
+      pb.beepTimer -= dt;
+      if (pb.beepTimer <= 0) {
+        pb.beepTimer = 0.42;
+        sound.playEmptyClick();
+        noise.emit(pb.pos, 460, 'decoy', zombies, segments, nowSeconds);
+        particles.spawnImpactRing(pb.pos, 46, '#f59e0b', 2.0);
+      }
+      if (pb.timer <= 0) {
+        this.triggerExplosiveBlast(
+          pb.pos,
+          155,
+          145,
+          800,
+          player,
+          zombies,
+          plagueHearts,
+          segments,
+          noise,
+          particles,
+          sound,
+          camera,
+          callbacks,
+          nowSeconds,
+          hostileNpcs,
+        );
+        this.pipeBombs.splice(i, 1);
+      }
+    }
+
+    // Update Smoke Clouds
+    for (let i = this.smokeClouds.length - 1; i >= 0; i--) {
+      const sc = this.smokeClouds[i];
+      sc.timer -= dt;
+      if (Math.random() < dt * 18) {
+        const ang = Math.random() * Math.PI * 2;
+        const rr = Math.random() * sc.radius * 0.72;
+        particles.spawnSparks(
+          { x: sc.pos.x + Math.cos(ang) * rr, y: sc.pos.y + Math.sin(ang) * rr },
+          ang,
+          1,
+          '#cbd5e1',
+        );
+      }
+      if (sc.timer <= 0) {
+        this.smokeClouds.splice(i, 1);
       }
     }
 

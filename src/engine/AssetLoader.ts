@@ -20,7 +20,19 @@ export type SpriteKey =
   | 'weapon_tactical_knife'
   | 'weapon_baseball_bat'
   | 'weapon_katana'
+  | 'weapon_sledgehammer'
+  | 'weapon_spear'
+  | 'weapon_hatchet'
+  | 'weapon_cleaver'
+  | 'weapon_riot_baton'
   | 'weapon_pistol_9mm'
+  | 'weapon_sawed_off'
+  | 'weapon_machine_pistol'
+  | 'weapon_combat_shotgun'
+  | 'weapon_lever_action'
+  | 'weapon_burst_rifle'
+  | 'weapon_crossbow'
+  | 'weapon_anti_materiel'
   | 'weapon_suppressed_22'
   | 'weapon_tactical_45'
   | 'weapon_revolver_357'
@@ -31,6 +43,9 @@ export type SpriteKey =
   | 'weapon_service_rifle'
   | 'weapon_hunting_rifle'
   | 'zombie_walker'
+  | 'zombie_walker_2'
+  | 'zombie_walker_3'
+  | 'zombie_walker_4'
   | 'zombie_plague'
   | 'zombie_screamer'
   | 'zombie_bloater'
@@ -78,7 +93,19 @@ const SPRITE_FILES: Record<SpriteKey, string> = {
   weapon_tactical_knife: `${ASSET_BASE}assets/sprites/weapons/weapon_tactical_knife.png`,
   weapon_baseball_bat: `${ASSET_BASE}assets/sprites/weapons/weapon_baseball_bat.png`,
   weapon_katana: `${ASSET_BASE}assets/sprites/weapons/weapon_katana.png`,
+  weapon_sledgehammer: `${ASSET_BASE}assets/sprites/weapons/weapon_sledgehammer.png`,
+  weapon_spear: `${ASSET_BASE}assets/sprites/weapons/weapon_spear.png`,
+  weapon_hatchet: `${ASSET_BASE}assets/sprites/weapons/weapon_hatchet.png`,
+  weapon_cleaver: `${ASSET_BASE}assets/sprites/weapons/weapon_cleaver.png`,
+  weapon_riot_baton: `${ASSET_BASE}assets/sprites/weapons/weapon_riot_baton.png`,
   weapon_pistol_9mm: `${ASSET_BASE}assets/sprites/weapons/weapon_pistol_9mm.png`,
+  weapon_sawed_off: `${ASSET_BASE}assets/sprites/weapons/weapon_sawed_off.png`,
+  weapon_machine_pistol: `${ASSET_BASE}assets/sprites/weapons/weapon_machine_pistol.png`,
+  weapon_combat_shotgun: `${ASSET_BASE}assets/sprites/weapons/weapon_combat_shotgun.png`,
+  weapon_lever_action: `${ASSET_BASE}assets/sprites/weapons/weapon_lever_action.png`,
+  weapon_burst_rifle: `${ASSET_BASE}assets/sprites/weapons/weapon_burst_rifle.png`,
+  weapon_crossbow: `${ASSET_BASE}assets/sprites/weapons/weapon_crossbow.png`,
+  weapon_anti_materiel: `${ASSET_BASE}assets/sprites/weapons/weapon_anti_materiel.png`,
   weapon_suppressed_22: `${ASSET_BASE}assets/sprites/weapons/weapon_suppressed_22.png`,
   weapon_tactical_45: `${ASSET_BASE}assets/sprites/weapons/weapon_tactical_45.png`,
   weapon_revolver_357: `${ASSET_BASE}assets/sprites/weapons/weapon_revolver_357.png`,
@@ -89,6 +116,9 @@ const SPRITE_FILES: Record<SpriteKey, string> = {
   weapon_service_rifle: `${ASSET_BASE}assets/sprites/weapons/weapon_service_rifle.png`,
   weapon_hunting_rifle: `${ASSET_BASE}assets/sprites/weapons/weapon_hunting_rifle.png`,
   zombie_walker: `${ASSET_BASE}assets/sprites/zombie_walker.png`,
+  zombie_walker_2: `${ASSET_BASE}assets/sprites/zombie_walker_2.png`,
+  zombie_walker_3: `${ASSET_BASE}assets/sprites/zombie_walker_3.png`,
+  zombie_walker_4: `${ASSET_BASE}assets/sprites/zombie_walker_4.png`,
   zombie_plague: `${ASSET_BASE}assets/sprites/zombie_plague.png`,
   zombie_screamer: `${ASSET_BASE}assets/sprites/zombie_screamer.png`,
   zombie_bloater: `${ASSET_BASE}assets/sprites/zombie_bloater.png`,
@@ -128,6 +158,21 @@ export function getCharacterSpriteKey(id: string, isHostile = false): SpriteKey 
 export function getWeaponSpriteKey(weaponId: string): SpriteKey | null {
   const key = `weapon_${weaponId}` as SpriteKey;
   return key in SPRITE_FILES ? key : null;
+}
+
+const WALKER_SPRITE_VARIANTS: SpriteKey[] = [
+  'zombie_walker',
+  'zombie_walker_2',
+  'zombie_walker_3',
+  'zombie_walker_4',
+];
+
+export function getZombieSpriteKey(zombieType: string, variant?: number): SpriteKey {
+  if (zombieType === 'walker' && typeof variant === 'number' && variant >= 0) {
+    return WALKER_SPRITE_VARIANTS[variant % WALKER_SPRITE_VARIANTS.length];
+  }
+  const key = `zombie_${zombieType}` as SpriteKey;
+  return key in SPRITE_FILES ? key : 'zombie_walker';
 }
 
 export function getSpriteUrl(key: SpriteKey): string {

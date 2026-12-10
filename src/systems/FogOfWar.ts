@@ -3,7 +3,7 @@ import type { Vec2 } from '../types/game';
 export class FogOfWar {
   public readonly worldWidth: number;
   public readonly worldHeight: number;
-  public readonly cellSize = 40;
+  public readonly cellSize = 80;
   public readonly cols: number;
   public readonly rows: number;
   private grid: Uint8Array;
@@ -11,7 +11,7 @@ export class FogOfWar {
 
   public readonly fogCanvas: HTMLCanvasElement;
   private fogCtx: CanvasRenderingContext2D;
-  private readonly fogScale = 1 / 20; // 4800x3600 -> 240x180
+  private readonly fogScale = 1 / 40; // 9600x7200 -> 240x180
 
   constructor(worldWidth: number, worldHeight: number) {
     this.worldWidth = worldWidth;

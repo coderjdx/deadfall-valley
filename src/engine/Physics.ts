@@ -194,14 +194,51 @@ export function raycastDistance(
 ): number {
   const dx = Math.cos(angle);
   const dy = Math.sin(angle);
+  const ex = origin.x + dx * maxDist;
+  const ey = origin.y + dy * maxDist;
+  const minX = Math.min(origin.x, ex) - 2;
+  const maxX = Math.max(origin.x, ex) + 2;
+  const minY = Math.min(origin.y, ey) - 2;
+  const maxY = Math.max(origin.y, ey) + 2;
   let best = maxDist;
   for (let i = 0; i < segments.length; i++) {
-    const t = raySegmentIntersect(origin.x, origin.y, dx, dy, segments[i]);
+    const s = segments[i];
+    if (
+      (s.x1 < minX && s.x2 < minX) ||
+      (s.x1 > maxX && s.x2 > maxX) ||
+      (s.y1 < minY && s.y2 < minY) ||
+      (s.y1 > maxY && s.y2 > maxY)
+    ) {
+      continue;
+    }
+    const t = raySegmentIntersect(origin.x, origin.y, dx, dy, s);
     if (t !== null && t < best) {
       best = t;
     }
   }
   return best;
+}
+
+export function distanceToSegmentSq(
+  px: number,
+  py: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+): { distSq: number; cx: number; cy: number } {
+  const vx = x2 - x1;
+  const vy = y2 - y1;
+  const len2 = vx * vx + vy * vy;
+  let t = 0;
+  if (len2 > 1e-6) {
+    t = Math.max(0, Math.min(1, ((px - x1) * vx + (py - y1) * vy) / len2));
+  }
+  const cx = x1 + vx * t;
+  const cy = y1 + vy * t;
+  const dx = px - cx;
+  const dy = py - cy;
+  return { distSq: dx * dx + dy * dy, cx, cy };
 }
 
 export function lineCircleIntersect(
