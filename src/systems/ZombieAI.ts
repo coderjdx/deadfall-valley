@@ -12,6 +12,7 @@ import type {
   Building,
   BushProp,
   Door,
+  NPCSurvivor,
   PlagueHeart,
   Rect,
   Segment,
@@ -22,7 +23,12 @@ import type {
 } from '../types/game';
 import { isPointInWater, resolveWaterAndRockCollisions, type WorldData } from '../world/TileMap';
 import type { CombatSystem } from './CombatSystem';
-import { applyPlayerDamage, interruptPlayerBandage } from './CombatSystem';
+import {
+  applyNpcDamage,
+  applyPlayerDamage,
+  interruptNpcBandage,
+  interruptPlayerBandage,
+} from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
 
@@ -663,8 +669,13 @@ export class ZombieAI {
     world?: WorldData,
     playerInSmoke = false,
     onBleedKill?: (z: Zombie) => void,
+    npcs: NPCSurvivor[] = [],
+    onNpcKilled?: (npc: NPCSurvivor) => void,
   ): void {
     const playerHiddenInBush = this.isPlayerInBush(player, bushes);
+    const recruitedAllies = npcs.filter(
+      (n) => n.alive && !n.controlledByPlayer && n.faction === 'community' && n.recruited,
+    );
 
     // Cleanup dead zombies (trigger Cinder blast if killed outside CombatSystem)
     for (let i = this.zombies.length - 1; i >= 0; i--) {
@@ -681,6 +692,8 @@ export class ZombieAI {
             sound,
             camera,
             nowSeconds,
+            recruitedAllies,
+            onNpcKilled,
           );
         }
         this.zombies.splice(i, 1);
@@ -811,11 +824,38 @@ export class ZombieAI {
           player.vel.y += Math.sin(z.angle) * 260;
           z.chargeTimer = 0;
           z.attackCooldown = 1.35;
+        } else {
+          for (const ally of recruitedAllies) {
+            if (!ally.alive) continue;
+            if (
+              dist(z.pos, ally.pos) <= z.radius + ally.radius + 14 &&
+              hasLineOfSight(z.pos, ally.pos, solidSegments)
+            ) {
+              this.damageNpc(
+                z,
+                ally,
+                player,
+                particles,
+                sound,
+                combat,
+                this.zombies,
+                segments,
+                noise,
+                nowSeconds,
+                onNpcKilled,
+              );
+              ally.vel.x += Math.cos(z.angle) * 260;
+              ally.vel.y += Math.sin(z.angle) * 260;
+              z.chargeTimer = 0;
+              z.attackCooldown = 1.35;
+              break;
+            }
+          }
         }
         continue;
       }
 
-      // Check sight of player
+      // Check sight of player & recruited community survivors
       const dToPlayer = dist(z.pos, player.pos);
       let sightRange = z.type === 'feral' ? 350 : 250;
       if (player.isCrouching) sightRange *= 0.62;
@@ -834,15 +874,58 @@ export class ZombieAI {
         inFov &&
         hasLineOfSight(z.pos, player.pos, segments);
 
-      if (!canSeePlayer && playerInSmoke && dToPlayer > 85 && z.state === 'chase') {
+      let seenAlly: NPCSurvivor | null = null;
+      let seenAllyDist = Infinity;
+      let closestAlly: NPCSurvivor | null = null;
+      let closestAllyDist = Infinity;
+      const allySightBase = (z.type === 'feral' ? 340 : 245) * (player.isCrouching ? 0.85 : 1);
+      for (const ally of recruitedAllies) {
+        if (!ally.alive) continue;
+        const dAlly = dist(z.pos, ally.pos);
+        if (dAlly < closestAllyDist) {
+          closestAllyDist = dAlly;
+          closestAlly = ally;
+        }
+        const allyInSmoke = combat.isPointInSmoke(ally.pos);
+        const angAlly = Math.atan2(ally.pos.y - z.pos.y, ally.pos.x - z.pos.x);
+        const inFovAlly = Math.abs(angleDiff(z.angle, angAlly)) <= fov * 0.5 || dAlly < 48;
+        if (
+          !(allyInSmoke && dAlly > 85) &&
+          dAlly <= allySightBase &&
+          inFovAlly &&
+          hasLineOfSight(z.pos, ally.pos, segments) &&
+          dAlly < seenAllyDist
+        ) {
+          seenAllyDist = dAlly;
+          seenAlly = ally;
+        }
+      }
+
+      let targetPos = player.pos;
+      let dToTarget = dToPlayer;
+      let angleToTarget = angleToPlayer;
+      let canSeeTarget = canSeePlayer;
+
+      if (seenAlly && (!canSeePlayer || seenAllyDist < dToPlayer)) {
+        targetPos = seenAlly.pos;
+        dToTarget = seenAllyDist;
+        angleToTarget = Math.atan2(seenAlly.pos.y - z.pos.y, seenAlly.pos.x - z.pos.x);
+        canSeeTarget = true;
+      } else if (!canSeePlayer && closestAlly && (!player.alive || closestAllyDist < dToPlayer)) {
+        targetPos = closestAlly.pos;
+        dToTarget = closestAllyDist;
+        angleToTarget = Math.atan2(closestAlly.pos.y - z.pos.y, closestAlly.pos.x - z.pos.x);
+      }
+
+      if (!canSeeTarget && playerInSmoke && dToPlayer > 85 && z.state === 'chase') {
         z.alertTimer = Math.min(z.alertTimer, 0.35);
       }
 
-      if (canSeePlayer) {
+      if (canSeeTarget) {
         if (z.state !== 'chase' && z.state !== 'windup' && z.state !== 'attack' && Math.random() < 0.35) {
           sound.playZombieGroan();
         }
-        z.alertTarget = { x: player.pos.x, y: player.pos.y };
+        z.alertTarget = { x: targetPos.x, y: targetPos.y };
         z.alertTimer = 4.5;
         if (z.state !== 'windup' && z.state !== 'attack') {
           z.state = 'chase';
@@ -850,7 +933,7 @@ export class ZombieAI {
       }
 
       // Screamer special windup -> shriek
-      if (z.type === 'screamer' && z.state === 'chase' && dToPlayer < 250 && canSeePlayer) {
+      if (z.type === 'screamer' && z.state === 'chase' && dToTarget < 250 && canSeeTarget) {
         z.state = 'windup';
         z.stateTimer = 0.95;
         z.windupMaxTimer = 0.95;
@@ -860,7 +943,7 @@ export class ZombieAI {
 
       if (z.state === 'windup') {
         z.stateTimer -= dt;
-        z.angle = angleToPlayer;
+        z.angle = angleToTarget;
         z.vel.x *= Math.exp(-10 * dt);
         z.vel.y *= Math.exp(-10 * dt);
         if (z.stateTimer <= 0) {
@@ -878,6 +961,14 @@ export class ZombieAI {
               particles.addFloatingText(player.pos, 'STUNNED!', '#fbbf24');
               interruptPlayerBandage(player, particles);
             }
+            for (const ally of recruitedAllies) {
+              if (!ally.alive) continue;
+              if (dist(z.pos, ally.pos) < 175) {
+                ally.staggerTimer = Math.max(ally.staggerTimer, 0.55);
+                particles.addFloatingText(ally.pos, 'STUNNED!', '#fbbf24');
+                interruptNpcBandage(ally, particles);
+              }
+            }
             z.state = 'chase';
             z.attackCooldown = 4.5;
           } else if (z.type === 'spitter') {
@@ -885,8 +976,8 @@ export class ZombieAI {
             z.attackAnimMaxTimer = 0.28;
             particles.spawnSparks(z.pos, z.angle, 9, '#a3e635');
             particles.spawnImpactRing(z.pos, 26, '#a3e635', 2.2);
-            if (player.alive) {
-              combat.spawnAcidSpit(z.pos, { x: player.pos.x, y: player.pos.y });
+            if (player.alive || seenAlly || closestAlly) {
+              combat.spawnAcidSpit(z.pos, { x: targetPos.x, y: targetPos.y });
               sound.playBloaterPop();
             }
             z.spitCooldown = 3.8;
@@ -934,13 +1025,35 @@ export class ZombieAI {
               particles.addMeleeArc(z.pos, z.angle, 1.25, z.radius + 20, 'rgba(248, 113, 113, 0.55)', 1, false);
             }
 
+            const reachBonus = z.type === 'juggernaut' ? 24 : 20;
             if (
-              dToPlayer <= z.radius + player.radius + (z.type === 'juggernaut' ? 24 : 20) &&
+              dToPlayer <= z.radius + player.radius + reachBonus &&
               player.dodgeTimer <= 0 &&
               player.alive &&
               hasLineOfSight(z.pos, player.pos, solidSegments)
             ) {
               this.damagePlayer(z, player, particles, sound, camera, combat, this.zombies, segments, noise, nowSeconds);
+            }
+            for (const ally of recruitedAllies) {
+              if (!ally.alive || z.hp <= 0) continue;
+              if (
+                dist(z.pos, ally.pos) <= z.radius + ally.radius + reachBonus &&
+                hasLineOfSight(z.pos, ally.pos, solidSegments)
+              ) {
+                this.damageNpc(
+                  z,
+                  ally,
+                  player,
+                  particles,
+                  sound,
+                  combat,
+                  this.zombies,
+                  segments,
+                  noise,
+                  nowSeconds,
+                  onNpcKilled,
+                );
+              }
             }
             z.state = 'chase';
             z.attackCooldown = z.type === 'feral' || z.type === 'stalker' ? 0.65 : 1.05;
@@ -950,15 +1063,29 @@ export class ZombieAI {
       }
 
       // Bloater proximity detonation
-      if (
-        z.type === 'bloater' &&
-        player.alive &&
-        dToPlayer < z.radius + player.radius + 20 &&
-        hasLineOfSight(z.pos, player.pos, solidSegments)
-      ) {
-        z.hp = 0;
-        combat.triggerBloaterPop(z, player, this.zombies, segments, noise, particles, sound, nowSeconds);
-        continue;
+      if (z.type === 'bloater') {
+        const popsPlayer =
+          player.alive &&
+          dToPlayer < z.radius + player.radius + 20 &&
+          hasLineOfSight(z.pos, player.pos, solidSegments);
+        let popsAlly = false;
+        if (!popsPlayer) {
+          for (const ally of recruitedAllies) {
+            if (!ally.alive) continue;
+            if (
+              dist(z.pos, ally.pos) < z.radius + ally.radius + 20 &&
+              hasLineOfSight(z.pos, ally.pos, solidSegments)
+            ) {
+              popsAlly = true;
+              break;
+            }
+          }
+        }
+        if (popsPlayer || popsAlly) {
+          z.hp = 0;
+          combat.triggerBloaterPop(z, player, this.zombies, segments, noise, particles, sound, nowSeconds);
+          continue;
+        }
       }
 
       // Movement & state decision
@@ -966,7 +1093,7 @@ export class ZombieAI {
       let moveSpeed = z.speed;
 
       if (z.state === 'chase') {
-        if (!canSeePlayer) {
+        if (!canSeeTarget) {
           z.alertTimer -= dt;
           if (z.alertTimer <= 0 || !z.alertTarget) {
             z.state = 'wander';
@@ -975,17 +1102,16 @@ export class ZombieAI {
             moveTarget = z.alertTarget;
           }
         } else {
-          z.alertTarget = { x: player.pos.x, y: player.pos.y };
+          z.alertTarget = { x: targetPos.x, y: targetPos.y };
           moveTarget = z.alertTarget;
         }
 
         // Juggernaut telegraphed charge windup
         if (
           z.type === 'juggernaut' &&
-          player.alive &&
-          canSeePlayer &&
-          dToPlayer >= 110 &&
-          dToPlayer <= 300 &&
+          canSeeTarget &&
+          dToTarget >= 110 &&
+          dToTarget <= 300 &&
           (z.chargeCooldown ?? 0) <= 0
         ) {
           z.state = 'windup';
@@ -1000,10 +1126,9 @@ export class ZombieAI {
         // Spitter ranged acid spit windup & kiting
         if (
           z.type === 'spitter' &&
-          player.alive &&
-          canSeePlayer &&
-          dToPlayer >= 115 &&
-          dToPlayer <= 295 &&
+          canSeeTarget &&
+          dToTarget >= 115 &&
+          dToTarget <= 295 &&
           (z.spitCooldown ?? 0) <= 0
         ) {
           z.state = 'windup';
@@ -1018,10 +1143,9 @@ export class ZombieAI {
         // Feral short-burst sprinting (triggers periodic 0.85s predatory sprints)
         if (
           z.type === 'feral' &&
-          player.alive &&
-          canSeePlayer &&
-          dToPlayer >= 95 &&
-          dToPlayer <= 340 &&
+          canSeeTarget &&
+          dToTarget >= 95 &&
+          dToTarget <= 340 &&
           (z.feralBurstCooldown ?? 0) <= 0 &&
           (z.feralBurstTimer ?? 0) <= 0
         ) {
@@ -1050,29 +1174,40 @@ export class ZombieAI {
         }
 
         if (z.type === 'spitter' && moveTarget) {
-          if (dToPlayer < 110) {
+          if (dToTarget < 110) {
             moveTarget = {
-              x: z.pos.x - (player.pos.x - z.pos.x),
-              y: z.pos.y - (player.pos.y - z.pos.y),
+              x: z.pos.x - (targetPos.x - z.pos.x),
+              y: z.pos.y - (targetPos.y - z.pos.y),
             };
-          } else if (dToPlayer <= 230 && (z.spitCooldown ?? 0) > 0) {
+          } else if (dToTarget <= 230 && (z.spitCooldown ?? 0) > 0) {
             moveSpeed *= 0.45;
           }
-        } else if (z.type === 'stalker' && moveTarget && dToPlayer > 110 && dToPlayer < 310) {
+        } else if (z.type === 'stalker' && moveTarget && dToTarget > 110 && dToTarget < 310) {
           const sign = z.id.charCodeAt(z.id.length - 1) % 2 === 0 ? 1 : -1;
-          const perpX = -Math.sin(angleToPlayer) * sign * 65;
-          const perpY = Math.cos(angleToPlayer) * sign * 65;
+          const perpX = -Math.sin(angleToTarget) * sign * 65;
+          const perpY = Math.cos(angleToTarget) * sign * 65;
           moveTarget = { x: moveTarget.x + perpX, y: moveTarget.y + perpY };
         }
 
-        // Start melee windup if close to player
-        if (
+        // Start melee windup if close to player or a recruited ally
+        const meleeExtra = z.type === 'juggernaut' ? 22 : 16;
+        let inMeleeRange =
           player.alive &&
-          dToPlayer <= z.radius + player.radius + (z.type === 'juggernaut' ? 22 : 16) &&
-          z.attackCooldown <= 0 &&
-          z.type !== 'screamer' &&
-          hasLineOfSight(z.pos, player.pos, solidSegments)
-        ) {
+          dToPlayer <= z.radius + player.radius + meleeExtra &&
+          hasLineOfSight(z.pos, player.pos, solidSegments);
+        if (!inMeleeRange) {
+          for (const ally of recruitedAllies) {
+            if (!ally.alive) continue;
+            if (
+              dist(z.pos, ally.pos) <= z.radius + ally.radius + meleeExtra &&
+              hasLineOfSight(z.pos, ally.pos, solidSegments)
+            ) {
+              inMeleeRange = true;
+              break;
+            }
+          }
+        }
+        if (inMeleeRange && z.attackCooldown <= 0 && z.type !== 'screamer') {
           z.state = 'windup';
           z.isChargingWindup = false;
           z.feralBurstTimer = 0;
@@ -1306,6 +1441,72 @@ export class ZombieAI {
     if (z.type === 'bloater') {
       z.hp = 0;
       combat.triggerBloaterPop(z, player, zombies, segments, noise, particles, sound, nowSeconds);
+    }
+  }
+
+  private damageNpc(
+    z: Zombie,
+    npc: NPCSurvivor,
+    player: Survivor,
+    particles: ParticleSystem,
+    sound: SoundEngine,
+    combat: CombatSystem,
+    zombies: Zombie[],
+    segments: Segment[],
+    noise: NoiseSystem,
+    nowSeconds: number,
+    onNpcKilled?: (npc: NPCSurvivor) => void,
+  ): void {
+    const dmgMap: Record<ZombieType, number> = {
+      walker: 14,
+      plague: 18,
+      screamer: 10,
+      bloater: 22,
+      feral: 24,
+      juggernaut: 32,
+      spitter: 14,
+      stalker: 20,
+      cinder: 18,
+    };
+    const dmg = dmgMap[z.type];
+    const { hpDamage, armorAbsorbed } = applyNpcDamage(npc, dmg, particles);
+    npc.hurtFlashTimer = 0.28;
+    npc.staggerTimer = Math.max(npc.staggerTimer, 0.24);
+    npc.telegraphTimer = 0;
+    npc.aimTargetPos = null;
+    interruptNpcBandage(npc, particles);
+    if (dist(npc.pos, player.pos) < 520) {
+      sound.playHurt();
+    }
+
+    const ang = Math.atan2(npc.pos.y - z.pos.y, npc.pos.x - z.pos.x);
+    npc.vel.x += Math.cos(ang) * 155;
+    npc.vel.y += Math.sin(ang) * 155;
+
+    particles.spawnImpactRing(npc.pos, 28, armorAbsorbed > 0 ? '#38bdf8' : '#ef4444', 2.6);
+    particles.spawnBlood(npc.pos, ang, 7, false);
+    particles.addFloatingText(
+      npc.pos,
+      armorAbsorbed > 0 ? `-${hpDamage} (ARM -${armorAbsorbed})` : `-${hpDamage}`,
+      '#ef4444',
+    );
+
+    if (z.type === 'plague') {
+      npc.plagueInfection = Math.min(100, npc.plagueInfection + 16);
+      particles.addFloatingText({ x: npc.pos.x, y: npc.pos.y - 14 }, '+PLAGUE!', '#fb7185');
+    }
+
+    if (z.type === 'bloater') {
+      z.hp = 0;
+      combat.triggerBloaterPop(z, player, zombies, segments, noise, particles, sound, nowSeconds);
+    }
+
+    if (npc.plagueInfection >= 100 && npc.hp > 0) {
+      npc.hp = 0;
+      particles.addFloatingText(npc.pos, 'SUCCUMBED TO PLAGUE!', '#e11d48');
+    }
+    if (npc.hp <= 0) {
+      onNpcKilled?.(npc);
     }
   }
 

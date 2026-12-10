@@ -38,6 +38,45 @@ export function interruptPlayerBandage(player: Survivor, particles: ParticleSyst
   }
 }
 
+export function interruptNpcBandage(npc: NPCSurvivor, particles: ParticleSystem): void {
+  if ((npc.bandageTimer ?? 0) > 0) {
+    npc.bandageTimer = 0;
+    npc.pendingHealAmount = 0;
+    npc.pendingHealCuresPlague = 0;
+    particles.addFloatingText(
+      { x: npc.pos.x, y: npc.pos.y - 18 },
+      'HEAL WASTED!',
+      '#ef4444',
+    );
+  }
+}
+
+export function applyNpcDamage(
+  npc: NPCSurvivor,
+  rawDamage: number,
+  particles: ParticleSystem,
+  bypassArmor = false,
+): { hpDamage: number; armorAbsorbed: number } {
+  const cleanRaw = Math.max(0, rawDamage);
+  if (!bypassArmor && npc.armor && npc.armor.armor > 0 && cleanRaw > 0) {
+    const absorbed = Math.min(
+      npc.armor.armor,
+      Math.max(1, Math.round(cleanRaw * npc.armor.damageReduction)),
+    );
+    npc.armor.armor = Math.max(0, npc.armor.armor - absorbed);
+    const hpDamage = Math.max(1, Math.round(cleanRaw - absorbed));
+    npc.hp = Math.max(0, npc.hp - hpDamage);
+    if (npc.armor.armor <= 0) {
+      npc.armor = null;
+      particles.addFloatingText({ x: npc.pos.x, y: npc.pos.y - 26 }, 'ARMOR BROKEN!', '#60a5fa');
+    }
+    return { hpDamage, armorAbsorbed: absorbed };
+  }
+  const hpDamage = Math.round(cleanRaw);
+  npc.hp = Math.max(0, npc.hp - hpDamage);
+  return { hpDamage, armorAbsorbed: 0 };
+}
+
 export function applyPlayerDamage(
   player: Survivor,
   rawDamage: number,
@@ -68,6 +107,7 @@ export interface CombatCallbacks {
   onZombieKilled: (z: Zombie, stealth: boolean) => void;
   onPlagueHeartDamaged: (ph: PlagueHeart, damage: number) => void;
   onHostileNpcKilled?: (npc: NPCSurvivor) => void;
+  onCommunityAllyKilled?: (npc: NPCSurvivor) => void;
   onNpcShot?: (npc: NPCSurvivor, wasHostile: boolean) => void;
   onPlayerShot?: () => void;
 }
@@ -83,6 +123,8 @@ export class CombatSystem {
   public activeFinisher: ActiveFinisher | null = null;
   private burstShotsLeft = 0;
   private burstTimer = 0;
+  private frameCommunityAllies: NPCSurvivor[] = [];
+  private frameOnAllyKilled?: (npc: NPCSurvivor) => void;
   private burstDamageMult = 1;
 
   public isPointInSmoke(p: Vec2): boolean {
@@ -1021,6 +1063,7 @@ export class CombatSystem {
     callbacks: CombatCallbacks,
     nowSeconds: number,
     hostileNpcs: NPCSurvivor[],
+    communityAllies: NPCSurvivor[] = [],
   ): void {
     sound.playMolotov();
     sound.playBloaterPop();
@@ -1050,7 +1093,19 @@ export class CombatSystem {
         if (z.type === 'bloater') {
           this.triggerBloaterPop(z, player, zombies, segments, noise, particles, sound, nowSeconds);
         } else if (z.type === 'cinder') {
-          this.triggerCinderExplosion(z, player, zombies, segments, noise, particles, sound, camera, nowSeconds);
+          this.triggerCinderExplosion(
+            z,
+            player,
+            zombies,
+            segments,
+            noise,
+            particles,
+            sound,
+            camera,
+            nowSeconds,
+            communityAllies,
+            callbacks.onCommunityAllyKilled,
+          );
         }
       } else if (z.type === 'juggernaut') {
         z.state = 'downed';
@@ -1092,6 +1147,22 @@ export class CombatSystem {
         player.hurtFlashTimer = 0.25;
         particles.addFloatingText(player.pos, `-${hpDamage} SHRAPNEL`, '#ef4444');
         interruptPlayerBandage(player, particles);
+      }
+    }
+
+    for (const ally of communityAllies) {
+      if (!ally.alive) continue;
+      const ad = dist(ally.pos, center);
+      if (ad <= radius * 0.8 + ally.radius) {
+        const raw = Math.round(baseDmg * 0.45 * Math.max(0.25, 1 - ad / (radius + 14)));
+        const { hpDamage } = applyNpcDamage(ally, raw, particles);
+        if (hpDamage > 0) {
+          ally.hurtFlashTimer = 0.25;
+          ally.staggerTimer = 0.55;
+          particles.addFloatingText(ally.pos, `-${hpDamage} BLAST`, '#ef4444');
+          interruptNpcBandage(ally, particles);
+          if (ally.hp <= 0) callbacks.onCommunityAllyKilled?.(ally);
+        }
       }
     }
   }
@@ -1225,6 +1296,8 @@ export class CombatSystem {
     sound: SoundEngine,
     camera: Camera,
     nowSeconds: number,
+    communityAllies: NPCSurvivor[] = [],
+    onCommunityAllyKilled?: (npc: NPCSurvivor) => void,
   ): void {
     if (z.cinderExploded) return;
     z.cinderExploded = true;
@@ -1253,6 +1326,19 @@ export class CombatSystem {
       interruptPlayerBandage(player, particles);
     }
 
+    for (const ally of communityAllies.length > 0 ? communityAllies : this.frameCommunityAllies) {
+      if (!ally.alive) continue;
+      if (dist(ally.pos, z.pos) <= 82 + ally.radius) {
+        const { hpDamage } = applyNpcDamage(ally, 24, particles);
+        ally.hurtFlashTimer = 0.28;
+        particles.addFloatingText(ally.pos, `-${hpDamage} BLAST`, '#f97316');
+        interruptNpcBandage(ally, particles);
+        if (ally.hp <= 0) {
+          (onCommunityAllyKilled ?? this.frameOnAllyKilled)?.(ally);
+        }
+      }
+    }
+
     for (const other of zombies) {
       if (other.id === z.id || other.hp <= 0 || other.type === 'cinder') continue;
       if (dist(other.pos, z.pos) <= 90 + other.radius) {
@@ -1276,7 +1362,10 @@ export class CombatSystem {
     nowSeconds: number,
     hostileNpcs: NPCSurvivor[] = [],
     damageMult = 1,
+    communityAllies: NPCSurvivor[] = [],
   ): void {
+    this.frameCommunityAllies = communityAllies;
+    this.frameOnAllyKilled = callbacks.onCommunityAllyKilled;
     if (this.hitStopTimer > 0) {
       this.hitStopTimer = Math.max(0, this.hitStopTimer - dt);
     }
@@ -1388,6 +1477,16 @@ export class CombatSystem {
             particles.addFloatingText(player.pos, `-${hpDamage} ACID!`, '#a3e635');
             interruptPlayerBandage(player, particles);
           }
+          for (const ally of communityAllies) {
+            if (!ally.alive) continue;
+            if (dist(ally.pos, splashPos) <= ally.radius + 32) {
+              const { hpDamage } = applyNpcDamage(ally, 16, particles);
+              ally.hurtFlashTimer = 0.25;
+              particles.addFloatingText(ally.pos, `-${hpDamage} ACID!`, '#a3e635');
+              interruptNpcBandage(ally, particles);
+              if (ally.hp <= 0) callbacks.onCommunityAllyKilled?.(ally);
+            }
+          }
           this.projectiles.splice(i, 1);
         }
         continue;
@@ -1463,6 +1562,7 @@ export class CombatSystem {
             callbacks,
             nowSeconds,
             hostileNpcs,
+            communityAllies,
           );
         } else if (pr.throwType === 'pipe_bomb') {
           this.pipeBombs.push({
@@ -1553,6 +1653,7 @@ export class CombatSystem {
           callbacks,
           nowSeconds,
           hostileNpcs,
+          communityAllies,
         );
         this.pipeBombs.splice(i, 1);
       }
@@ -1623,6 +1724,17 @@ export class CombatSystem {
             }
           }
         }
+        for (const ally of communityAllies) {
+          if (!ally.alive) continue;
+          if (dist(ally.pos, h.pos) <= h.radius + ally.radius) {
+            ally.hp = Math.max(0, ally.hp - h.damagePerSec * 0.85 * dt);
+            ally.hurtFlashTimer = 0.08;
+            interruptNpcBandage(ally, particles);
+            if (ally.hp <= 0) {
+              callbacks.onCommunityAllyKilled?.(ally);
+            }
+          }
+        }
         for (const ph of plagueHearts) {
           if (!ph.destroyed && dist(ph.pos, h.pos) <= h.radius + ph.radius) {
             callbacks.onPlagueHeartDamaged(ph, 26 * dt);
@@ -1633,6 +1745,17 @@ export class CombatSystem {
           player.hp = Math.max(0, player.hp - h.damagePerSec * dt);
           player.hurtFlashTimer = 0.12;
           interruptPlayerBandage(player, particles);
+        }
+        for (const ally of communityAllies) {
+          if (!ally.alive) continue;
+          if (dist(ally.pos, h.pos) <= h.radius + ally.radius) {
+            ally.hp = Math.max(0, ally.hp - h.damagePerSec * dt);
+            ally.hurtFlashTimer = 0.12;
+            interruptNpcBandage(ally, particles);
+            if (ally.hp <= 0) {
+              callbacks.onCommunityAllyKilled?.(ally);
+            }
+          }
         }
         for (const z of zombies) {
           if (z.hp <= 0 || z.type === 'spitter') continue;
@@ -1653,17 +1776,32 @@ export class CombatSystem {
                   sound,
                   camera,
                   nowSeconds,
+                  communityAllies,
+                  callbacks.onCommunityAllyKilled,
                 );
               }
             }
           }
         }
-      } else if (h.kind === 'toxic' && player.alive) {
-        if (dist(player.pos, h.pos) <= h.radius + player.radius && player.dodgeTimer <= 0) {
+      } else if (h.kind === 'toxic') {
+        if (player.alive && dist(player.pos, h.pos) <= h.radius + player.radius && player.dodgeTimer <= 0) {
           player.hp = Math.max(0, player.hp - h.damagePerSec * dt);
           player.plagueInfection = Math.min(100, player.plagueInfection + 12 * dt);
           player.hurtFlashTimer = 0.12;
           interruptPlayerBandage(player, particles);
+        }
+        for (const ally of communityAllies) {
+          if (!ally.alive) continue;
+          if (dist(ally.pos, h.pos) <= h.radius + ally.radius) {
+            ally.hp = Math.max(0, ally.hp - h.damagePerSec * dt);
+            ally.plagueInfection = Math.min(100, ally.plagueInfection + 12 * dt);
+            ally.hurtFlashTimer = 0.12;
+            interruptNpcBandage(ally, particles);
+            if (ally.hp <= 0 || ally.plagueInfection >= 100) {
+              ally.hp = 0;
+              callbacks.onCommunityAllyKilled?.(ally);
+            }
+          }
         }
       }
 

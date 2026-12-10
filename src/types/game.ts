@@ -673,4 +673,9 @@ export interface NPCSurvivor {
   throwableCount?: number;
   throwCooldown?: number;
   lootCooldown?: number;
+  consumables?: Record<ConsumableType, number>;
+  bandageTimer?: number;
+  bandageDuration?: number;
+  pendingHealAmount?: number;
+  pendingHealCuresPlague?: number;
 }

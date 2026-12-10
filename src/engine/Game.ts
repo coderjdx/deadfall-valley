@@ -942,10 +942,35 @@ export class Game {
     this.input.destroy();
   }
 
+  private getRecruitedCommunityAllies(): NPCSurvivor[] {
+    return this.survivors.npcs.filter(
+      (n) => n.alive && !n.controlledByPlayer && n.faction === 'community' && n.recruited,
+    );
+  }
+
+  private handleCommunityAllyDied(npc: NPCSurvivor): void {
+    this.survivors.handleNpcKilled(npc, this.player, this.particles, this.sound, {
+      onZombieKilled: () => {},
+      onMilitiaKilled: () => {},
+      onPlayerDamaged: () => {},
+      onCommunityAllyKilled: (deadNpc) => {
+        this.community.survivorsKilled += 1;
+        this.particles.addFloatingText(deadNpc.pos, `${deadNpc.name.toUpperCase()} KILLED!`, '#ef4444');
+        this.hud.showSectorBanner(
+          `SQUADMATE KILLED: ${deadNpc.name.toUpperCase()}`,
+          'They fell in battle — check their body drop to recover supplies.',
+        );
+        this.saveProgress(false);
+      },
+      onSpawnNpcLoot: (deadNpc) => this.spawnNpcLootDrop(deadNpc),
+    });
+  }
+
   private getCombatCallbacks(): CombatCallbacks {
     return {
-      onZombieKilled: (_z, _stealth) => {
+      onZombieKilled: (z, _stealth) => {
         this.community.zombiesKilled += 1;
+        this.spawnZombieLootDrop(z);
         if (this.input.isGamepadMode) {
           this.gamepad.rumble(75, 0.35, 0.45);
         }
@@ -959,10 +984,17 @@ export class Game {
           onCommunityAllyKilled: (deadNpc) => {
             this.community.survivorsKilled += 1;
             this.particles.addFloatingText(deadNpc.pos, `${deadNpc.name.toUpperCase()} KILLED`, '#ef4444');
+            this.hud.showSectorBanner(
+              `SQUADMATE KILLED: ${deadNpc.name.toUpperCase()}`,
+              'They fell in battle — check their body drop to recover supplies.',
+            );
             this.saveProgress(false);
           },
           onSpawnNpcLoot: (deadNpc) => this.spawnNpcLootDrop(deadNpc),
         });
+      },
+      onCommunityAllyKilled: (npc) => {
+        this.handleCommunityAllyDied(npc);
       },
       onNpcShot: (npc, wasHostile) => {
         if (wasHostile) return;
@@ -1071,10 +1103,25 @@ export class Game {
 
     if (npc.role.includes('Nurse') || npc.role.includes('Medic')) {
       items.push({ kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' });
+      items.push({ kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure Vial' });
     } else if (Math.random() < 0.16) {
       items.push({ kind: 'consumable', consumable: 'medkit', count: 1, label: 'Trauma Medkit x1' });
     } else if (Math.random() < 0.45) {
       items.push({ kind: 'consumable', consumable: 'bandage', count: 1, label: 'Field Bandage' });
+    }
+    if (npc.isRanged && Math.random() < 0.35) {
+      items.push({ kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' });
+    }
+    if (!npc.role.includes('Nurse') && !npc.role.includes('Medic') && Math.random() < 0.25) {
+      items.push({ kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure Vial' });
+    }
+    if (npc.consumables) {
+      if (npc.consumables.medkit > 0 && !items.some((i) => i.consumable === 'medkit')) {
+        items.push({ kind: 'consumable', consumable: 'medkit', count: npc.consumables.medkit, label: `Trauma Medkit x${npc.consumables.medkit}` });
+      }
+      if (npc.consumables.bandage > 0 && !items.some((i) => i.consumable === 'bandage')) {
+        items.push({ kind: 'consumable', consumable: 'bandage', count: npc.consumables.bandage, label: `Field Bandage x${npc.consumables.bandage}` });
+      }
     }
 
     const drop: Container = {
@@ -1096,6 +1143,50 @@ export class Game {
       ? `DROPPED ${activeGun.name.toUpperCase()}`
       : `DROPPED ${npc.meleeWeapon.name.toUpperCase()}`;
     this.particles.addFloatingText(npc.pos, dropText, '#fde047');
+  }
+
+  private spawnZombieLootDrop(z: Zombie): void {
+    const id = `zdrop_${z.id}_${Math.round(this.elapsedSeconds * 10)}`;
+    if (this.world.containers.some((c) => c.id === id)) return;
+
+    const items: ContainerLootItem[] = [];
+    if (z.type === 'juggernaut') {
+      items.push({ kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure Vial' });
+      items.push({ kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' });
+      if (Math.random() < 0.5) {
+        items.push({ kind: 'consumable', consumable: 'bandage', count: 1, label: 'Field Bandage' });
+      }
+    } else if (z.type === 'plague') {
+      if (Math.random() < 0.14) {
+        items.push({ kind: 'consumable', consumable: 'plague_cure', count: 1, label: 'Plague Cure Vial' });
+      } else if (Math.random() < 0.12) {
+        items.push({ kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' });
+      }
+    } else if (z.type === 'feral' || z.type === 'bloater' || z.type === 'screamer' || z.type === 'cinder' || z.type === 'spitter' || z.type === 'stalker') {
+      if (Math.random() < 0.14) {
+        items.push({ kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' });
+      } else if (Math.random() < 0.09) {
+        items.push({ kind: 'consumable', consumable: 'bandage', count: 1, label: 'Field Bandage' });
+      }
+    } else if (Math.random() < 0.045) {
+      items.push({ kind: 'consumable', consumable: 'snacks', count: 1, label: 'Trail Snacks' });
+    }
+
+    if (items.length === 0) return;
+
+    this.world.containers.push({
+      id,
+      buildingId: '',
+      label: z.type === 'juggernaut' ? 'Juggernaut Supply Pouch' : 'Dropped Supplies',
+      pos: { x: z.pos.x, y: z.pos.y },
+      size: { x: 18, y: 16 },
+      lootKind: 'meds',
+      searched: false,
+      searchProgress: 0,
+      crashed: false,
+      items,
+      isBodyLoot: true,
+    });
   }
 
   private updateDynamicMusic(dt: number): void {
@@ -1347,6 +1438,7 @@ export class Game {
 
     const callbacks = this.getCombatCallbacks();
     const hostileNpcs = this.survivors.getHostileNPCs();
+    const communityAllies = this.getRecruitedCommunityAllies();
     const damageMult = this.player.stats.meleeDamageMult;
 
     const prevFinisherPos = { x: this.player.pos.x, y: this.player.pos.y };
@@ -1364,6 +1456,7 @@ export class Game {
       this.elapsedSeconds,
       hostileNpcs,
       damageMult,
+      communityAllies,
     );
 
     if (this.combat.activeFinisher) {
@@ -1404,6 +1497,7 @@ export class Game {
       playerInSmoke,
       (z) => {
         this.community.zombiesKilled += 1;
+        this.spawnZombieLootDrop(z);
         if (z.type === 'cinder' && !z.cinderExploded) {
           this.combat.triggerCinderExplosion(
             z,
@@ -1415,9 +1509,13 @@ export class Game {
             this.sound,
             this.camera,
             this.elapsedSeconds,
+            communityAllies,
+            (deadNpc) => this.handleCommunityAllyDied(deadNpc),
           );
         }
       },
+      this.survivors.npcs,
+      (deadNpc) => this.handleCommunityAllyDied(deadNpc),
     );
 
     this.zombieAI.updateAreaPreSpawns(
@@ -1466,6 +1564,7 @@ export class Game {
       {
         onZombieKilled: (z) => {
           this.community.zombiesKilled += 1;
+          this.spawnZombieLootDrop(z);
           if (z.type === 'cinder' && !z.cinderExploded) {
             this.combat.triggerCinderExplosion(
               z,
@@ -1477,6 +1576,8 @@ export class Game {
               this.sound,
               this.camera,
               this.elapsedSeconds,
+              communityAllies,
+              (deadNpc) => this.handleCommunityAllyDied(deadNpc),
             );
           }
           this.saveProgress(true);
@@ -1488,6 +1589,10 @@ export class Game {
         onCommunityAllyKilled: (npc) => {
           this.community.survivorsKilled += 1;
           this.particles.addFloatingText(npc.pos, `${npc.name.toUpperCase()} KILLED`, '#ef4444');
+          this.hud.showSectorBanner(
+            `SQUADMATE KILLED: ${npc.name.toUpperCase()}`,
+            'They fell in battle — check their body drop to recover supplies.',
+          );
           this.saveProgress(false);
         },
         onSpawnNpcLoot: (npc) => this.spawnNpcLootDrop(npc),
@@ -4366,6 +4471,28 @@ export class Game {
         bw * Math.max(0, npc.hp / npc.maxHp),
         4,
       );
+    }
+
+    if (npc.faction === 'community' && npc.plagueInfection > 0) {
+      const bw = 30;
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(npc.pos.x - bw * 0.5, npc.pos.y - npc.radius - 8, bw, 3);
+      ctx.fillStyle = '#e11d48';
+      ctx.fillRect(
+        npc.pos.x - bw * 0.5,
+        npc.pos.y - npc.radius - 8,
+        bw * Math.min(1, Math.max(0, npc.plagueInfection / 100)),
+        3,
+      );
+    }
+
+    if ((npc.bandageTimer ?? 0) > 0 && (npc.bandageDuration ?? 0) > 0) {
+      const bw = 32;
+      const pct = Math.min(1, Math.max(0, 1 - (npc.bandageTimer ?? 0) / (npc.bandageDuration ?? 1)));
+      ctx.fillStyle = 'rgba(0,0,0,0.75)';
+      ctx.fillRect(npc.pos.x - bw * 0.5, npc.pos.y - npc.radius - 18, bw, 3);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(npc.pos.x - bw * 0.5, npc.pos.y - npc.radius - 18, bw * pct, 3);
     }
 
     const q = this.survivors.getQuestForNpc(npc);

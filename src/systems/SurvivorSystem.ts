@@ -1,5 +1,5 @@
 import type { SoundEngine } from '../audio/SoundEngine';
-import { THROWABLE_META, cloneArmor, cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
+import { CONSUMABLE_META, THROWABLE_META, cloneArmor, cloneMelee, cloneRanged, getActiveFirearm } from '../data/catalog';
 import { CHARACTER_ROSTER, cloneStats, getCharacterById } from '../data/characters';
 import type { Camera } from '../engine/Camera';
 import {
@@ -15,6 +15,7 @@ import type {
   Building,
   CharacterStats,
   CommunityState,
+  ConsumableType,
   Container,
   ContainerLootItem,
   Door,
@@ -34,7 +35,13 @@ import type {
   Zombie,
 } from '../types/game';
 import { isPointInWater, resolveWaterAndRockCollisions, type WorldData } from '../world/TileMap';
-import { applyPlayerDamage, interruptPlayerBandage, type CombatSystem } from './CombatSystem';
+import {
+  applyNpcDamage,
+  applyPlayerDamage,
+  interruptNpcBandage,
+  interruptPlayerBandage,
+  type CombatSystem,
+} from './CombatSystem';
 import type { NoiseSystem } from './NoiseSystem';
 import type { ParticleSystem } from './ParticleSystem';
 import { isInPlayerView } from './ZombieAI';
@@ -81,6 +88,7 @@ export interface SavedNPCState {
   ammoReserve?: number;
   equippedThrowable?: ThrowableType | null;
   throwableCount?: number;
+  consumables?: Record<ConsumableType, number>;
   controlledByPlayer?: boolean;
   friendlyFireHits?: number;
   hostileToPlayer?: boolean;
@@ -183,6 +191,7 @@ export class SurvivorSystem {
         ammoReserve: starter.ammoReserve + 14,
         throwable: starter.throwable,
         throwableCount: starter.throwable ? 2 : 0,
+        consumables: { ...starter.consumables },
         recruited: true,
         controlledByPlayer: true,
       }),
@@ -213,6 +222,7 @@ export class SurvivorSystem {
           ammoReserve: c.ammoReserve + 14,
           throwable: c.throwable,
           throwableCount: c.throwable ? 2 : 0,
+          consumables: { ...c.consumables },
           questId: c.quest.id,
         });
       }),
@@ -500,6 +510,7 @@ export class SurvivorSystem {
     ammoReserve?: number;
     throwable?: ThrowableType | null;
     throwableCount?: number;
+    consumables?: Record<ConsumableType, number>;
     recruited?: boolean;
     controlledByPlayer?: boolean;
     questId?: string;
@@ -576,6 +587,13 @@ export class SurvivorSystem {
       throwableCount: cfg.throwable ? (cfg.throwableCount ?? 2) : 0,
       throwCooldown: 0,
       lootCooldown: 0,
+      consumables: cfg.consumables
+        ? { ...cfg.consumables }
+        : { bandage: 1, medkit: 0, snacks: 0, plague_cure: 0 },
+      bandageTimer: 0,
+      bandageDuration: 0,
+      pendingHealAmount: 0,
+      pendingHealCuresPlague: 0,
     };
   }
 
@@ -1008,13 +1026,43 @@ export class SurvivorSystem {
         if (npc.calloutTimer <= 0) npc.calloutText = undefined;
       }
 
-      // Non-hostiles & squadmates catch their breath between skirmishes
-      if (npc.faction === 'community' && npc.hurtFlashTimer <= 0) {
-        npc.hp = Math.min(npc.maxHp, npc.hp + 2.0 * dt);
-        npc.fatigueCap = Math.min(npc.maxStamina, npc.fatigueCap + 3.5 * dt);
-        npc.stamina = Math.min(npc.fatigueCap, npc.stamina + 12.0 * dt);
+      // Unrecruited neutral civilians/military catch their breath; recruited community followers track real HP, stamina & plague (no invincible regen)
+      if (npc.faction === 'community' && npc.recruited) {
+        if (npc.plagueInfection >= 100) {
+          npc.hp = 0;
+          particles.addFloatingText(
+            npc.pos,
+            `${npc.name.split(' ')[0].toUpperCase()} LOST TO PLAGUE!`,
+            '#e11d48',
+          );
+          this.handleNpcKilled(npc, player, particles, sound, callbacks);
+          continue;
+        }
+        if (npc.hurtFlashTimer <= 0 && (npc.bandageTimer ?? 0) <= 0) {
+          npc.stamina = Math.min(npc.fatigueCap, npc.stamina + 9.0 * dt);
+        }
       } else if (!isNpcHostile(npc) && npc.hp < npc.maxHp && npc.hurtFlashTimer <= 0) {
         npc.hp = Math.min(npc.maxHp, npc.hp + 4.5 * dt);
+      }
+
+      if ((npc.bandageTimer ?? 0) > 0) {
+        npc.bandageTimer = Math.max(0, (npc.bandageTimer ?? 0) - dt);
+        if (npc.bandageTimer <= 0) {
+          npc.bandageTimer = 0;
+          const healAmt = npc.pendingHealAmount || 38;
+          npc.hp = Math.min(npc.maxHp, npc.hp + healAmt);
+          particles.addFloatingText({ x: npc.pos.x, y: npc.pos.y - 22 }, `+${healAmt} HP`, '#4ade80');
+          if ((npc.pendingHealCuresPlague ?? 0) > 0 && npc.plagueInfection > 0) {
+            npc.plagueInfection = Math.max(0, npc.plagueInfection - (npc.pendingHealCuresPlague ?? 100));
+            particles.addFloatingText({ x: npc.pos.x, y: npc.pos.y - 36 }, 'PLAGUE CURED!', '#6ee7b7');
+          }
+          npc.pendingHealAmount = 0;
+          npc.pendingHealCuresPlague = 0;
+          npc.calloutText = 'Patched up!';
+          npc.calloutTimer = 1.6;
+          particles.spawnImpactRing(npc.pos, 18, '#4ade80', 1.6);
+          sound.playDeposit();
+        }
       }
 
       if (npc.staggerTimer > 0) {
@@ -1185,14 +1233,34 @@ export class SurvivorSystem {
         npc.followingPlayer &&
         player.alive &&
         containers &&
+        (npc.bandageTimer ?? 0) <= 0 &&
         (npc.lootCooldown ?? 0) <= 0 &&
         (npc.reloadTimer ?? 0) <= 0 &&
         (!targetKind || bestDist > 165)
           ? this.findBestLeftoverLoot(npc, player, containers, segments, nowSeconds)
           : null;
 
-      // Leftover scavenging vs Combat engagement vs Patrol/follow movement
-      if (scavengeMatch) {
+      if (isCompanion && npc.followingPlayer && (npc.bandageTimer ?? 0) <= 0) {
+        this.tryCompanionHealing(npc, targetKind, bestDist, particles, sound);
+      }
+
+      // Bandaging companions slow down and hold fire until the heal finishes
+      if (isCompanion && (npc.bandageTimer ?? 0) > 0) {
+        let evadeAng: number | null = null;
+        if (targetKind && targetPos && bestDist < 105) {
+          evadeAng = Math.atan2(npc.pos.y - targetPos.y, npc.pos.x - targetPos.x);
+        } else if (npc.followingPlayer && player.alive && dist(npc.pos, player.pos) > 95) {
+          evadeAng = this.steerAroundWater(npc, player.pos, world);
+        }
+        if (evadeAng !== null) {
+          npc.angle = evadeAng;
+          npc.vel.x = Math.cos(evadeAng) * npc.speed * 0.38;
+          npc.vel.y = Math.sin(evadeAng) * npc.speed * 0.38;
+        } else {
+          npc.vel.x *= Math.exp(-10 * dt);
+          npc.vel.y *= Math.exp(-10 * dt);
+        }
+      } else if (scavengeMatch) {
         const dLoot = dist(npc.pos, scavengeMatch.container.pos);
         if (dLoot <= 58) {
           npc.vel.x *= Math.exp(-10 * dt);
@@ -1288,6 +1356,8 @@ export class SurvivorSystem {
                 : npc.damage;
               if (isCompanion) {
                 noise.emit(npc.pos, 32, 'player', zombies, segments, nowSeconds);
+                npc.stamina = Math.max(0, npc.stamina - 9 * npc.stats.staminaCostMult);
+                npc.fatigueCap = Math.max(35, npc.fatigueCap - 1.5);
               }
               if (targetZombie && targetZombie.hp > 0) {
                 targetZombie.hp -= meleeDmg;
@@ -1319,9 +1389,11 @@ export class SurvivorSystem {
                 interruptPlayerBandage(player, particles);
                 callbacks.onPlayerDamaged();
               } else if (targetNpc && targetNpc.alive) {
-                targetNpc.hp -= meleeDmg;
+                const { hpDamage } = applyNpcDamage(targetNpc, meleeDmg, particles);
                 targetNpc.hurtFlashTimer = 0.14;
+                interruptNpcBandage(targetNpc, particles);
                 particles.spawnBlood(targetNpc.pos, ang, 6, false);
+                particles.addFloatingText(targetNpc.pos, `-${hpDamage}`, '#ef4444');
                 if (targetNpc.hp <= 0) {
                   this.handleNpcKilled(targetNpc, player, particles, sound, callbacks);
                 }
@@ -1347,7 +1419,12 @@ export class SurvivorSystem {
           } else if (slotDist > 26) {
             const ang = this.steerAroundWater(npc, slotPos, world);
             npc.angle = ang;
-            const spd = followDist > 180 ? npc.speed * 1.45 : npc.speed;
+            const sprinting = followDist > 180 && npc.stamina > 8;
+            const spd = sprinting ? npc.speed * 1.45 : npc.speed;
+            if (sprinting) {
+              npc.stamina = Math.max(0, npc.stamina - 7 * dt);
+              npc.fatigueCap = Math.max(35, npc.fatigueCap - 0.6 * dt);
+            }
             npc.vel.x = Math.cos(ang) * spd;
             npc.vel.y = Math.sin(ang) * spd;
           } else {
@@ -1561,12 +1638,20 @@ export class SurvivorSystem {
         callbacks.onZombieKilled(hitZombie);
       }
     } else if (hitType === 'npc' && hitNpc) {
-      hitNpc.hp -= npc.damage;
+      const { hpDamage, armorAbsorbed } = applyNpcDamage(hitNpc, npc.damage, particles);
       hitNpc.hurtFlashTimer = 0.16;
       hitNpc.staggerTimer = 0.22;
+      hitNpc.telegraphTimer = 0;
+      hitNpc.aimTargetPos = null;
+      interruptNpcBandage(hitNpc, particles);
       hitNpc.vel.x += Math.cos(shotAngle) * 90;
       hitNpc.vel.y += Math.sin(shotAngle) * 90;
       particles.spawnBlood(hitNpc.pos, shotAngle, 6, false);
+      particles.addFloatingText(
+        hitNpc.pos,
+        armorAbsorbed > 0 ? `-${hpDamage} (ARM -${armorAbsorbed})` : `-${hpDamage}`,
+        '#ef4444',
+      );
       if (hitNpc.hp <= 0) {
         this.handleNpcKilled(hitNpc, player, particles, sound, callbacks);
       }
@@ -1665,6 +1750,71 @@ export class SurvivorSystem {
     return total <= Math.max(4, Math.ceil(cur.magSize * 0.35));
   }
 
+  private tryCompanionHealing(
+    npc: NPCSurvivor,
+    targetKind: 'player' | 'zombie' | 'npc' | null,
+    bestDist: number,
+    particles: ParticleSystem,
+    sound: SoundEngine,
+  ): void {
+    if ((npc.bandageTimer ?? 0) > 0 || npc.staggerTimer > 0) return;
+    if (!npc.consumables) {
+      npc.consumables = { bandage: 0, medkit: 0, snacks: 0, plague_cure: 0 };
+    }
+    const c = npc.consumables;
+    const shortName = npc.name.split(' ')[0].toUpperCase();
+
+    if (c.plague_cure > 0 && npc.plagueInfection >= 35) {
+      c.plague_cure -= 1;
+      npc.plagueInfection = 0;
+      npc.hp = Math.min(npc.maxHp, npc.hp + 15);
+      npc.calloutText = 'Plague cured!';
+      npc.calloutTimer = 1.8;
+      particles.addFloatingText(npc.pos, `${shortName} CURED PLAGUE!`, '#6ee7b7');
+      sound.playDeposit();
+      return;
+    }
+
+    if (c.snacks > 0 && (npc.stamina < npc.maxStamina * 0.55 || npc.fatigueCap < npc.maxStamina * 0.78)) {
+      c.snacks -= 1;
+      npc.fatigueCap = Math.min(npc.maxStamina, npc.fatigueCap + 18);
+      npc.stamina = Math.min(npc.fatigueCap, npc.stamina + 45);
+      npc.calloutText = 'Eating snack!';
+      npc.calloutTimer = 1.5;
+      particles.addFloatingText(npc.pos, `${shortName} +STAMINA`, '#fde047');
+      sound.playDeposit();
+      return;
+    }
+
+    const canSafelyHeal = !targetKind || bestDist > 125;
+    const critical = npc.hp <= npc.maxHp * 0.42 || npc.plagueInfection >= 65;
+    if (!canSafelyHeal && !critical) return;
+
+    if (c.medkit > 0 && (npc.hp <= npc.maxHp * 0.55 || npc.plagueInfection >= 50)) {
+      c.medkit -= 1;
+      const dur = 3.0 / Math.max(0.5, npc.stats.bandageSpeedMult);
+      npc.bandageDuration = dur;
+      npc.bandageTimer = dur;
+      npc.pendingHealAmount = 85;
+      npc.pendingHealCuresPlague = 100;
+      npc.calloutText = 'Using medkit!';
+      npc.calloutTimer = 2.0;
+      particles.addFloatingText(npc.pos, `${shortName}: MEDKIT...`, '#34d399');
+      sound.playSearchTick(false);
+    } else if (c.bandage > 0 && npc.hp <= npc.maxHp * 0.65) {
+      c.bandage -= 1;
+      const dur = 2.4 / Math.max(0.5, npc.stats.bandageSpeedMult);
+      npc.bandageDuration = dur;
+      npc.bandageTimer = dur;
+      npc.pendingHealAmount = 38;
+      npc.pendingHealCuresPlague = 0;
+      npc.calloutText = 'Bandaging!';
+      npc.calloutTimer = 2.0;
+      particles.addFloatingText(npc.pos, `${shortName}: BANDAGING...`, '#38bdf8');
+      sound.playSearchTick(false);
+    }
+  }
+
   private findBestLeftoverLoot(
     npc: NPCSurvivor,
     player: Survivor,
@@ -1676,13 +1826,19 @@ export class SurvivorSystem {
     const reserve = npc.ammoReserve ?? 0;
 
     for (const c of containers) {
-      if (!c.searched || c.items.length === 0) continue;
+      if (c.items.length === 0) continue;
+      // Companions loot already-searched containers (after player grace period) OR unsearched enemy/zombie drops nearby
+      const isLeftDrop = Boolean(c.isBodyLoot) && !c.searched;
+      if (!c.searched && !isLeftDrop) continue;
       const dNpc = dist(npc.pos, c.pos);
       if (dNpc > 260) continue;
       const dPlayer = dist(player.pos, c.pos);
       if (dPlayer > 340) continue;
-      // Give the player a short window to swap leftovers before companions grab them
-      if (dPlayer < 78 && !(c.searchedAt !== undefined && nowSeconds - c.searchedAt >= 2.8)) continue;
+      if (isLeftDrop) {
+        if (dPlayer < 95) continue;
+      } else if (dPlayer < 78 && !(c.searchedAt !== undefined && nowSeconds - c.searchedAt >= 2.8)) {
+        continue;
+      }
       if (!hasLineOfSight(npc.pos, c.pos, segments)) continue;
 
       for (let i = 0; i < c.items.length; i++) {
@@ -1690,7 +1846,30 @@ export class SurvivorSystem {
         let priority = 0;
         let reason = '';
 
-        if (item.kind === 'ranged' && item.weaponId) {
+        if (item.kind === 'consumable' && item.consumable) {
+          const cons = npc.consumables ?? { bandage: 0, medkit: 0, snacks: 0, plague_cure: 0 };
+          if (item.consumable === 'plague_cure') {
+            if (npc.plagueInfection >= 20 || npc.hp <= npc.maxHp * 0.72) {
+              priority = 98;
+              reason = 'Grabbed plague cure!';
+            }
+          } else if (item.consumable === 'snacks') {
+            if (npc.stamina < npc.maxStamina * 0.72 || npc.fatigueCap < npc.maxStamina * 0.86) {
+              priority = 84;
+              reason = 'Grabbed snack!';
+            }
+          } else if (item.consumable === 'medkit') {
+            if (cons.medkit < 2) {
+              priority = npc.hp <= npc.maxHp * 0.65 || npc.plagueInfection >= 45 ? 92 : 76;
+              reason = 'Grabbed medkit!';
+            }
+          } else if (item.consumable === 'bandage') {
+            if (cons.bandage < 3) {
+              priority = npc.hp <= npc.maxHp * 0.7 ? 88 : 72;
+              reason = 'Grabbed bandage!';
+            }
+          }
+        } else if (item.kind === 'ranged' && item.weaponId) {
           const cand = cloneRanged(item.weaponId);
           if (typeof item.ammoInMag === 'number') {
             cand.ammoInMag = Math.max(0, Math.min(cand.magSize, item.ammoInMag));
@@ -1772,8 +1951,32 @@ export class SurvivorSystem {
     const [picked] = match.container.items.splice(match.itemIndex, 1);
     if (!picked) return;
 
+    const shortName = npc.name.split(' ')[0].toUpperCase();
+    let customToast = `${shortName} TOOK ${picked.label.toUpperCase()}`;
+
     const pushBack: ContainerLootItem[] = [];
-    if (picked.kind === 'ranged' && picked.weaponId) {
+    if (picked.kind === 'consumable' && picked.consumable) {
+      const qty = Math.max(1, picked.count ?? 1);
+      if (!npc.consumables) {
+        npc.consumables = { bandage: 0, medkit: 0, snacks: 0, plague_cure: 0 };
+      }
+      if (picked.consumable === 'snacks') {
+        const stamGain = 45 * qty;
+        npc.fatigueCap = Math.min(npc.maxStamina, npc.fatigueCap + Math.round(stamGain * 0.4));
+        npc.stamina = Math.min(npc.fatigueCap, npc.stamina + stamGain);
+        customToast = `${shortName} ATE SNACK (+STAM)`;
+      } else if (picked.consumable === 'plague_cure') {
+        npc.plagueInfection = 0;
+        npc.hp = Math.min(npc.maxHp, npc.hp + 15 * qty);
+        customToast = `${shortName} CURED PLAGUE!`;
+      } else if (picked.consumable === 'medkit') {
+        npc.consumables.medkit = Math.min(2, npc.consumables.medkit + qty);
+        customToast = `${shortName} TOOK ${CONSUMABLE_META.medkit.short.toUpperCase()}`;
+      } else if (picked.consumable === 'bandage') {
+        npc.consumables.bandage = Math.min(3, npc.consumables.bandage + qty);
+        customToast = `${shortName} TOOK ${CONSUMABLE_META.bandage.short.toUpperCase()}`;
+      }
+    } else if (picked.kind === 'ranged' && picked.weaponId) {
       const w = cloneRanged(picked.weaponId);
       if (typeof picked.ammoInMag === 'number') {
         w.ammoInMag = Math.max(0, Math.min(w.magSize, picked.ammoInMag));
@@ -1835,12 +2038,15 @@ export class SurvivorSystem {
     for (const back of pushBack) {
       match.container.items.push(back);
     }
+    if (match.container.isBodyLoot && match.container.items.length === 0) {
+      match.container.searched = true;
+      match.container.searchProgress = 1;
+    }
 
     npc.lootCooldown = 2.6;
     npc.calloutText = match.reason;
     npc.calloutTimer = 2.0;
-    const shortName = npc.name.split(' ')[0].toUpperCase();
-    particles.addFloatingText(npc.pos, `${shortName} TOOK ${picked.label.toUpperCase()}`, '#93c5fd');
+    particles.addFloatingText(npc.pos, customToast, '#93c5fd');
     sound.playDeposit();
   }
 
@@ -2218,6 +2424,7 @@ export class SurvivorSystem {
         ammoReserve: n.ammoReserve ?? 24,
         equippedThrowable: n.equippedThrowable ?? null,
         throwableCount: n.throwableCount ?? 0,
+        consumables: n.consumables ? { ...n.consumables } : { bandage: 0, medkit: 0, snacks: 0, plague_cure: 0 },
         controlledByPlayer: Boolean(n.controlledByPlayer),
         friendlyFireHits: n.friendlyFireHits ?? 0,
         hostileToPlayer: Boolean(n.hostileToPlayer),
@@ -2278,6 +2485,14 @@ export class SurvivorSystem {
         }
         if (typeof s.throwableCount === 'number') {
           npc.throwableCount = Math.max(0, s.throwableCount);
+        }
+        if (s.consumables) {
+          npc.consumables = {
+            bandage: Number(s.consumables.bandage) || 0,
+            medkit: Number(s.consumables.medkit) || 0,
+            snacks: Number(s.consumables.snacks) || 0,
+            plague_cure: Number(s.consumables.plague_cure) || 0,
+          };
         }
         npc.controlledByPlayer = Boolean(s.controlledByPlayer);
         npc.friendlyFireHits = Math.max(0, Number(s.friendlyFireHits) || 0);

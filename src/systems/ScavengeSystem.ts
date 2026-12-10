@@ -48,7 +48,7 @@ export class ScavengeSystem {
         i.kind === 'ranged' ||
         i.kind === 'throwable' ||
         i.kind === 'armor' ||
-        (i.kind === 'consumable' && this.isHealConsumable(i.consumable)),
+        i.kind === 'consumable',
     );
   }
 
@@ -456,6 +456,16 @@ export class ScavengeSystem {
         });
       }
       msg = `EQUIPPED ${THROWABLE_META[picked.throwable].name.toUpperCase()} x${pickedCount}`;
+    } else if (picked.kind === 'consumable' && picked.consumable === 'snacks') {
+      const stamGain = 45 * Math.max(1, picked.count ?? 1);
+      player.fatigueCap = Math.min(player.maxStamina, player.fatigueCap + Math.round(stamGain * 0.4));
+      player.stamina = Math.min(player.fatigueCap, player.stamina + stamGain);
+      msg = `ATE SNACK (+${stamGain} STAM)`;
+    } else if (picked.kind === 'consumable' && picked.consumable === 'plague_cure') {
+      const qty = Math.max(1, picked.count ?? 1);
+      player.plagueInfection = 0;
+      player.hp = Math.min(player.maxHp, player.hp + 15 * qty);
+      msg = 'PLAGUE CURED!';
     } else if (picked.kind === 'consumable' && this.isHealConsumable(picked.consumable)) {
       const prev = player.equippedHeal;
       const prevCount = prev ? player.consumables[prev] : 0;
@@ -559,21 +569,31 @@ export class ScavengeSystem {
       if (item.kind === 'consumable' && item.consumable) {
         const qty = item.count ?? 1;
         if (item.consumable === 'snacks') {
-          const stamGain = 45 * qty;
-          player.fatigueCap = Math.min(player.maxStamina, player.fatigueCap + Math.round(stamGain * 0.4));
-          player.stamina = Math.min(player.fatigueCap, player.stamina + stamGain);
-          lootMessages.push(`Ate ${item.label} (+${stamGain} Stamina)`);
+          if (player.stamina >= player.maxStamina - 5 && player.fatigueCap >= player.maxStamina - 5) {
+            remainingItems.push(item);
+            lootMessages.push(`${item.label} [E]`);
+          } else {
+            const stamGain = 45 * qty;
+            player.fatigueCap = Math.min(player.maxStamina, player.fatigueCap + Math.round(stamGain * 0.4));
+            player.stamina = Math.min(player.fatigueCap, player.stamina + stamGain);
+            lootMessages.push(`Ate ${item.label} (+${stamGain} Stamina)`);
+          }
         } else if (item.consumable === 'plague_cure') {
-          player.plagueInfection = 0;
-          player.hp = Math.min(player.maxHp, player.hp + 15 * qty);
-          lootMessages.push('Plague Cured! (+15 HP)');
+          if (player.plagueInfection <= 0 && player.hp >= player.maxHp - 5) {
+            remainingItems.push(item);
+            lootMessages.push(`${item.label} [E]`);
+          } else {
+            player.plagueInfection = 0;
+            player.hp = Math.min(player.maxHp, player.hp + 15 * qty);
+            lootMessages.push('Plague Cured! (+15 HP)');
+          }
         } else if (this.isHealConsumable(item.consumable)) {
           const cur = player.equippedHeal;
           if (!cur || player.consumables[cur] <= 0) {
             player.equippedHeal = item.consumable;
             player.consumables[item.consumable] = Math.min(5, qty);
             lootMessages.push(`Equipped ${CONSUMABLE_META[item.consumable].short} x${player.consumables[item.consumable]}`);
-          } else if (cur === item.consumable) {
+          } else if (cur === item.consumable && player.consumables[cur] < 5) {
             player.consumables[cur] = Math.min(5, player.consumables[cur] + qty);
             lootMessages.push(`+${item.label}`);
           } else {
