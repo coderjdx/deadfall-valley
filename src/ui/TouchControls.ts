@@ -1,4 +1,3 @@
-import { THROWABLE_META } from '../data/catalog';
 import type { ThrowableType, Vec2 } from '../types/game';
 
 export interface TouchStateUpdate {
@@ -77,7 +76,6 @@ export class TouchControls {
   private crouchBtn!: HTMLButtonElement;
   private lightBtn!: HTMLButtonElement;
   private reloadBtn!: HTMLButtonElement;
-  private throwBtn!: HTMLButtonElement;
   private aimActionRow!: HTMLElement;
   private leftFireBtn!: HTMLButtonElement;
   private cancelAimBtn!: HTMLButtonElement;
@@ -114,11 +112,6 @@ export class TouchControls {
         </div>
 
         <div class="tc-combat-cluster">
-          <div class="tc-sub-col">
-            <button id="tc-reload" class="tc-round-btn tc-sm" type="button">RLD</button>
-            <button id="tc-throw" class="tc-round-btn tc-sm" type="button">CRK<b>0</b></button>
-          </div>
-
           <div id="tc-aim-pad" class="tc-stick-base tc-aim-base">
             <span class="tc-aim-tag">AIM</span>
             <div id="tc-aim-knob" class="tc-stick-knob tc-aim-knob">+</div>
@@ -128,6 +121,7 @@ export class TouchControls {
             <div class="tc-arc-top">
               <button id="tc-parry" class="tc-round-btn tc-md tc-parry" type="button">PARRY</button>
               <button id="tc-dodge" class="tc-round-btn tc-md tc-dodge" type="button">DODGE</button>
+              <button id="tc-reload" class="tc-round-btn tc-sm" type="button">RLD</button>
             </div>
             <button id="tc-atk" class="tc-round-btn tc-lg tc-atk" type="button">HIT</button>
           </div>
@@ -150,7 +144,6 @@ export class TouchControls {
     this.crouchBtn = this.container.querySelector('#tc-crouch')!;
     this.lightBtn = this.container.querySelector('#tc-light')!;
     this.reloadBtn = this.container.querySelector('#tc-reload')!;
-    this.throwBtn = this.container.querySelector('#tc-throw')!;
     this.aimActionRow = this.container.querySelector('#tc-aim-action-row')!;
     this.leftFireBtn = this.container.querySelector('#tc-left-fire')!;
     this.cancelAimBtn = this.container.querySelector('#tc-cancel-aim')!;
@@ -224,9 +217,6 @@ export class TouchControls {
     });
     this.bindPressButton(this.reloadBtn, () => {
       this.reloadPressed = true;
-    });
-    this.bindPressButton(this.throwBtn, () => {
-      this.throwPressed = true;
     });
 
     // Holdable USE & FAST buttons
@@ -487,26 +477,6 @@ export class TouchControls {
     this.reloadBtn.classList.toggle('low-ammo', lowAmmo && !state.isReloading);
     this.reloadBtn.classList.toggle('dim', !canReload);
     this.reloadBtn.textContent = state.isReloading ? '...' : 'RLD';
-
-    // Throwable button state
-    const throwShortMap: Record<ThrowableType, string> = {
-      firecracker: 'CRK',
-      molotov: 'MOL',
-      frag_grenade: 'FRG',
-      pipe_bomb: 'PIP',
-      flashbang: 'FLS',
-      smoke_bomb: 'SMK',
-    };
-    const throwShort = state.selectedThrowable ? throwShortMap[state.selectedThrowable] : 'THR';
-    this.throwBtn.innerHTML = `${throwShort}<b>${state.throwableCount}</b>`;
-    this.throwBtn.classList.toggle('dim', state.throwableCount <= 0);
-    this.throwBtn.classList.toggle('active', state.throwableArmed);
-    this.throwBtn.classList.toggle('molotov', state.selectedThrowable === 'molotov' || state.selectedThrowable === 'frag_grenade');
-    if (state.selectedThrowable && state.throwableCount > 0) {
-      this.throwBtn.style.borderColor = THROWABLE_META[state.selectedThrowable].color;
-    } else {
-      this.throwBtn.style.borderColor = '';
-    }
 
     // Contextual Exec / Stealth / Counter Finisher
     if (state.finisherKind) {

@@ -1516,14 +1516,6 @@ body.gamepad-mode .gamepad-only {
   pointer-events: none;
 }
 
-.tc-sub-col {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 4px;
-  pointer-events: auto;
-}
-
 .tc-aim-base {
   width: 86px;
   height: 86px;
@@ -1579,6 +1571,7 @@ body.gamepad-mode .gamepad-only {
 
 .tc-arc-top {
   display: flex;
+  align-items: flex-end;
   gap: 8px;
 }
 
@@ -1678,17 +1671,6 @@ body.gamepad-mode .gamepad-only {
   border-color: #f59e0b;
   color: #fde047;
   box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
-}
-
-#tc-throw.molotov {
-  border-color: rgba(249, 115, 22, 0.65);
-}
-
-#tc-throw.active {
-  border-color: #facc15;
-  background: rgba(245, 158, 11, 0.3);
-  color: #fef08a;
-  box-shadow: 0 0 14px rgba(250, 204, 21, 0.55);
 }
 
 /* --- Desktop-hidden mobile helpers --- */
